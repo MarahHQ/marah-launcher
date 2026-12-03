@@ -47,6 +47,7 @@ impl Pc {
             cwd: Some(Location::Folder(folder)),
             game_process: None,
             game_env: None,
+            prompt_process: None,
             relaunch: None,
             sandbox: None,
         };

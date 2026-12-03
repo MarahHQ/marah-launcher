@@ -536,6 +536,7 @@ pub struct FakeWindows {
     windows: Arc<std::sync::atomic::AtomicBool>,
     shown: Arc<Mutex<Vec<Shown>>>,
     kept: Arc<Mutex<Vec<Vec<u32>>>>,
+    prompts: Arc<Mutex<Vec<Vec<u32>>>>,
     problem: Arc<Mutex<Option<String>>>,
     /// A game whose windows all closed is over, as on macOS.
     window_ends_game: Arc<std::sync::atomic::AtomicBool>,
@@ -550,6 +551,7 @@ impl Default for FakeWindows {
             windows: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             shown: Arc::default(),
             kept: Arc::default(),
+            prompts: Arc::default(),
             problem: Arc::default(),
             window_ends_game: Arc::default(),
             windowless: Arc::default(),
@@ -596,6 +598,12 @@ impl FakeWindows {
     pub fn kept(&self) -> Vec<Vec<u32>> {
         self.kept.lock().unwrap().clone()
     }
+
+    /// The processes whose windows the host showed while it waited for a handed-over game,
+    /// one list per time they were shown, in order.
+    pub fn prompts(&self) -> Vec<Vec<u32>> {
+        self.prompts.lock().unwrap().clone()
+    }
 }
 
 impl Windows for FakeWindows {
@@ -624,6 +632,19 @@ impl Windows for FakeWindows {
 
     fn keep_game(&self, ids: &[u32]) {
         self.kept.lock().unwrap().push(ids.to_vec());
+    }
+
+    /// Shown as a game's window is: at once, unless the processes have no window.
+    fn show_prompt(&self, ids: &[u32]) -> bool {
+        if !self.windows.load(std::sync::atomic::Ordering::SeqCst) {
+            return false;
+        }
+        let windowless = self.windowless.lock().unwrap().clone();
+        if ids.iter().all(|id| windowless.contains(id)) {
+            return false;
+        }
+        self.prompts.lock().unwrap().push(ids.to_vec());
+        true
     }
 
     fn has_window(&self, ids: &[u32]) -> Option<bool> {

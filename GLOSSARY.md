@@ -120,9 +120,8 @@ or "Mar 12, 2024" for a date. The core builds it when it builds the view (`displ
 view model keeps the fact too, for the core's tests.
 
 **Ending** (`Ending`, `outcome`, launcher-core `sessions/ending.rs`): what a game's end means for the
-player: the notice it earns, if any, and whether the core asks "How far did it get?". One pure
-rule decides both. A game the player stopped is no crash, and the question is asked once for
-each build.
+player: the notice it earns, if any. One pure rule decides it. A game the player stopped is no
+crash.
 
 **Fact** (`Fact`): one thing a catalog says about a release: a kind, a label, a value and an
 optional page. Its `FactKind` tells the host what it is about, such as the publisher, the
@@ -353,8 +352,8 @@ backup item where the plugin names it now. The settings go back at the next star
 Marah Launcher to finish").
 
 **Result**: how far a game got for the player, a `CompatLevel` (in-game, menus, boots or
-nothing). The core may ask after a game closes, and the library subsystem saves it under
-`app.results`.
+nothing). The player gives it with "Rate how it runs" in the game's menu, and the library
+subsystem saves it under `app.results`.
 
 **Room** (`Room`, `Need`, launcher-core `room.rs`): the free space where a download's files go
 and where its game installs, and whether they are on one drive. Each `Need` asks it one

@@ -308,7 +308,7 @@ impl FakeCatalog {
         if let Some(emulator) = &self.emulator {
             toml += &format!("emulator = \"{emulator}\"\n");
         }
-        toml += "version = \"1.0.0\"\nhost_api = \"^0.7\"\n";
+        toml += "version = \"1.0.0\"\nhost_api = \"^0.8\"\n";
         if let Some(console) = &self.console {
             toml += &format!("console = \"{console}\"\n");
         }
@@ -535,6 +535,7 @@ impl Launcher for Play {
             cwd: None,
             game_process: None,
             game_env: None,
+            prompt_process: None,
             relaunch: None,
             sandbox: None,
         })
@@ -728,7 +729,7 @@ impl FakeStore {
     /// The plugin.
     pub fn build(self) -> StubPlugin {
         StubPlugin::from_toml(&format!(
-            "id = \"{}\"\nkind = \"service\"\nname = \"{}\"\nversion = \"1.0.0\"\nhost_api = \"^0.7\"\n\
+            "id = \"{}\"\nkind = \"service\"\nname = \"{}\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
              capabilities = [\"metadata\"]\n[permissions]\nnetwork = [\"art.example\"]",
             self.id, self.id
         ))
@@ -805,7 +806,7 @@ impl FakeService {
     /// The plugin.
     pub fn build(self) -> StubPlugin {
         StubPlugin::from_toml(&format!(
-            "id = \"{}\"\nkind = \"service\"\nname = \"{}\"\nversion = \"1.0.0\"\nhost_api = \"^0.7\"\n\
+            "id = \"{}\"\nkind = \"service\"\nname = \"{}\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
              capabilities = [\"slots\"]",
             self.id, self.name
         ))

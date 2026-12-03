@@ -23,7 +23,7 @@ pub enum Area {
     Installs,
     /// Torrent downloads, with the unpacking of what they bring.
     Torrents,
-    /// Running games, and the questions before and after a game.
+    /// Running games, the question before a game, and "How far did it get?".
     Sessions,
     Notices,
     /// The app's own settings.

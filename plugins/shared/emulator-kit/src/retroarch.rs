@@ -622,6 +622,7 @@ impl<C: RetroConsole> Launcher for Retro<C> {
             cwd: Some(Location::Data(RelPath::root())),
             game_process: None,
             game_env: None,
+            prompt_process: None,
             relaunch: None,
             sandbox: None,
         })

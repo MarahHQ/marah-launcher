@@ -59,6 +59,10 @@ pub struct HostConfig {
     /// How long a game another program starts (a store's client) has to show its process: the
     /// client may first have to start, sign in and update itself.
     pub hand_over_timeout: Duration,
+    /// How long a game another program starts may take to show its process before the host
+    /// shows the windows that may be asking the player something first (Steam's launch-option
+    /// dialog, `LaunchSpec::prompt_process`). Short, but past a game that starts at once.
+    pub prompt_after: Duration,
     /// How often a running game's processes and windows are read once it shows.
     pub watch_every: Duration,
     /// How many downloads run at once. The rest wait in a queue.
@@ -98,6 +102,7 @@ impl HostConfig {
             stop_grace: Duration::from_secs(4),
             show_timeout: Duration::from_secs(20),
             hand_over_timeout: Duration::from_secs(120),
+            prompt_after: Duration::from_secs(3),
             watch_every: Duration::from_secs(1),
             max_downloads: 2,
             home: None,

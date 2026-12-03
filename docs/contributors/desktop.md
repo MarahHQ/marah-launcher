@@ -179,6 +179,15 @@ ends the session when the reaper exits. With `game_env`, each look adds every pr
 environment has that whole entry (`ProcessTree::with_env`, from `/proc/<pid>/environ` on Unix),
 and those below it. On Windows `with_env` returns nothing.
 
+A launch can also set `LaunchSpec::prompt_process`, as the Steam plugin sets `steamwebhelper`
+on Linux. A game with several launch options and no saved choice starts only after the player
+picks one in Steam's dialog. Gamescope shows no window it wasn't told about, so the dialog stayed
+hidden and the launch gave up. With `prompt_process`, once `HostConfig::prompt_after` (3 s)
+passes without the game, each look finds that program with `find`, adds the processes below it
+with `members`, and calls `Windows::show_prompt`. After `show_prompt` returns `true`, each look
+calls `keep_game` instead, so the player can still bring the launcher back. Only the Gamescope
+adapter shows anything. Other desktops show the dialog by themselves.
+
 ### The watch loop
 
 `sessions/watch.rs` runs the loop. Each look asks the desktop through `spawn_blocking`, because

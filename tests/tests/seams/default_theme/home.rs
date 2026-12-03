@@ -350,9 +350,7 @@ fn a_game_played_from_its_game_hub_in_a_system_s_games_comes_back_to_them_on_it(
     });
 
     assert_eq!(host.core().view().screen, ScreenId::GameDetail, "the game ended where it started");
-    // Escape answers "How far did it get?" with Not now; the next is Back.
-    assert!(host.core().view().result_prompt.is_some());
-    host.navigate(Key::Escape);
+    assert!(host.core().view().result_prompt.is_none(), "nothing asks after the game");
     host.navigate(Key::Escape);
     assert_eq!(host.core().view().screen, ScreenId::Library);
     assert_eq!(host.count("systems-back"), 1, "the system's games");

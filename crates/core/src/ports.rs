@@ -231,6 +231,15 @@ pub trait Windows: Send + Sync {
     /// that shows only the windows it was told about (Gamescope) is told about the new ones;
     /// elsewhere this does nothing, so the player's own window switches stay theirs.
     fn keep_game(&self, _ids: &[u32]) {}
+    /// Shows the windows of the processes `ids`, which may ask the player something before a
+    /// handed-over game starts (Steam's launch-option dialog), while the launcher waits for the
+    /// game. A desktop that shows only the windows it was told about (Gamescope) is told about
+    /// them; elsewhere they show by themselves, and this does nothing. `false` when nothing was
+    /// shown: the core asks again on its next look, and once shown, keeps them on screen with
+    /// [`Windows::keep_game`].
+    fn show_prompt(&self, _ids: &[u32]) -> bool {
+        false
+    }
     /// Whether one of the processes `ids` has a window. `None` when the system doesn't say.
     fn has_window(&self, _ids: &[u32]) -> Option<bool> {
         None

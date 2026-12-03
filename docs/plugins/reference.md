@@ -62,7 +62,7 @@ kind = "emulator"
 name = "PS5"
 emulator = "KytyPS5"
 version = "0.1.0"
-host_api = "^0.7"
+host_api = "^0.8"
 platforms = ["linux", "macos", "windows"]
 console = "PS5"
 capabilities = ["catalog", "downloader", "installer", "configurator", "launcher", "compatibility", "slots", "game_installer", "backup"]
@@ -114,7 +114,7 @@ cover = "cover.jpg"
 | `name` | yes | What the player sees: in the plugin lists, on the plugin page, and where a sentence means the console. An emulator names its console: `PS5`. |
 | `emulator` | no | For an emulator, the name of the program it installs and runs, such as `KytyPS5`. Sentences about the program use it. Leave it out when the program has no name of its own: `name` is used. |
 | `version` | yes | The plugin's semver version. |
-| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.7`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.7.0`. |
+| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.8`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.8.0`. |
 | `platforms` | no | `linux`, `macos`, `windows`. Empty means every system. |
 | `console` | no | For an emulator, the console it plays: ASCII letters, digits and `-`, kept in uppercase (`ps5` and `PS5` are one console). The host gives the emulator that console's releases. Not the systems the plugin runs on. |
 | `capabilities` | no | The capabilities `init` provides, in snake case. See [Capabilities](#capabilities). |
@@ -546,6 +546,11 @@ allows `program`. It then watches the process and stops it.
   game carries, such as `("SteamAppId", "570")`. Set it when the program that runs the game moves
   it out of the found process's tree, as Steam's runtime does. The host then counts each process
   with that entry as the game's. `None`: the game is the found process's tree.
+- `prompt_process`: with `game_process`, text in the command line of the program that may ask
+  the player something before the game starts, such as `steamwebhelper` for Steam's
+  launch-option dialog. If the game hasn't shown up after a few seconds, the host shows that
+  program's windows until the game starts. Under Gamescope nothing else would show them.
+  `None`: nothing shows while the host waits.
 - `relaunch`: an exit `code` and an `env`. When the program exits with that code, the host
   starts it again in the same session, with `env` added.
 - `sandbox`: a `Sandbox` with the `Location`s the game may `read` and may `write`. On Linux the

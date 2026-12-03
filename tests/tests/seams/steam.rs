@@ -225,6 +225,27 @@ async fn a_program_that_gets_the_reaper_s_id_is_not_the_game() {
     );
 }
 
+/// A game with several launch options and no saved choice (Command & Conquer Generals: the game
+/// or World Builder) starts only once the player picks one in Steam's dialog, a window of
+/// Steam's web helper. Gamescope hid it, and the launch gave up after two minutes: while the
+/// game is late, Steam's windows show, and the game takes their place once it starts.
+#[tokio::test]
+async fn steam_s_launch_option_dialog_shows_while_the_game_waits_for_the_player_s_pick() {
+    let s = boot().await;
+    s.test.spawner.on_path("steam", Path::new("/usr/bin/steam"));
+    s.test.core.dispatch(Command::Session(SessionCmd::Launch("emu-steam:570".parse().unwrap()))).await.unwrap();
+    s.test.spawner.wait_for(1).await.exit(0);
+    s.test.processes.start(6000, "/home/p/.local/share/Steam/ubuntu12_64/steamwebhelper -lang=en");
+
+    s.test.clock.advance(Duration::from_millis(200)).await;
+    assert_eq!(s.test.windows.prompts(), [vec![6000]], "Steam's dialog shows");
+
+    s.test.processes.start(7001, "/home/p/.local/share/Steam/ubuntu12_32/reaper SteamLaunch AppId=570 -- dota");
+    s.test.clock.advance(Duration::from_millis(100)).await;
+    let shown = s.test.windows.shown();
+    assert!(shown.contains(&launcher_testkit::Shown::Game(7001)), "the game took the screen: {shown:?}");
+}
+
 /// Steam wasn't running, so Play started its client, which stays after the game. Log out asks
 /// Steam to shut down (it saves and syncs first), and waits for the client to end.
 #[tokio::test]

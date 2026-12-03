@@ -669,12 +669,9 @@ impl LibrarySubsystem {
         self.change(Area::Catalogs, |s| s.community = Arc::new(community));
     }
 
-    /// Saves the player's answer to "How far did it get?" for `game` on `build`: a result, or
-    /// `None` for "Not now".
-    pub fn answer(&self, game: &GameKey, level: Option<CompatLevel>, build: Option<&str>) -> CoreResult<()> {
-        if let Some(level) = level
-            && !CompatLevel::RESULTS.contains(&level)
-        {
+    /// Saves the player's answer to "How far did it get?" for `game` on `build`.
+    pub fn answer(&self, game: &GameKey, level: CompatLevel, build: Option<&str>) -> CoreResult<()> {
+        if !CompatLevel::RESULTS.contains(&level) {
             return Err(CoreError::Invalid(format!("no result {:?}", level.as_str())));
         }
         self.inner.records.answer(game, level, build).map_err(|e| CoreError::Io(e.to_string()))?;
@@ -697,12 +694,6 @@ impl LibrarySubsystem {
     /// The player's results, sent and not.
     pub fn rated(&self) -> Vec<Rated> {
         self.inner.records.rated()
-    }
-
-    /// Whether the player answered "How far did it get?" for `game` on `build`, or said
-    /// "Not now" to it.
-    pub fn answered(&self, game: &GameKey, build: Option<&str>) -> bool {
-        self.inner.records.answered(game, build)
     }
 
     /// Keeps the fetch of the art around the selection, and returns the last one, to stop.
@@ -905,11 +896,10 @@ mod tests {
         lib.handle(LibraryCmd::Hide { game: game.clone(), hidden: false }).unwrap();
         assert!(!lib.snapshot().hidden(&game));
 
-        assert!(lib.answer(&game, Some(CompatLevel::Playable), Some("1")).is_err(), "the community's level only");
-        assert!(lib.answer(&game, Some(CompatLevel::Unknown), Some("1")).is_err());
-        lib.answer(&game, Some(CompatLevel::Menus), Some("1")).unwrap();
+        assert!(lib.answer(&game, CompatLevel::Playable, Some("1")).is_err(), "the community's level only");
+        assert!(lib.answer(&game, CompatLevel::Unknown, Some("1")).is_err());
+        lib.answer(&game, CompatLevel::Menus, Some("1")).unwrap();
         assert_eq!(lib.snapshot().result(&game), Some(CompatLevel::Menus));
-        assert!(lib.answered(&game, Some("1")));
     }
 
     #[test]

@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::app::Route;
 use crate::changes::Area;
 use crate::error::require;
-use crate::sessions::{Ending, NewSession, SessionCmd, log_path, outcome};
+use crate::sessions::{Ending, NewSession, SessionCmd, log_path, problem};
 use crate::{Core, CoreError, CoreResult, DirStorage, Kernel, ProcessExit, SpawnCommand, folders};
 
 /// Emulator settings with the game's own settings on top.
@@ -169,11 +169,11 @@ pub(crate) async fn launch(core: &Core, game: GameKey) -> CoreResult<()> {
     let new = NewSession {
         game: game.clone(),
         title,
-        build: core.builds().build_of(&plugin),
         command,
         log: log_path(&kernel.host().data_dir, &game),
         game_process: spec.game_process,
         game_env: spec.game_env,
+        prompt_process: spec.prompt_process,
     };
     let started = core.sessions().start(claim, new).await?;
     let session = started.session;
@@ -235,11 +235,11 @@ pub(crate) async fn open_emulator(core: &Core, plugin: &PluginId) -> CoreResult<
     let new = NewSession {
         game: window.clone(),
         title: name,
-        build: core.builds().build_of(plugin),
         command,
         log: log_path(&kernel.host().data_dir, &window),
         game_process: None,
         game_env: None,
+        prompt_process: None,
     };
     let started = core.sessions().start(claim, new).await?;
     let session = started.session;
@@ -269,14 +269,9 @@ async fn finish(
     let exit = ExitInfo { code: ended.code, success: ended.success, duration_ms };
     tracing::info!(plugin_id = %game.plugin, %session, ?exit, played_any, "game exited");
     if let Some(ended) = core.sessions().end(session, played_any.then_some(played)) {
-        let answered = core.library().answered(game, ended.build.as_deref());
         let hand_over = core.kernel().host().hand_over_timeout;
-        let outcome = outcome(&Ending { session: &ended, played_any, exit: &exit, played, answered, hand_over });
-        if let Some(problem) = outcome.problem {
+        if let Some(problem) = problem(&Ending { session: &ended, played_any, exit: &exit, played, hand_over }) {
             core.notices().game_problem(game, problem);
-        }
-        if outcome.ask_result {
-            core.state().result_prompt = Some((game.clone(), ended.build));
         }
     }
     if core.prefs().return_on_exit {
@@ -326,11 +321,11 @@ pub(crate) fn ask_result(core: &Core, game: GameKey) -> CoreResult<()> {
     Ok(())
 }
 
-/// The player's answer to "How far did it get?", or `None` for "Not now".
+/// The player's answer to "How far did it get?", or `None` for "Not now", which keeps nothing.
 pub(crate) fn report_result(core: &Core, level: Option<CompatLevel>) -> CoreResult<()> {
     let Some((game, build)) = core.state().result_prompt.take() else { return Ok(()) };
-    core.library().answer(&game, level, build.as_deref())?;
-    if level.is_some() {
+    if let Some(level) = level {
+        core.library().answer(&game, level, build.as_deref())?;
         crate::ratings::queue(core, &game)?;
     }
     core.changed(Area::Sessions);

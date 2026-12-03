@@ -95,19 +95,45 @@ pub(super) struct HandOver {
     /// The game's processes also carry this environment variable, when the program that runs it
     /// reparents it out of the launched process's tree (`LaunchSpec::game_env`).
     env: Option<(String, String)>,
+    /// The text of the command line of the program whose windows may ask the player something
+    /// before the game starts (`LaunchSpec::prompt_process`).
+    prompt: Option<String>,
 }
 
 /// The hand-over of a launch whose game has `game_process` in its command line: looked up
 /// before the launch starts anything. `env` names the game's processes for a program that
-/// reparents them (Steam's runtime).
+/// reparents them (Steam's runtime). `prompt` names the program that may ask the player
+/// something first (Steam's launch-option dialog).
 pub(super) async fn hand_over(
     sessions: &SessionsSubsystem,
     game_process: String,
     env: Option<(String, String)>,
+    prompt: Option<String>,
 ) -> HandOver {
     let looking = game_process.clone();
     let before = sessions.blocking(move |_, processes| processes.find(&looking)).await;
-    HandOver { game_process, before, env }
+    HandOver { game_process, before, env, prompt }
+}
+
+/// Shows the windows of the program with `prompt` in its command line, and of the processes
+/// below it, while the game hasn't shown up: Steam asks which launch option to start in a
+/// window of its own, and the game starts only once the player answers. Once `shown`, only the
+/// windows it opens after are added, as for a game in front, so the player can still bring the
+/// launcher back. True once shown.
+async fn show_prompt(sessions: &SessionsSubsystem, prompt: String, shown: bool) -> bool {
+    sessions
+        .blocking(move |desktop, processes| {
+            let ids: Vec<u32> = processes.find(&prompt).into_iter().flat_map(|id| processes.members(id)).collect();
+            if ids.is_empty() {
+                return shown;
+            }
+            if shown {
+                desktop.keep_game(&ids);
+                return true;
+            }
+            desktop.show_prompt(&ids)
+        })
+        .await
 }
 
 /// The session `session` of the game `process` started, until it ends: its first process's
@@ -121,7 +147,7 @@ pub(super) async fn run(
     mut stop: oneshot::Receiver<()>,
     hand_over: Option<HandOver>,
 ) -> Option<ProcessExit> {
-    let Some(HandOver { game_process, before, env }) = hand_over else {
+    let Some(HandOver { game_process, before, env, prompt }) = hand_over else {
         return Some(follow(sessions, session, Followed::Started(process), stop, None).await);
     };
     // Steam's client, when the launch started it, keeps running after the game: it is reaped
@@ -164,6 +190,8 @@ pub(super) async fn run(
     });
     let (timings, clock) = (sessions.timings(), sessions.clock().clone());
     let deadline = clock.now() + timings.hand_over_timeout;
+    let prompt_from = clock.now() + timings.prompt_after;
+    let mut prompt_shown = false;
     loop {
         tokio::select! {
             // Nothing of the game runs yet: nothing to close, and nothing was played.
@@ -179,6 +207,9 @@ pub(super) async fn run(
         }
         if clock.now() >= deadline {
             return None;
+        }
+        if let Some(prompt) = prompt.as_ref().filter(|_| clock.now() >= prompt_from) {
+            prompt_shown = show_prompt(&sessions, prompt.clone(), prompt_shown).await;
         }
     }
 }

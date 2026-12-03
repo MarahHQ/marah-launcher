@@ -437,8 +437,8 @@ pub trait WindowFixture {
 }
 
 /// What the sessions rely on from a [`Windows`] adapter: `has_window` answers for the processes
-/// it is given, not for any process, and `show_game` brings nothing to the front for processes
-/// without a window. A desktop may not say whether a process has a window (`None`); it must
+/// it is given, not for any process, and neither `show_game` nor `show_prompt` shows anything
+/// for processes without a window. A desktop may not say whether a process has a window (`None`); it must
 /// never say the wrong thing.
 pub fn windows(adapter: &dyn Windows, fixture: &mut dyn WindowFixture) {
     let windowed = fixture.windowed();
@@ -451,6 +451,8 @@ pub fn windows(adapter: &dyn Windows, fixture: &mut dyn WindowFixture) {
     assert_ne!(adapter.has_window(&[]), Some(true), "contract windows: has_window for no process");
     assert!(!adapter.show_game(&[windowless]), "contract windows: show_game for {windowless}, which has no window");
     assert!(!adapter.show_game(&[]), "contract windows: show_game for no process");
+    assert!(!adapter.show_prompt(&[windowless]), "contract windows: show_prompt for {windowless}, which has no window");
+    assert!(!adapter.show_prompt(&[]), "contract windows: show_prompt for no process");
 }
 
 /// The size of a piece of the torrent the [`torrents`] contract downloads.
