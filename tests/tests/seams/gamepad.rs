@@ -162,15 +162,12 @@ fn while_the_launcher_s_window_is_not_focused_the_pad_is_the_other_window_s() {
 }
 
 #[test]
-fn after_a_game_closes_the_launcher_asks_how_far_it_got() {
+fn cross_answers_how_far_it_got() {
     let mut host = composed(|h| h.plugin(FakeCatalog::new("emu-a").playable().games(["Alpha"]).build()));
     host.ui.start().unwrap();
     host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
-    host.dispatch(Command::Session(SessionCmd::Launch("emu-a:G0".parse().unwrap())));
-    watch_until(&mut host, "the game is in front", |core| core.game_in_front());
+    host.dispatch(Command::AskResult("emu-a:G0".parse().unwrap()));
     host.pump();
-    host.test.spawner.spawned()[0].exit(0);
-    watch_until(&mut host, "the game closed", |core| !core.game_running());
     let asked = i_slint_backend_testing::ElementHandle::find_by_accessible_label(host.instance(), "result-prompt")
         .map(|e| e.accessible_value().unwrap_or_default().to_string())
         .collect::<Vec<_>>();

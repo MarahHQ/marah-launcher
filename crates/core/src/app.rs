@@ -176,10 +176,10 @@ pub enum Command {
     Backup(crate::BackupCmd),
     /// "Rate how it runs": asks "How far did it get?" for this game.
     AskResult(GameKey),
-    /// The player's answer to "How far did it get?" after playing: one of
+    /// The player's answer to "How far did it get?": one of
     /// [`CompatLevel::RESULTS`](launcher_api::CompatLevel::RESULTS) (`ingame`, `menus`, `boots` or
-    /// `nothing`), or `None` for "Not now". It is the player's own result for the game, saved,
-    /// and shown with its compatibility.
+    /// `nothing`), or `None` for "Not now", which keeps nothing. It is the player's own result for
+    /// the game, saved, and shown with its compatibility.
     ReportResult(Option<launcher_api::CompatLevel>),
     /// "Send ratings": the player's results go to the community lists that take reports, each
     /// after the player saw it and said yes.
@@ -398,6 +398,7 @@ impl Core {
                     watch_every: kernel.host().watch_every,
                     show_timeout: kernel.host().show_timeout,
                     hand_over_timeout: kernel.host().hand_over_timeout,
+                    prompt_after: kernel.host().prompt_after,
                     stop_grace: kernel.host().stop_grace,
                 },
                 kernel.config().clone(),

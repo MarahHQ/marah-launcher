@@ -58,7 +58,7 @@ fn switching_keeps_screen_selection_and_running_games() {
 }
 
 /// A theme of its own layout that puts its screens in the kit's `ShellKeys` and `Overlays`
-/// gets every overlay, with its keys: here the result prompt after a game.
+/// gets every overlay, with its keys: here the result prompt of "Rate how it runs".
 #[test]
 fn a_theme_with_the_kit_s_shell_answers_the_result_prompt() {
     let mut host = composed(with_examples);

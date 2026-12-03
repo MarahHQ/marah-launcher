@@ -32,8 +32,8 @@ launcher** turns this off.
 
 ## Rate how a game runs
 
-After a game closes, the launcher may ask "How far did <game> get?". It asks once for each
-emulator build. To give another result, choose **Rate how it runs** in the game's menu.
+To say how far a game got, choose **Rate how it runs** in the game's menu. The launcher asks
+"How far did <game> get?". **Not now** keeps nothing.
 
 Your result stays on this PC until you send it. The launcher uses it to pick the
 [best version](finding-games.md#best-for-this-pc) of a game in the Catalog.

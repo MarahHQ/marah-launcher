@@ -1283,7 +1283,7 @@ pub struct AppView {
     /// Work going on in the background, for example "Downloading game art 3/40".
     #[serde(serialize_with = "mark::text")]
     pub task: Option<String>,
-    /// "How far did it get?", for a game that just closed: its title.
+    /// "How far did it get?", from "Rate how it runs": the game's title.
     #[serde(serialize_with = "mark::has")]
     pub result_prompt: Option<String>,
     /// "Send ratings", from Settings: the player's results that wait to go to the community

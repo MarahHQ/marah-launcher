@@ -8,8 +8,7 @@
 //! subsystem spawns it and watches it ([`watch`]) until none of the game's processes is left,
 //! or Stop closes it. The core then ends the session ([`SessionsSubsystem::end`]): the
 //! subsystem saves the play time (`app.playtime`, [`playtime`]), and the core does what the
-//! other areas need, such as notices, the "How far did it get?" question and the plugin's
-//! `on_exit`.
+//! other areas need, such as notices and the plugin's `on_exit`.
 //!
 //! It follows the subsystem pattern of [`crate::torrents`]: its own lock, only the ports it
 //! needs ([`SessionPorts`]), [`SessionsSubsystem::handle`] and [`SessionsSubsystem::snapshot`],
@@ -30,8 +29,8 @@ use launcher_api::{Event, GameKey, PluginId, SessionId};
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
 
-pub(crate) use self::ending::{Ending, outcome};
-pub(crate) use self::playtime::{PLAYED_AT_LEAST, PlayTimes, days_between, now_secs};
+pub(crate) use self::ending::{Ending, problem};
+pub(crate) use self::playtime::{PlayTimes, days_between, now_secs};
 use crate::changes::{Area, Notifier};
 use crate::config::ConfigService;
 use crate::{Clock, CoreError, CoreResult, EventBus, ProcessExit, ProcessSpawner, ProcessTree, SpawnCommand, Windows};
@@ -63,8 +62,6 @@ pub(crate) struct Session {
     pub started: Instant,
     /// Where the game's output goes.
     pub log: PathBuf,
-    /// The emulator build the game runs on, when the emulator has builds.
-    pub build: Option<String>,
     /// The environment variable that names a handed-over game's processes, when the program
     /// that runs it reparents them out of the found process's tree (`LaunchSpec::game_env`).
     pub game_env: Option<(String, String)>,
@@ -92,7 +89,6 @@ impl SessionsSnapshot {
 pub(crate) struct NewSession {
     pub game: GameKey,
     pub title: String,
-    pub build: Option<String>,
     /// The checked program, with its real paths. The subsystem sets its log.
     pub command: SpawnCommand,
     /// Where the game's output goes.
@@ -103,6 +99,9 @@ pub(crate) struct NewSession {
     /// The environment variable that names the handed-over game's processes
     /// (`LaunchSpec::game_env`).
     pub game_env: Option<(String, String)>,
+    /// The text of the command line of the program whose windows may ask the player something
+    /// before a handed-over game starts (`LaunchSpec::prompt_process`).
+    pub prompt_process: Option<String>,
 }
 
 /// A started session.
@@ -142,6 +141,9 @@ pub(crate) struct Timings {
     pub show_timeout: Duration,
     /// How long the game another program starts may take to show up.
     pub hand_over_timeout: Duration,
+    /// How long that game may take to show up before the windows that may ask the player
+    /// something are shown (`LaunchSpec::prompt_process`).
+    pub prompt_after: Duration,
     /// How long Stop waits for the game to close before it kills it.
     pub stop_grace: Duration,
 }
@@ -356,13 +358,13 @@ impl SessionsSubsystem {
     /// Spawns the game the core resolved, adds its session and tells the plugins
     /// ([`Event::ProcessStarted`]). `claim` lets go once the session is there. The caller awaits [`Started::ended`], then calls [`Self::end`].
     pub async fn start(&self, claim: Claim, new: NewSession) -> CoreResult<Started> {
-        let NewSession { game, title, build, mut command, log, game_process, game_env } = new;
+        let NewSession { game, title, mut command, log, game_process, game_env, prompt_process } = new;
         let plugin = game.plugin.clone();
         command.keep_running = game_process.is_some();
         // A game's environment names its processes only for a game handed to another program.
         let game_env = game_process.as_ref().and(game_env);
         let hand_over = match game_process {
-            Some(game_process) => Some(watch::hand_over(self, game_process, game_env.clone()).await),
+            Some(game_process) => Some(watch::hand_over(self, game_process, game_env.clone(), prompt_process).await),
             None => None,
         };
         keep_previous_log(&log);
@@ -385,17 +387,7 @@ impl SessionsSubsystem {
             let session = SessionId(state.last_session);
             state.sessions.insert(
                 session,
-                Session {
-                    game: game.clone(),
-                    title,
-                    stopping: false,
-                    shown: false,
-                    pid,
-                    started,
-                    log,
-                    build,
-                    game_env,
-                },
+                Session { game: game.clone(), title, stopping: false, shown: false, pid, started, log, game_env },
             );
             state.stops.insert(session, stop_tx);
             (session, !std::mem::replace(&mut state.desktop_checked, true))

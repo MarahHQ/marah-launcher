@@ -218,7 +218,6 @@ async fn a_game_another_program_never_starts_ends_with_a_notice() {
     assert!(!exit.success, "{exit:?}");
     let notices = t.core.view().notices;
     assert!(notices.iter().any(|n| n.contains("A didn't start")), "{notices:?}");
-    assert_eq!(t.core.view().result_prompt, None, "nothing was played");
     assert_eq!(emu.exits().len(), 1, "the plugin hears of it");
 }
 
@@ -235,7 +234,6 @@ async fn stop_before_the_game_another_program_starts_shows_ends_with_nothing_pla
     closed(&mut events).await;
     let view = t.core.view();
     assert!(view.notices.is_empty(), "the player stopped it: {:?}", view.notices);
-    assert_eq!(view.result_prompt, None, "nothing was played");
     let stats = t.core.kernel().config().get(&["app", "playtime", "emu-a:G0"]);
     assert!(stats.is_null(), "no play time: {stats}");
     assert!(launcher.signals().is_empty(), "Steam was left alone");
@@ -259,6 +257,56 @@ async fn the_same_game_already_running_before_play_isn_t_taken_for_the_one_play_
     assert!(t.core.view().running.is_some(), "the other one ending doesn't end this one");
     t.processes.exit(game);
     closed(&mut events).await;
+}
+
+/// The command line of Steam's web helper, which draws Steam's launch-option dialog.
+const STEAM_HELPER: &str = "/home/p/.local/share/Steam/ubuntu12_64/steamwebhelper -lang=en";
+
+/// Steam asks which launch option to start before it starts the game, in a window of its web
+/// helper. Under Gamescope the launcher showed only the game's windows, so the dialog stayed
+/// hidden and the launch gave up after two minutes. Once the game is late, the helper's
+/// windows show; the windows it opens after are kept on screen; and the game replaces them.
+#[tokio::test]
+async fn the_program_that_asks_first_shows_while_the_handed_over_game_waits_for_the_answer() {
+    let (t, _) = core_with(FakeEmulator::new(vec!["A"]).handing_over("AppId=7 ").asking_first("steamwebhelper")).await;
+    let mut events = t.core.events();
+    let (_, launcher) = play(&t).await;
+    launcher.exit(0);
+    let helper = 6000;
+    t.processes.start(helper, STEAM_HELPER);
+    t.processes.add(helper, helper + 1);
+
+    // A game that starts at once shows nothing of Steam: the host's `prompt_after` is 100 ms.
+    t.clock.advance(Duration::from_millis(60)).await;
+    assert!(t.windows.prompts().is_empty(), "not yet: {:?}", t.windows.prompts());
+
+    until(&t, "Steam's windows show", || !t.windows.prompts().is_empty()).await;
+    assert_eq!(t.windows.prompts(), [vec![helper, helper + 1]], "the helper and the processes below it");
+    until(&t, "the windows Steam opens after are kept on screen", || {
+        t.windows.kept().contains(&vec![helper, helper + 1])
+    })
+    .await;
+    assert_eq!(t.windows.prompts().len(), 1, "shown once, so the player can still bring the launcher back");
+
+    // The player picked an option: Steam starts the game, which takes the screen.
+    let game = 9000;
+    t.processes.start(game, STEAM_GAME);
+    until(&t, "the game's window came to the front", || t.windows.shown().contains(&Shown::Game(game))).await;
+    t.processes.exit(game);
+    let exit = closed(&mut events).await;
+    assert!(exit.success, "{exit:?}");
+}
+
+#[tokio::test]
+async fn a_handed_over_game_with_nothing_asking_first_shows_no_other_program_while_it_waits() {
+    let (t, _) = core_with(FakeEmulator::new(vec!["A"]).handing_over("AppId=7 ")).await;
+    let (_, launcher) = play(&t).await;
+    launcher.exit(0);
+    t.processes.start(6000, STEAM_HELPER);
+
+    t.clock.advance(Duration::from_millis(300)).await;
+    assert!(t.windows.prompts().is_empty(), "{:?}", t.windows.prompts());
+    assert!(t.core.view().running.is_some(), "still waiting for the game");
 }
 
 #[tokio::test]

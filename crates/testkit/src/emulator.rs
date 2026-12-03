@@ -49,6 +49,9 @@ pub struct FakeEmulator {
     /// Its launch hands the game over to a process with this text in its command line, as
     /// `steam steam://rungameid/…` does.
     pub game_process: Option<String>,
+    /// While the host waits for the handed-over game, a process with this text in its command
+    /// line may ask the player something first, as Steam's launch-option dialog does.
+    pub prompt_process: Option<String>,
     /// A game its launcher won't start, and why.
     pub refuses: Option<(&'static str, &'static str)>,
     /// It has a community list that takes reports through the form [`FAKE_REPORT_FORM`],
@@ -75,6 +78,7 @@ impl FakeEmulator {
             build_size: None,
             broken_catalog: false,
             game_process: None,
+            prompt_process: None,
             refuses: None,
             list: false,
             close_answer: CloseAnswer::Closes,
@@ -88,6 +92,13 @@ impl FakeEmulator {
     /// Its launch hands the game over, as `steam steam://rungameid/…` does.
     pub fn handing_over(mut self, game_process: &str) -> Self {
         self.game_process = Some(game_process.into());
+        self
+    }
+
+    /// Before the handed-over game starts, the program with `prompt_process` in its command
+    /// line may ask the player something, as Steam's launch-option dialog does.
+    pub fn asking_first(mut self, prompt_process: &str) -> Self {
+        self.prompt_process = Some(prompt_process.into());
         self
     }
 
@@ -126,7 +137,7 @@ impl FakeEmulator {
             false => ("", String::new()),
         };
         StubPlugin::from_toml(&format!(
-            "id = \"{plugin_id}\"\nkind = \"emulator\"\n{names}\nversion = \"1.0.0\"\nhost_api = \"^0.7\"\n\
+            "id = \"{plugin_id}\"\nkind = \"emulator\"\n{names}\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
              capabilities = [\"catalog\", \"downloader\", \"installer\", \"launcher\", \"slots\"{compat}]\n\
              [permissions]\n{links}{permissions}\n"
         ))
@@ -303,6 +314,7 @@ impl Launcher for FakeEmulator {
             cwd: None,
             game_process: self.game_process.clone(),
             game_env: None,
+            prompt_process: self.prompt_process.clone(),
             relaunch: None,
             sandbox: None,
         })

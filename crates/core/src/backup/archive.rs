@@ -104,12 +104,11 @@ pub(crate) enum Kind {
 
 /// The app's settings that a backup holds, under `app`: none names a folder of this computer.
 /// Every plugin's settings come along whole.
-pub(crate) const APP_KEYS: [&str; 18] = [
+pub(crate) const APP_KEYS: [&str; 17] = [
     "playtime",
     "hidden_games",
     "results",
     "result_builds",
-    "result_skipped",
     "game_art",
     "disabled_plugins",
     "enabled_plugins",
@@ -547,16 +546,8 @@ mod tests {
         let mut keys: std::collections::BTreeSet<String> =
             crate::preferences::Pref::ALL.iter().map(|p| p.key().to_owned()).collect();
         keys.extend(
-            [
-                "results",
-                "result_builds",
-                "result_skipped",
-                "enabled_plugins",
-                "disabled_plugins",
-                "download_folder",
-                "install_folder",
-            ]
-            .map(String::from),
+            ["results", "result_builds", "enabled_plugins", "disabled_plugins", "download_folder", "install_folder"]
+                .map(String::from),
         );
         let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
         while let Some(folder) = folders.pop() {

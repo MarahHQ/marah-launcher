@@ -2,7 +2,7 @@ id = "classic"
 kind = "theme"
 name = "Classic"
 version = "0.3.0"
-host_api = "^0.7"
+host_api = "^0.8"
 capabilities = ["theme"]
 activation = "eager"
 

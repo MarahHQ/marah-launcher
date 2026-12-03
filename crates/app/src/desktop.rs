@@ -279,17 +279,9 @@ pub(crate) mod system {
         }
         let shown = run("xprop", &["-root", "GAMESCOPECTRL_BASELAYER_APPID"]);
         let Some(appid) = shown.as_deref().and_then(first_appid).filter(|id| *id != LAUNCHER_APPID) else { return };
-        let Some(visible) = xdotool(&["search", "--onlyvisible", ""]) else { return };
-        let visible: Vec<&str> = visible.split_whitespace().collect();
-        let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        seen.retain(|w, _| visible.contains(&w.as_str()));
-        let new: Vec<(&str, Option<u32>)> = visible
-            .iter()
-            .filter(|w| !seen.contains_key(**w))
-            .map(|w| (*w, xdotool(&["getwindowpid", w]).and_then(|p| p.parse().ok()).or_else(|| window_owner(w))))
-            .collect();
+        let Some(new) = new_windows() else { return };
         let game: Vec<&str> =
-            new.iter().filter(|(_, pid)| pid.is_some_and(|p| ids.contains(&p))).map(|(w, _)| *w).collect();
+            new.iter().filter(|(_, pid)| pid.is_some_and(|p| ids.contains(&p))).map(|(w, _)| w.as_str()).collect();
         tag(&game, appid);
         for (w, pid) in &new {
             match pid {
@@ -309,8 +301,44 @@ pub(crate) mod system {
                 ),
                 None => tracing::info!(window = w, "gamescope: a new window with no process id"),
             }
-            seen.insert((*w).to_owned(), *pid);
         }
+    }
+
+    /// The windows on screen that `SEEN` didn't have, each with its process, now in `SEEN`; the
+    /// windows no longer on screen leave it. `windows` then finds the windows that don't name
+    /// their process. `None` when `xdotool` doesn't answer.
+    fn new_windows() -> Option<Vec<(String, Option<u32>)>> {
+        let visible = xdotool(&["search", "--onlyvisible", ""])?;
+        let visible: Vec<&str> = visible.split_whitespace().collect();
+        let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.retain(|w, _| visible.contains(&w.as_str()));
+        let new: Vec<(String, Option<u32>)> = visible
+            .iter()
+            .filter(|w| !seen.contains_key(**w))
+            .map(|w| {
+                let pid = xdotool(&["getwindowpid", w]).and_then(|p| p.parse().ok()).or_else(|| window_owner(w));
+                ((*w).to_owned(), pid)
+            })
+            .collect();
+        for (w, pid) in &new {
+            seen.insert(w.clone(), *pid);
+        }
+        Some(new)
+    }
+
+    /// Under Gamescope, shows the windows of the processes `ids` in place of the launcher: they
+    /// ask the player something before the game starts (Steam's launch-option dialog), and
+    /// Gamescope shows no window it wasn't told about. They get the first process's id, as a
+    /// game does. The owners of the windows on screen are looked up first, so a window that
+    /// doesn't name its process is found too. False while they have no window, and outside
+    /// Gamescope, where the desktop shows them by itself.
+    pub fn show_prompt(ids: &[u32]) -> bool {
+        let Some(&appid) = ids.first() else { return false };
+        if !gamescope() {
+            return false;
+        }
+        new_windows();
+        gamescope_show(ids, appid)
     }
 
     /// Under Gamescope, tags the launcher's window so Gamescope shows it: in its Steam mode it
@@ -612,6 +640,16 @@ impl Windows for SystemWindows {
         system::keep_game(ids);
         #[cfg(not(target_os = "linux"))]
         let _ = ids;
+    }
+
+    fn show_prompt(&self, ids: &[u32]) -> bool {
+        #[cfg(target_os = "linux")]
+        return system::show_prompt(ids);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = ids;
+            false
+        }
     }
 
     fn show_launcher(&self) {

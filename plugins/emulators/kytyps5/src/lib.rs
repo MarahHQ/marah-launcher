@@ -595,6 +595,7 @@ impl Launcher for Kyty {
             cwd: run.cwd,
             game_process: None,
             game_env: None,
+            prompt_process: None,
             relaunch: None,
             sandbox: None,
         })

@@ -11,7 +11,7 @@ use crate::config::ConfigService;
 const PLAYTIME: [&str; 2] = ["app", "playtime"];
 
 /// A session shorter than this didn't really play.
-pub(crate) const PLAYED_AT_LEAST: Duration = Duration::from_secs(3);
+const PLAYED_AT_LEAST: Duration = Duration::from_secs(3);
 
 /// Play time of a game, saved under `app.playtime.<game>`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

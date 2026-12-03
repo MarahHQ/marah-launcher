@@ -37,8 +37,8 @@ pub(crate) struct AppState {
     pub library_view: GridQuery,
     /// The Catalog's.
     pub catalog_view: GridQuery,
-    /// A game that just closed, to ask the player how far it got, and the emulator build it
-    /// ran on.
+    /// "Rate how it runs": the game to ask the player how far it got, and the emulator build it
+    /// runs on.
     pub result_prompt: Option<(GameKey, Option<String>)>,
     /// "Send ratings", while it is open.
     pub ratings: Option<crate::ratings::SendRatings>,

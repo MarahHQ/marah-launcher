@@ -1,8 +1,7 @@
 //! The library's saved records: the games the player hid from the Catalog
 //! (`app.hidden_games`), the offers' covers kept for installed games (`app.game_art`), and the
-//! player's own results (`app.results`, with `app.result_builds` and `app.result_skipped`, the
-//! builds each answer was for, and `app.result_reports`, whether each was sent to its
-//! community list), and each game's folder (`app.game_folders`), where its game
+//! player's own results (`app.results`, with `app.result_builds`, the build each result was
+//! for, and `app.result_reports`, whether each was sent to its community list), and each game's folder (`app.game_folders`), where its game
 //! file is.
 
 use std::collections::{HashMap, HashSet};
@@ -19,7 +18,6 @@ const GAME_ART: [&str; 2] = ["app", "game_art"];
 const GAME_FOLDERS: [&str; 2] = ["app", "game_folders"];
 const RESULTS: &str = "results";
 const RESULT_BUILDS: &str = "result_builds";
-const RESULT_SKIPPED: &str = "result_skipped";
 const RESULT_REPORTS: &str = "result_reports";
 
 /// A result of the player's, for "Send ratings".
@@ -131,18 +129,12 @@ impl Records {
         results.iter().filter_map(|(game, level)| Some((game.clone(), CompatLevel::deserialize(level).ok()?))).collect()
     }
 
-    /// Saves the player's answer for `game` on `build`: a result, or `None` for "Not now".
-    pub fn answer(&self, game: &GameKey, level: Option<CompatLevel>, build: Option<&str>) -> std::io::Result<()> {
+    /// Saves the player's result for `game` on `build`.
+    pub fn answer(&self, game: &GameKey, level: CompatLevel, build: Option<&str>) -> std::io::Result<()> {
         let game = game.to_string();
         let set = |key: &str, value: Value| self.config.set(&["app", key, &game], value);
-        let build = build.map(Value::from).unwrap_or(Value::Null);
-        match level {
-            Some(level) => {
-                set(RESULTS, Value::from(level.as_str()))?;
-                set(RESULT_BUILDS, build)
-            }
-            None => set(RESULT_SKIPPED, build),
-        }
+        set(RESULTS, Value::from(level.as_str()))?;
+        set(RESULT_BUILDS, build.map(Value::from).unwrap_or(Value::Null))
     }
 
     /// Keeps the result just saved for `game` as not sent yet, with `log`: the end of the
@@ -176,14 +168,6 @@ impl Records {
             .collect();
         rated.sort_by_key(|r| r.game.to_string());
         rated
-    }
-
-    /// Whether the player answered for `game` on `build`, or said "Not now" to it. A game with
-    /// no build is always asked.
-    pub fn answered(&self, game: &GameKey, build: Option<&str>) -> bool {
-        let Some(build) = build else { return false };
-        let game = game.to_string();
-        [RESULT_BUILDS, RESULT_SKIPPED].iter().any(|key| self.config.get(&["app", key, &game]).as_str() == Some(build))
     }
 }
 
@@ -226,26 +210,20 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_is_for_its_build_and_not_now_counts_as_one() {
+    fn a_result_is_saved_with_its_build() {
         let r = records();
         let game = key("emu:g");
-        assert!(!r.answered(&game, None), "a game with no build is always asked");
-        r.answer(&game, Some(CompatLevel::Ingame), Some("1.0")).unwrap();
+        r.answer(&game, CompatLevel::Ingame, Some("1.0")).unwrap();
         assert_eq!(r.config.get(&["app", RESULTS]), serde_json::json!({ "emu:g": "ingame" }), "the saved format");
+        assert_eq!(r.config.get(&["app", RESULT_BUILDS]), serde_json::json!({ "emu:g": "1.0" }), "the saved format");
         assert_eq!(r.results().get("emu:g"), Some(&CompatLevel::Ingame));
-        assert!(r.answered(&game, Some("1.0")));
-        assert!(!r.answered(&game, Some("1.1")), "a new build asks again");
-
-        r.answer(&game, None, Some("1.1")).unwrap();
-        assert!(r.answered(&game, Some("1.1")), "\"Not now\" for that build");
-        assert_eq!(r.results().get("emu:g"), Some(&CompatLevel::Ingame), "the result stays");
     }
 
     #[test]
     fn a_result_waits_to_be_sent_until_it_is_and_a_new_one_waits_again() {
         let r = records();
         let game = key("emu:g");
-        r.answer(&game, Some(CompatLevel::Menus), Some("1.0")).unwrap();
+        r.answer(&game, CompatLevel::Menus, Some("1.0")).unwrap();
         r.queue_report(&game, "the end of the log").unwrap();
         let rated = Rated {
             game: game.clone(),
@@ -264,7 +242,7 @@ mod tests {
         );
         assert_eq!(r.rated(), vec![Rated { log: String::new(), sent: true, ..rated }], "the log goes once sent");
 
-        r.answer(&game, Some(CompatLevel::Ingame), Some("1.1")).unwrap();
+        r.answer(&game, CompatLevel::Ingame, Some("1.1")).unwrap();
         r.queue_report(&game, "").unwrap();
         assert!(!r.rated()[0].sent, "a new result is sent again");
     }
@@ -272,7 +250,7 @@ mod tests {
     #[test]
     fn a_result_from_before_sending_waits_with_no_log() {
         let r = records();
-        r.answer(&key("emu:g"), Some(CompatLevel::Boots), None).unwrap();
+        r.answer(&key("emu:g"), CompatLevel::Boots, None).unwrap();
         let rated = r.rated();
         assert_eq!((rated[0].sent, rated[0].log.as_str(), rated[0].build.as_deref()), (false, "", None));
     }

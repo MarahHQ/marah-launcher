@@ -337,7 +337,7 @@ Tests in `contract.rs` hold every kit file to three rules:
 | `power-menu.slint` | `PowerMenu`, `PowerMenuSheet` | The power menu: Log out, restart the launcher, Restart, Shut down, or quit. |
 | `progress-bar.slint` | `ProgressBar` | A thin progress bar. |
 | `question-prompt.slint` | `Question`, `QuestionPrompt` | A plugin's question at the start, with its two buttons. |
-| `result-prompt.slint` | `Ask`, `ResultPrompt` | "How far did it get?" after a game closes. |
+| `result-prompt.slint` | `Ask`, `ResultPrompt` | "How far did it get?", from "Rate how it runs". |
 | `reveal.slint` | `Reveal` | How far something has come in, as `move` and `fade` from 0 to 1. It comes in after its first frame and goes back out when `open` turns false. |
 | `send-ratings.slint` | `Sending`, `SendRatings` | Send ratings: the ratings that wait, then each picked report in full. |
 | `settings-frame.slint` | `Sections`, `PageScroll`, `SectionHead`, `PageSection`, `SettingsFrame` | The frame that Settings, a plugin's page and a game's own settings share: the header bar, the rail of section icons when there are two sections or more, and the page of sections. |

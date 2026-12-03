@@ -21,16 +21,8 @@ use serde_json::{Map, Value};
 use crate::config::ConfigService;
 
 /// The records under `app` kept by game key: an object by key, or a list of keys.
-const BY_GAME: [&str; 8] = [
-    "playtime",
-    "hidden_games",
-    "game_art",
-    "game_folders",
-    "results",
-    "result_builds",
-    "result_skipped",
-    "result_reports",
-];
+const BY_GAME: [&str; 7] =
+    ["playtime", "hidden_games", "game_art", "game_folders", "results", "result_builds", "result_reports"];
 
 /// Moves what the config keeps of each plugin that one of `plugins` replaces.
 pub(crate) fn move_replaced<'a>(
@@ -189,7 +181,6 @@ mod tests {
             "game_folders": { "emu-genesis:Sonic": { "folder": "games" } },
             "results": { "emu-nes:Contra": "playable" },
             "result_builds": { "emu-nes:Contra": "1.22.2" },
-            "result_skipped": ["emu-nes:Contra"],
             "result_reports": { "emu-genesis:Sonic": { "sent": true } },
             "disabled_plugins": ["emu-genesis", "pc"],
             "enabled_plugins": [],
@@ -215,7 +206,7 @@ mod tests {
 
     fn retro() -> PluginManifest {
         PluginManifest::from_toml(
-            "id = \"emu-retro\"\nkind = \"emulator\"\nname = \"Retro\"\nversion = \"1.0.0\"\nhost_api = \"^0.7\"\n\
+            "id = \"emu-retro\"\nkind = \"emulator\"\nname = \"Retro\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
              [[replaces]]\nplugin = \"emu-nes\"\nconsole = \"NES\"\n\
              [[replaces]]\nplugin = \"emu-genesis\"\nconsole = \"GENESIS\"\n",
         )
@@ -239,7 +230,6 @@ mod tests {
         assert_eq!(app("game_folders"), serde_json::json!({ "emu-retro:GENESIS/Sonic": { "folder": "games" } }));
         assert_eq!(app("results"), serde_json::json!({ "emu-retro:NES/Contra": "playable" }));
         assert_eq!(app("result_builds"), serde_json::json!({ "emu-retro:NES/Contra": "1.22.2" }));
-        assert_eq!(app("result_skipped"), serde_json::json!(["emu-retro:NES/Contra"]));
         assert_eq!(app("result_reports"), serde_json::json!({ "emu-retro:GENESIS/Sonic": { "sent": true } }));
         assert_eq!(app("disabled_plugins"), serde_json::json!(["pc"]));
         assert_eq!(config.get(&["app", "consoles", "emu-retro"]), serde_json::json!({ "GENESIS": false }));

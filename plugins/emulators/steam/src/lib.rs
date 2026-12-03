@@ -10,7 +10,10 @@
 //!   starts with `flatpak run com.valvesoftware.Steam …`. Steam starts it under
 //!   `reaper SteamLaunch AppId=<id> -- …`, and the host follows that process
 //!   (`LaunchSpec::game_process`). At a game's first start Steam runs its install scripts first,
-//!   each under `reaper SteamLaunch AppId=<id> Install=1 -- …`: those aren't the game.
+//!   each under `reaper SteamLaunch AppId=<id> Install=1 -- …`: those aren't the game. A game
+//!   with several launch options and no saved choice waits for the player to pick one in
+//!   Steam's dialog: the host shows `steamwebhelper`'s windows while it waits
+//!   (`LaunchSpec::prompt_process`), which Gamescope would hide.
 //! - Play on macOS: `open steam://rungameid/<id>`; on Windows: `steam.exe -silent …` from
 //!   Steam's folder. Steam has no reaper there: the host follows the first program in the
 //!   game's folder (`steamapps/common/<installdir>/`).
@@ -55,6 +58,9 @@ const UPDATE_PAUSED: u64 = 512;
 const DOWNLOADING: u64 = 1 << 20;
 const STAGING: u64 = 1 << 21;
 const COMMITTING: u64 = 1 << 22;
+/// The program whose windows ask the player something before a game starts: Steam's web
+/// helper draws its launch-option dialog.
+const PROMPT_PROCESS: &str = "steamwebhelper";
 /// The link that opens Steam's own Downloads page.
 const DOWNLOADS: &str = "steam://open/downloads";
 
@@ -478,6 +484,10 @@ impl Launcher for Steam {
             // No reaper: the game is the first program in its folder, and those below it.
             Platform::Macos | Platform::Windows => (game.path.clone(), None),
         };
+        // A game with more than one launch option and no choice saved starts only once the
+        // player picks one in Steam's dialog, a window of Steam's web helper. Under Gamescope
+        // only the windows the host is told about show, so the host is told about Steam's.
+        let prompt_process = (self.platform == Platform::Linux).then(|| PROMPT_PROCESS.to_owned());
         Ok(LaunchSpec {
             program: client.program,
             args: client.args.into_iter().map(LaunchArg::from).collect(),
@@ -485,6 +495,7 @@ impl Launcher for Steam {
             cwd: Some(client.cwd.unwrap_or(Location::Folder(game.dir))),
             game_process: Some(game_process),
             game_env,
+            prompt_process,
             relaunch: None,
             sandbox: None,
         })

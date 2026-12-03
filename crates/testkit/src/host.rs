@@ -70,6 +70,7 @@ impl FakeHost {
         host.stop_grace = Duration::from_millis(200);
         host.show_timeout = Duration::from_millis(500);
         host.hand_over_timeout = Duration::from_millis(500);
+        host.prompt_after = Duration::from_millis(100);
         host.watch_every = Duration::from_millis(20);
         host.torrent_poll = Duration::from_millis(10);
         host.store_poll = Duration::from_millis(10);

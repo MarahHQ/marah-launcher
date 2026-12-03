@@ -203,6 +203,13 @@ pub struct LaunchSpec {
     /// game is the tree of the process started or found.
     #[serde(default)]
     pub game_env: Option<(String, String)>,
+    /// For a handed-over game: text in the command line of the program whose windows may ask the
+    /// player something before the game starts, as Steam's launch-option dialog does
+    /// (`steamwebhelper`). While the game hasn't shown up after the host's `prompt_after`, the
+    /// host shows that program's windows: under Gamescope nothing else would. Only with
+    /// `game_process`. `None`: nothing shows while the host waits for the game.
+    #[serde(default)]
+    pub prompt_process: Option<String>,
     /// When the program exits with this rule's code, the host starts it again, with the rule's
     /// environment on top, in the same session: for a program that restarts itself through its
     /// launcher. `None`: every exit ends the game.
@@ -394,6 +401,7 @@ mod location_tests {
             cwd: Some(Location::Folder(game.clone())),
             game_process: None,
             game_env: None,
+            prompt_process: None,
             relaunch: None,
             sandbox: None,
         };

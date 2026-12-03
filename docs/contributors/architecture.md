@@ -221,7 +221,7 @@ routes a command to a flow when no one subsystem owns it.
 | `plugin_downloads.rs` | Starts and resumes a plugin's download plans. |
 | `plugin_settings.rs` | Sets plugin settings and theme options, runs plugin actions, maps host folders, turns plugins on or off. |
 | `release_downloads.rs` | Resolves the Catalog's downloads and installs, and turns torrent and install events into work. |
-| `launch.rs` | Starts games, ends their sessions, and asks "How far did it get?". |
+| `launch.rs` | Starts games, ends their sessions, and asks "How far did it get?" for "Rate how it runs". |
 | `ratings.rs` | "Send ratings": shows each of the player's results as a report and opens the list's form. |
 | `startup.rs` | The work the boot screen waits for: builds that install at the start, installs a crash stopped, and the plugins' startup work and questions. |
 | `closing.rs` | Closes the running games, then what their launches left running, before Log out, Restart and Shut down. |
