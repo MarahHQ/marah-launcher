@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/MarahHQ/marah-launcher/compare/v0.23.0...v0.23.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** update curve25519-dalek to 5.1.0 for RUSTSEC-2026-0620 ([f511782](https://github.com/MarahHQ/marah-launcher/commit/f5117825ed381674a22cb2036874404aa4b1f720))
+
 ## [0.23.0](https://github.com/MarahHQ/marah-launcher/compare/v0.22.0...v0.23.0) (2026-12-03)
 
 
