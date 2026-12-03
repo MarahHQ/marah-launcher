@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/MarahHQ/marah-launcher/compare/v0.22.0...v0.23.0) (2026-12-03)
+
+
+### Features
+
+* Steam's launch-option dialog shows under Gamescope, and no "How far did it get?" question after a game closes ([ca094e2](https://github.com/MarahHQ/marah-launcher/commit/ca094e2b42c95b7e84d4fafa4cdfb854df78453d))
+
 ## [0.22.0](https://github.com/MarahHQ/marah-launcher/compare/v0.21.0...v0.22.0) (2026-11-27)
 
 
