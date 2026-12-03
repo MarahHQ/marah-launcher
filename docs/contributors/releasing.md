@@ -83,7 +83,7 @@ The workflows are in `.github/workflows/`:
 
 | Workflow | When | What it does |
 | --- | --- | --- |
-| `ci.yml` | Pull requests, pushes to `main`, by hand | On Linux, side by side: Format, Clippy, Test (cargo-nextest) and cargo-deny |
+| `ci.yml` | Pull requests, pushes to `main`, by hand | On Linux, side by side: Format, Clippy, Test and cargo-deny. Test builds the tests once (a cargo-nextest archive) and runs them in three shares on three runners; CI's Linux builds link with mold |
 | `weekly.yml` | Mondays, by hand | The tests on Windows. On Linux: the real emulator releases, the desktop adapter under Xvfb and openbox, the trailer player, the game sandbox through the real bubblewrap, a real BitTorrent transfer, and `cargo deny check advisories` |
 | `release.yml` | Pushes to `main`, by hand | Release Please: the release pull request, then the draft release and its tag. Starts `package.yml` on the tag. |
 | `package.yml` | Started by `release.yml` on a tag, by hand | The packages on Linux, both Mac processors and Windows. On a tag it signs, publishes the release, and tells MarahHQ/marah-os and MarahHQ/packages. |

@@ -15,6 +15,14 @@ updates:
       actions: { patterns: ["*"] }
   # Slint is pinned to an exact version (`=`) in Cargo.toml: it moves only by hand, with its
   # changelog read, since themes depend on its language.
+  # The Rust release in rust-toolchain.toml. A new release rebuilds every CI cache once, in its
+  # own pull request.
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule: { interval: monthly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: "chore(deps)" }
+    labels: [dependencies, rust]
   - package-ecosystem: cargo
     directory: /
     schedule: { interval: monthly }

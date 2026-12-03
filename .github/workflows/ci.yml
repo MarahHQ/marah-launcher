@@ -51,6 +51,9 @@ env:
   # No debug info: smaller builds, links and cache. A failing test still names its file and line.
   CARGO_PROFILE_DEV_DEBUG: "0"
   RUST_BACKTRACE: "1"
+  # Linux links with mold, not Rust's own lld: the test binaries are large, and mold links them
+  # faster. Only CI: a contributor's machine may not have mold. The setup action installs it.
+  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C linker-features=-lld -C link-arg=-fuse-ld=mold"
 
 jobs:
   fmt:
@@ -64,9 +67,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The release rust-toolchain.toml pins: rustfmt's output can change between releases.
+      - id: pin
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
-          toolchain: stable
+          toolchain: ${{ steps.pin.outputs.channel }}
           components: rustfmt
       - run: scripts/check.sh fmt
 
@@ -94,12 +100,15 @@ jobs:
         with:
           cache-key: ${{ matrix.cache-key }}
           save-cache: true
+          linux-packages: mold
       # Git's bash on Windows.
       - run: scripts/check.sh clippy
         shell: bash
 
-  test:
-    name: Test
+  # The tests build once, on one runner, and run in three shares on three more, at the same time.
+  # nextest's archive carries the built test binaries from the build to the runs.
+  test-build:
+    name: Test (build)
     if: >-
       !startsWith(github.head_ref, 'release-please--')
       && !startsWith(github.event.head_commit.message, 'chore(main): release')
@@ -113,12 +122,67 @@ jobs:
         with:
           cache-key: test
           save-cache: true
+          linux-packages: mold
       - uses: ./.github/actions/cargo-tool
         with:
           tool: cargo-nextest
           version: 0.9.149
-      # scripts/check.sh runs nextest when it's installed, as here.
-      - run: scripts/check.sh test
+      # The same tests as scripts/check.sh test: the workspace's, with .config/nextest.toml.
+      - run: cargo nextest archive --workspace --locked --archive-file nextest.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nextest-archive
+          path: nextest.tar.zst
+          retention-days: 1
+
+  test-run:
+    name: Test (${{ matrix.share }}/3)
+    needs: test-build
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      # The tests read the workspace's files, such as the fixtures and the built-in plugins.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The libraries the test binaries load: the setup action's packages, without Rust.
+      - name: Linux system packages
+        run: >-
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
+          libfontconfig1-dev libxkbcommon-dev libudev-dev libasound2-dev
+      # The prebuilt nextest only: running an archive needs no Rust and no cargo.
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.149
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: nextest-archive
+      - run: >-
+          cargo-nextest nextest run --archive-file nextest.tar.zst --workspace-remap .
+          --partition count:${{ matrix.share }}/3 --no-fail-fast
+
+  # One result under the name "Test", which the branch rules may ask for: it passes only when the
+  # build and every share passed. Skipped, as the others are, for Release Please's changes.
+  test:
+    name: Test
+    needs: [test-build, test-run]
+    if: >-
+      always()
+      && !startsWith(github.head_ref, 'release-please--')
+      && !startsWith(github.event.head_commit.message, 'chore(main): release')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          BUILD: ${{ needs.test-build.result }}
+          RUN: ${{ needs.test-run.result }}
+        run: |
+          echo "build: $BUILD, runs: $RUN"
+          [ "$BUILD" = success ] && [ "$RUN" = success ]
 
   deny:
     name: cargo-deny

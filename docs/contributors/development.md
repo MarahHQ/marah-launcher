@@ -17,8 +17,9 @@ Run `make check` before you open a pull request. The pull request template asks 
 ## Toolchain
 
 - **Rust 1.99 or newer**, stable channel. `rust-version` in `Cargo.toml` sets the minimum.
-  `rust-toolchain.toml` asks for `stable` with `clippy` and `rustfmt`, so rustup installs both
-  on the first `cargo` call in the repository.
+  `rust-toolchain.toml` pins one stable release, with `clippy` and `rustfmt`, so rustup
+  installs it on the first `cargo` call in the repository. Dependabot moves the pin: a new
+  release would otherwise throw away every CI cache at once.
 - **Format**: `rustfmt.toml` sets `max_width = 120` and `use_small_heuristics = "Max"`.
 - **Lints**: the workspace denies `unsafe_code` and warns on `clippy::all`
   (`[workspace.lints]` in `Cargo.toml`). `make lint`, `make check` and CI turn the warnings
