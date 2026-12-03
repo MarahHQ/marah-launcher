@@ -1,3 +1,6 @@
+# A fixed release, not "stable": every CI cache key holds the compiler's version, so a new stable
+# release would throw away every cache at once and the next runs would build all the
+# dependencies again. Dependabot moves this pin (.github/dependabot.yml, rust-toolchain).
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["clippy", "rustfmt"]
