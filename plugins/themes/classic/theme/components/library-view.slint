@@ -2,47 +2,27 @@ import { Vm, Host } from "../types.slint";
 import { Commands } from "../kit/commands.slint";
 import { Tokens } from "../tokens.slint";
 import { Look } from "../kit/look.slint";
-import { Nav, Origin } from "nav.slint";
-import { Icon } from "../kit/icon.slint";
+import { Nav } from "nav.slint";
 import { Card } from "card.slint";
-import { FocusRing } from "../kit/widgets.slint";
-import { Osk, TextField } from "../kit/keyboard.slint";
-import { Reveal } from "../kit/reveal.slint";
+import { FocusRing, FilterChip as KitChip } from "../kit/widgets.slint";
+import { Osk } from "../kit/keyboard.slint";
+import { SearchBox, MenuButton } from "search-box.slint";
+import { BarButton, BarStatus } from "../kit/grid-bar.slint";
+import { PickList, ListOption as KitOption } from "../kit/pick-list.slint";
+import { GridScroll, GridCell, GridProgress, GridEmpty } from "../kit/grid.slint";
 import { Games } from "../kit/games.slint";
 
-// A Library filter: a system or a genre with its count. It is white when it is on, and ringed
-// under the keys. Right to left, the count is on the left of the name.
-component FilterChip inherits Rectangle {
-    in property <string> text;
-    in property <int> count: -1;
-    in property <bool> active;
-    in property <bool> focused;
-    callback clicked();
-    height: 44 * Look.px;
-    width: row.preferred-width;
-    border-radius: 22 * Look.px;
-    background: root.active ? #ffffff : ta.has-hover ? #ffffff26 : #ffffff14;
-    border-width: 1px;
-    border-color: #ffffff14;
-    // Under the keys: the ring the cards have; white is the chip that is on. It doesn't grow: a
-    // row that scrolls to keep it in view counts its own size.
-    transform-scale: ta.pressed ? 0.95 : 1.0;
-    animate background, border-color { duration: Tokens.motion-fast; }
-    animate transform-scale { duration: Tokens.motion-fast; easing: ease-out-back; }
-    accessible-role: button;
-    accessible-label: "filter:" + root.text;
-    accessible-value: root.active ? "on" : "off";
-    accessible-action-default => { root.clicked(); }
-    row := HorizontalLayout {
-        padding-left: 18 * Look.px;
-        padding-right: 18 * Look.px;
-        spacing: 8 * Look.px;
-        if Look.rtl && root.count >= 0 : Text { text: root.count; font-size: 16 * Look.px; color: root.active ? #3a4560 : Look.text3; vertical-alignment: center; }
-        Text { text: root.text; font-size: 19 * Look.px; font-weight: root.active ? 600 : 500; color: root.active ? Look.ink : Tokens.color-text; vertical-alignment: center; }
-        if !Look.rtl && root.count >= 0 : Text { text: root.count; font-size: 16 * Look.px; color: root.active ? #3a4560 : Look.text3; vertical-alignment: center; }
-    }
-    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    FocusRing { w: root.width; h: root.height; on: root.focused; radius: root.border-radius; }
+// A filter chip: the kit's, white when it is on.
+export component FilterChip inherits KitChip {
+    solid: true;
+}
+
+// One choice in a list under the bar: the kit's, white under the keys.
+export component ListOption inherits KitOption {
+    lit-fill: #ffffff;
+    lit-text: Look.ink;
+    lit-count: #3a4560;
+    lit-check: Tokens.color-accent;
 }
 
 // The Library view, for the Library and the Catalog: a header band with search, sort
@@ -66,22 +46,7 @@ export component LibraryView inherits Rectangle {
                 (grid.first-row + grid.screen-rows) * grid.columns - 1);
         }
     }
-    changed active => { root.report(); root.tell-columns(); root.keep-origin(); }
-    // The selected card's place on screen, for the Game Hub's cover to grow from.
-    property <length> card-x: root.absolute-position.x
-        + root.at(96 * Look.px + Math.mod(Games.shown, grid.columns) * (root.card + root.gap), root.card);
-    property <length> card-y: root.absolute-position.y + flick.y + flick.viewport-y + grid.y
-        + Math.floor(Games.shown / grid.columns) * grid.pitch;
-    changed card-x => { root.keep-origin(); }
-    changed card-y => { root.keep-origin(); }
-    function keep-origin() {
-        if (root.active) {
-            Origin.card-x = root.card-x;
-            Origin.card-y = root.card-y;
-            Origin.card-width = root.card;
-            Origin.card-height = root.card * 1.5;
-        }
-    }
+    changed active => { root.report(); root.tell-columns(); }
     // Tells the core how many columns the grid has.
     function tell-columns() {
         if (root.active) { Commands.grid-columns(Games.catalog ? "catalog" : "library", grid.columns); }
@@ -108,98 +73,51 @@ export component LibraryView inherits Rectangle {
         Look.rtl ? span - x - w : x
     }
 
-    flick := Flickable {
-
-        // Up and down only: nothing drags sideways.
-
-        viewport-width: self.width;
+    flick := GridScroll {
         y: root.top;
         height: root.height - self.y;
-        viewport-height: grid.height + 140 * Look.px;
-        // A key move glides; the wheel and a drag set the place at once, without this. The place
-        // a new grid starts at doesn't glide.
-        animate viewport-y { duration: self.placed ? Tokens.motion-normal : 0ms; easing: ease-out-quart; }
-        property <bool> placed;
-        init => {
-            // Within the grid as it is now: it may have got shorter meanwhile.
-            let saved = Math.min(0, Math.max(Games.catalog ? Nav.catalog-scroll : Nav.library-scroll,
-                self.height - self.viewport-height));
-            self.viewport-y = saved;
-            self.aim = -saved;
-            self.keyed = saved != 0;
-            self.placed = true;
-        }
-        changed viewport-y => {
-            if (Games.catalog) { Nav.catalog-scroll = self.viewport-y; } else { Nav.library-scroll = self.viewport-y; }
-        }
-        // Where the last key move scrolls to, while no wheel or drag moved the grid after it:
-        // the next key move counts from there, not from the middle of the glide.
-        property <length> aim;
-        property <bool> keyed;
-        flicked => { self.keyed = false; }
-        // Near the end of the shown pages, the next one: once for each page.
-        property <bool> near-end: self.viewport-height + self.viewport-y - self.height < 2 * self.height;
-        changed near-end => { root.more(); }
+        pitch: grid.pitch;
+        rows: grid.rows;
+        selected-row: grid.sel-row;
+        saved: Games.catalog ? Nav.catalog-scroll : Nav.library-scroll;
+        scrolled(y) => { if (Games.catalog) { Nav.catalog-scroll = y; } else { Nav.library-scroll = y; } }
+        wants-more => { root.more(); }
+        // The selected card's place on screen, for the Game Hub's cover to grow from.
+        keeps-origin: root.active;
+        origin-index: Games.shown;
+        columns: grid.columns;
+        card: root.card;
+        gap: root.gap;
         grid := Rectangle {
             property <int> columns: Math.max(1, Math.floor((root.width - 192 * Look.px + root.gap) / (root.card + root.gap)));
             property <int> rows: Math.ceil(Games.games.length / self.columns);
             // The Catalog's cards have a line more: how easy the game is to download.
-            property <length> pitch: root.card * 1.5 + (Nav.compact ? 96 : 130) * Look.px + (Games.catalog ? 28 * Look.px : 0);
+            property <length> pitch: root.card * 1.5 + 96 * Look.px + (Games.catalog ? 28 * Look.px : 0);
             property <int> sel-row: Math.floor(Games.shown / self.columns);
             changed columns => { Nav.columns = self.columns; root.report(); root.tell-columns(); }
             init => { Nav.columns = self.columns; root.report(); root.tell-columns(); }
             // The rows on screen: the host loads the covers near them, and no others.
-            property <int> first-row: Math.max(0, Math.floor(-flick.viewport-y / self.pitch));
-            property <int> screen-rows: Math.ceil(flick.height / self.pitch) + 1;
+            property <int> first-row: flick.first-row;
+            property <int> screen-rows: flick.screen-rows;
             changed first-row => { root.report(); }
             changed screen-rows => { root.report(); }
-            // The grid scrolls only when the selected row leaves the view, and by whole rows,
-            // so no part of the row above shows under the header.
-            changed sel-row => {
-                if (self.sel-row >= self.rows - 2) { root.more(); }
-                let shown = flick.keyed ? flick.aim : -flick.viewport-y;
-                let top = self.sel-row * self.pitch;
-                let low = self.y + top + self.pitch - flick.height;
-                let snapped = Math.ceil(low / self.pitch) * self.pitch;
-                let wanted = top < shown ? top : low <= shown ? shown : snapped <= top ? snapped : top;
-                let target = Math.max(0, Math.min(wanted, self.height + 140 * Look.px - flick.height));
-                if (target != shown) {
-                    flick.aim = target;
-                    flick.keyed = true;
-                    flick.viewport-y = -target;
-                }
-            }
-            y: 26 * Look.px;
+            y: flick.lead;
             height: self.rows * self.pitch;
-            for game[i] in Games.games : slot := Rectangle {
-                property <length> lx: 96 * Look.px + Math.mod(i, grid.columns) * (root.card + root.gap);
-                property <int> line: Math.floor(i / grid.columns);
-                // The cards come in as a wave, row by row and across each row. The wave is
-                // here, not in the card: a theme's own Card keeps the contract's interface.
-                // It comes in after its first frame, in a wave over the first four rows. The
-                // card's own animations carry the wave: they also ease the grid's first layout.
-                card-in := Reveal { }
-                x: root.at(self.lx, self.width);
-                y: self.line * grid.pitch + (card-in.in-view ? 0 : 30 * Look.px);
-                width: root.card;
-                height: grid.pitch;
-                // Only the rows on screen and a screen around them build their card: a long
-                // grid keeps its places, but not hundreds of cards to lay out and draw.
-                property <bool> near: self.line >= grid.first-row - grid.screen-rows
-                    && self.line < grid.first-row + 2 * grid.screen-rows;
+            for game[i] in Games.games : slot := GridCell {
+                index: i;
+                columns: grid.columns;
+                card: root.card;
+                gap: root.gap;
+                pitch: grid.pitch;
+                span: root.width;
+                first-row: grid.first-row;
+                screen-rows: grid.screen-rows;
                 function open() {
-                    Origin.from = "grid";
-                    Origin.x = slot.absolute-position.x;
-                    Origin.y = slot.absolute-position.y;
-                    Origin.width = slot.width;
-                    Origin.height = slot.width * 1.5;
+                    slot.grow-from();
                     Games.select-now(game.key);
                     Commands.open-game(game.key);
                     Nav.zone = "grid";
                 }
-                opacity: card-in.in-view ? 1 : 0;
-                animate y { duration: Tokens.motion-slow; delay: self.line < 4 ? Look.timed((self.line * 70 + Math.mod(i, grid.columns) * 30) * 1ms) : 0ms; easing: ease-out-expo; }
-                animate opacity { duration: Tokens.motion-normal; delay: self.line < 4 ? Look.timed((self.line * 70 + Math.mod(i, grid.columns) * 30) * 1ms) : 0ms; easing: ease-out-quad; }
                 // The grid's place for the game, for tests and screen readers; a theme's own Card
                 // keeps its own label inside it.
                 accessible-role: button;
@@ -216,18 +134,13 @@ export component LibraryView inherits Rectangle {
             }
         }
     }
-    if Games.games.length == 0 : Text {
+    if Games.games.length == 0 : GridEmpty {
         y: 420 * Look.px;
         width: root.width;
-        horizontal-alignment: center;
         text: Games.catalog && Vm.catalog-loading ? "Loading catalog…"
             : Games.lib.query != "" ? "No game matches \"" + Games.lib.query + "\""
             : Games.catalog ? "No catalog lists any game yet" : "No games here";
-        font-size: 24 * Look.px;
-        color: Look.text3;
-        accessible-role: text;
-        accessible-label: "grid-empty";
-        accessible-value: self.text;
+        label: "grid-empty";
     }
 
     // The header band: the grid scrolls under it.
@@ -236,28 +149,14 @@ export component LibraryView inherits Rectangle {
         height: root.top;
         background: @linear-gradient(180deg, Look.band 0%, Look.band 88%, Look.band-clear 100%);
 
-        // How far down all the grid's games the screen goes: against every game the search and
-        // filters leave, not only the pages loaded, so it doesn't jump back as a page comes in.
-        // Only for a grid longer than the screen.
-        property <length> all-height: Math.ceil(Games.lib.total / grid.columns) * grid.pitch;
-        property <float> progress: Math.min(1, (flick.height - flick.viewport-y) / Math.max(1px, self.all-height));
-        if self.all-height > flick.height : Rectangle {
+        // How far down all the grid's games the screen goes, under the band.
+        GridProgress {
             x: 96 * Look.px;
             y: parent.height - self.height;
             width: root.width - 192 * Look.px;
-            height: 3 * Look.px;
-            border-radius: self.height / 2;
-            background: #ffffff14;
-            accessible-role: progress-indicator;
-            accessible-label: "grid-progress";
-            accessible-value: Math.round(band.progress * 100) + "%";
-            Rectangle {
-                x: Look.rtl ? parent.width - self.width : 0;
-                width: parent.width * band.progress;
-                border-radius: parent.border-radius;
-                background: Tokens.color-accent;
-                animate width { duration: Tokens.motion-fast; }
-            }
+            all-height: Math.ceil(Games.lib.total / grid.columns) * grid.pitch;
+            view-height: flick.height;
+            scroll: flick.viewport-y;
         }
 
         // Search, sort, and the cards' size at the far end.
@@ -272,128 +171,60 @@ export component LibraryView inherits Rectangle {
             property <bool> typing: Nav.typing;
             init => { if (self.typing) { self.take-keys(); } }
             changed typing => { if (self.typing) { self.take-keys(); } }
+            // A letter typed in the grid starts the search with it.
             function take-keys() {
-                input.focus();
-                // A letter typed in the grid starts the search with it.
-                if (Nav.first-letter != "") {
-                    input.text = Games.lib.query + Nav.first-letter;
-                    Nav.first-letter = "";
-                    Games.search(input.text);
-                }
-                input.to-end();
+                let letter = Nav.first-letter;
+                Nav.first-letter = "";
+                search.take-keys(letter);
             }
-            // The core's search text, when it changes from elsewhere (a cleared search).
-            property <string> query: Games.lib.query;
             // Room for the Catalog's button at the far end.
             property <length> button-room: Nav.bar-button ? catalog-button.width + 18 * Look.px : 0;
             // Where the card sizes start, from the start side.
             property <length> density-at: Math.max(bar.width - density.width - self.button-room, sort.width + search.width + 36 * Look.px);
-            changed query => { if (input.text != self.query) { input.text = self.query; } }
-            search := Rectangle {
-                property <bool> focused: bar.on-bar && Nav.bar == 0;
-                FocusRing { w: parent.width; h: parent.height; on: parent.focused; radius: 31 * Look.px; }
-                property <bool> lit: self.focused || Nav.typing;
+            search := SearchBox {
+                focused: bar.on-bar && Nav.bar == 0;
+                typing: Nav.typing;
                 x: root.within(0, self.width, bar.width);
-                height: parent.height;
                 width: Math.min(600 * Look.px, Math.max(180 * Look.px, bar.width - sort.width - density.width - bar.button-room - 54 * Look.px));
-                border-radius: 31 * Look.px;
-                background: self.lit ? #232c47 : #ffffff14;
-                border-width: self.lit ? 3 * Look.px : 1px;
-                border-color: self.lit ? #ffffff : Look.line;
-                drop-shadow-blur: self.lit ? 18 * Look.px : 0;
-                drop-shadow-color: #3d8bff66;
-                Icon { x: root.within(24 * Look.px, self.width, parent.width); name: "search"; color: Tokens.color-text-muted; width: 24 * Look.px; height: 24 * Look.px; }
-                // The on-screen keyboard types here too, when the controller focused it.
-                input := TextField {
-                    x: root.within(62 * Look.px, self.width, parent.width);
-                    width: parent.width - 86 * Look.px;
-                    height: parent.height;
-                    name: "library-search";
-                    title: Games.catalog ? "Search the catalog" : "Search games";
-                    // Over the keys: the best matches of the search, else the last searches.
-                    picking: true;
-                    picks: Games.lib.query == "" ? Games.lib.recent : Games.lib.matches;
-                    pick-action: Games.lib.query == "" && Games.lib.recent.length > 0 ? "Clear" : "";
-                    picks-note: Games.lib.query == "" ? "Your last searches show here" : "No games match";
-                    picked(i) => {
-                        if (Games.lib.query == "" && i < Games.lib.recent.length) {
-                            // A last search: it runs again.
-                            Osk.put(Games.lib.recent[i]);
-                            Osk.finish();
-                        } else if (Games.lib.query == "") {
-                            Commands.forget-searches();
-                        } else {
-                            // A match: its Game Hub opens, and the search is kept.
-                            let key = Games.lib.games[i].key;
-                            Osk.finish();
-                            Games.select-now(key);
-                            Commands.open-game(key);
-                        }
-                    }
-                    horizontal-alignment: Look.rtl ? right : left;
-                    font-size: 22 * Look.px;
-                    text-color: Tokens.color-text;
-                    init => { self.text = Games.lib.query; }
-                    // The search runs once typing stops for a moment.
-                    // Each key starts the wait again.
-                    edited => { if (debounce.running) { debounce.restart(); } else { debounce.start(); } }
-                    debounce := Timer {
-                        interval: 300ms;
-                        running: false;
-                        triggered => { self.stop(); Games.search(input.text); }
-                    }
-                    // Enter, or Done on the keyboard: the search runs now.
-                    accepted => {
-                        debounce.stop();
-                        if (input.text != Games.lib.query) { Games.search(input.text); }
-                        if (input.text != "") { Commands.remember-search(input.text); }
-                        Nav.typing = false;
-                        Nav.zone = "grid";
-                    }
-                    key-pressed(event) => {
-                        if (event.text == Key.Escape || event.text == Key.DownArrow) { Nav.typing = false; Nav.zone = "bar"; return accept; }
-                        reject
+                name: "library-search";
+                title: Games.catalog ? "Search the catalog" : "Search games";
+                placeholder: "Search games";
+                query: Games.lib.query;
+                // Over the keys: the best matches of the search, else the last searches.
+                picks: Games.lib.query == "" ? Games.lib.recent : Games.lib.matches;
+                pick-action: Games.lib.query == "" && Games.lib.recent.length > 0 ? "Clear" : "";
+                picks-note: Games.lib.query == "" ? "Your last searches show here" : "No games match";
+                picked(i) => {
+                    if (Games.lib.query == "" && i < Games.lib.recent.length) {
+                        // A last search: it runs again.
+                        Osk.put(Games.lib.recent[i]);
+                        Osk.finish();
+                    } else if (Games.lib.query == "") {
+                        Commands.forget-searches();
+                    } else {
+                        // A match: its Game Hub opens, and the search is kept.
+                        let key = Games.lib.games[i].key;
+                        Osk.finish();
+                        Games.select-now(key);
+                        Commands.open-game(key);
                     }
                 }
-                if Games.lib.query == "" && input.text == "" : Text {
-                    x: root.within(62 * Look.px, parent.width - 86 * Look.px, parent.width);
-                    width: parent.width - 86 * Look.px;
-                    horizontal-alignment: Look.rtl ? right : left;
-                    text: "Search games";
-                    font-size: 22 * Look.px;
-                    color: Look.text3;
-                    vertical-alignment: center;
+                search(text) => { Games.search(text); }
+                accepted(text) => {
+                    if (text != "") { Commands.remember-search(text); }
+                    Nav.typing = false;
+                    Nav.zone = "grid";
                 }
-                // A click is not the controller: the on-screen keyboard stays shut.
-                TouchArea { mouse-cursor: text; clicked => { Osk.pad = false; Nav.zone = "bar"; Nav.bar = 0; Nav.typing = true; } }
+                let-go => { Nav.typing = false; Nav.zone = "bar"; }
+                clicked => { Nav.zone = "bar"; Nav.bar = 0; Nav.typing = true; }
             }
-            sort := Rectangle {
-                property <bool> focused: bar.on-bar && Nav.bar == 1;
-                FocusRing { w: parent.width; h: parent.height; on: parent.focused; radius: 31 * Look.px; }
+            sort := MenuButton {
+                focused: bar.on-bar && Nav.bar == 1;
                 x: root.within(search.width + 18 * Look.px, self.width, bar.width);
-                height: parent.height;
-                width: sort-row.preferred-width + 40 * Look.px;
-                border-radius: 31 * Look.px;
-                background: self.focused ? #ffffff26 : #ffffff14;
-                border-width: self.focused ? 3 * Look.px : 1px;
-                border-color: self.focused ? #ffffff : Look.line;
-                accessible-role: button;
-                accessible-label: "library-sort";
-                accessible-value: Games.lib.sort;
-                accessible-action-default => { Nav.activate-bar(1); }
-                sort-row := HorizontalLayout {
-                    spacing: 10 * Look.px;
-                    alignment: center;
-                    if Look.rtl : Icon { name: "chevd"; color: Look.text3; width: 20 * Look.px; height: 20 * Look.px; y: (parent.height - 20 * Look.px) / 2; }
-                    Text {
-                        text: Look.sort-label(Games.lib.sort);
-                        font-size: 20 * Look.px;
-                        color: Tokens.color-text;
-                        vertical-alignment: center;
-                    }
-                    if !Look.rtl : Icon { name: "chevd"; color: Look.text3; width: 20 * Look.px; height: 20 * Look.px; y: (parent.height - 20 * Look.px) / 2; }
-                }
-                TouchArea { mouse-cursor: pointer; clicked => { Nav.zone = "bar"; Nav.bar = 1; Nav.activate-bar(1); } }
+                text: Look.sort-label(Games.lib.sort);
+                label: "library-sort";
+                value: Games.lib.sort;
+                clicked => { Nav.zone = "bar"; Nav.bar = 1; Nav.activate-bar(1); }
             }
             density := Rectangle {
                 // At the far end, before the Catalog's button, or after the sort when the bar is
@@ -428,47 +259,23 @@ export component LibraryView inherits Rectangle {
             }
             // What the catalog plugin says of its button, such as when the catalog was last
             // refreshed, between the sort and the card sizes, on the side of the button.
-            if Games.catalog && Vm.catalog-status.length > 0 : Text {
+            if Games.catalog && Vm.catalog-status.length > 0 : BarStatus {
                 property <length> start: search.width + sort.width + 36 * Look.px;
                 width: Math.max(0, bar.density-at - 18 * Look.px - self.start);
                 x: root.within(self.start, self.width, bar.width);
                 height: parent.height;
                 text: Vm.catalog-status[0].text;
-                font-size: 17 * Look.px;
-                color: Look.tone(Vm.catalog-status[0].tone);
-                overflow: elide;
-                horizontal-alignment: Look.rtl ? left : right;
-                vertical-alignment: center;
-                accessible-role: text;
-                accessible-label: Vm.catalog-status[0].label;
-                accessible-value: self.text;
+                tone: Vm.catalog-status[0].tone;
+                label: Vm.catalog-status[0].label;
             }
             // The catalog plugin's first button, such as Refresh, at the far end.
-            catalog-button := Rectangle {
-                property <bool> focused: bar.on-bar && Nav.bar == 4;
-                FocusRing { w: parent.width; h: parent.height; on: parent.focused; radius: 31 * Look.px; }
-                visible: Nav.bar-button;
+            catalog-button := BarButton {
+                shown: Nav.bar-button;
+                focused: bar.on-bar && Nav.bar == 4;
                 x: root.within(bar.width - self.width, self.width, bar.width);
-                height: parent.height;
-                width: Nav.bar-button ? catalog-button-row.preferred-width + 40 * Look.px : 0;
-                border-radius: 31 * Look.px;
-                background: self.focused ? Look.fill-lit : Look.fill;
-                border-width: self.focused ? 3 * Look.px : 1px;
-                border-color: self.focused ? Look.ring : Look.line;
-                accessible-role: button;
-                accessible-label: Nav.bar-button ? Vm.catalog-actions[0].label : "";
-                accessible-value: Vm.catalog-actions[0].text;
-                accessible-action-default => { Nav.zone = "bar"; Nav.bar = 4; Nav.activate-bar(4); }
-                catalog-button-row := HorizontalLayout {
-                    alignment: center;
-                    Text {
-                        text: Vm.catalog-actions[0].text;
-                        font-size: 20 * Look.px;
-                        color: Tokens.color-text;
-                        vertical-alignment: center;
-                    }
-                }
-                TouchArea { mouse-cursor: pointer; clicked => { Nav.zone = "bar"; Nav.bar = 4; Nav.activate-bar(4); } }
+                text: Vm.catalog-actions[0].text;
+                label: Nav.bar-button ? Vm.catalog-actions[0].label : "";
+                clicked => { Nav.zone = "bar"; Nav.bar = 4; Nav.activate-bar(4); }
             }
         }
 
@@ -606,78 +413,24 @@ export component LibraryView inherits Rectangle {
         }
     }
 
-    // The list of sorts, under the Sort button, on the same side as its start. A click outside
-    // it closes it.
-    if root.active && Nav.sort-open : Rectangle {
-        TouchArea { clicked => { Nav.sort-open = false; } }
-        // It drops in after its first frame.
-        drop-in := Reveal {
-            move-time: Look.emphasis-time;
-            move-easing: Look.fade-easing;
-            fade-time: Look.emphasis-time;
-        }
-        picker := Rectangle {
-            x: Look.rtl ? Math.max(bar.x + sort.x + sort.width - self.width, 96 * Look.px)
-                : Math.min(bar.x + sort.x, root.width - self.width - 96 * Look.px);
-            y: bar.y + bar.height + (1 - drop-in.move) * 10 * Look.px;
-            width: 360 * Look.px;
-            height: list.preferred-height;
-            opacity: drop-in.fade;
-            border-radius: 18 * Look.px;
-            background: #121b30fc;
-            border-width: 1px;
-            border-color: #ffffff28;
-            drop-shadow-blur: 36 * Look.px;
-            drop-shadow-color: #00000088;
-            // Clicks on the list don't close it.
-            TouchArea { }
-            list := VerticalLayout {
-                padding: 12 * Look.px;
-                spacing: 4 * Look.px;
-                Text {
-                    text: "SORT BY";
-                    height: 30 * Look.px;
-                    font-size: 13 * Look.px;
-                    font-weight: 600;
-                    color: Look.text3;
-                    horizontal-alignment: Look.rtl ? right : left;
-                    vertical-alignment: center;
-                }
-                for id[i] in Games.sorts : option := Rectangle {
-                    property <bool> focused: Nav.sort-focus == i;
-                    property <bool> current: Games.lib.sort == id;
-                    height: 50 * Look.px;
-                    border-radius: 10 * Look.px;
-                    background: self.focused ? #ffffff : ta.has-hover ? #ffffff14 : transparent;
-                    animate background { duration: Tokens.motion-fast; }
-                    accessible-role: button;
-                    accessible-label: "sort-option";
-                    accessible-value: id;
-                    accessible-item-selected: self.focused;
-                    accessible-action-default => { Nav.pick-sort(i); }
-                    Text {
-                        x: Look.rtl ? parent.width - self.width - 14 * Look.px : 14 * Look.px;
-                        height: parent.height;
-                        text: Look.sort-label(id);
-                        font-size: 19 * Look.px;
-                        color: option.focused ? Look.ink : Tokens.color-text-muted;
-                        vertical-alignment: center;
-                    }
-                    // The sort in use.
-                    if option.current : Icon {
-                        x: Look.rtl ? 14 * Look.px : parent.width - self.width - 14 * Look.px;
-                        y: (parent.height - self.height) / 2;
-                        width: 20 * Look.px;
-                        height: 20 * Look.px;
-                        name: "check";
-                        color: option.focused ? Tokens.color-accent : Tokens.color-success;
-                        accessible-role: text;
-                        accessible-label: "sort-current";
-                        accessible-value: id;
-                    }
-                    ta := TouchArea { mouse-cursor: pointer; clicked => { Nav.pick-sort(i); } }
-                }
-            }
+    // The list of sorts, under the Sort button.
+    if root.active && Nav.sort-open : PickList {
+        title: "SORT BY";
+        focused: Nav.sort-focus;
+        bar-x: bar.x;
+        bar-width: bar.width;
+        top: bar.y + bar.height;
+        from: search.width + 18 * Look.px;
+        closed => { Nav.sort-open = false; }
+        moved(step) => { Nav.sort-focus = Math.clamp(Nav.sort-focus + step, 0, Games.sorts.length - 1); }
+        for id[i] in Games.sorts : ListOption {
+            caption: Look.sort-label(id);
+            focused: Nav.sort-focus == i;
+            current: Games.lib.sort == id;
+            label: "sort-option";
+            value: id;
+            current-label: "sort-current";
+            picked => { Nav.pick-sort(i); }
         }
     }
 }

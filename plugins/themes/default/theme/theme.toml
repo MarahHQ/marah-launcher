@@ -2,7 +2,7 @@ id = "default"
 kind = "theme"
 name = "Default"
 version = "0.2.0"
-host_api = "^0.8"
+host_api = "^0.9"
 capabilities = ["theme"]
 activation = "eager"
 
@@ -13,7 +13,7 @@ activation = "eager"
 # icons and covers come from their emulator plugins: `[theme.systems.<SYSTEM>]` would put this
 # theme's own in their place.
 [theme]
-ui_api = "^0.8"
+ui_api = "^0.9"
 # The theme the app starts with, falls back to, and uses in safe mode.
 fallback = true
 input = ["gamepad", "pointer"]
@@ -46,6 +46,15 @@ fonts = [
 # (assets/logo-mark-static.svg, drawn at 512 px), on the loading screen, the closing screen
 # and the About card in Settings. The full emblem (assets/logo.svg) is the app icon only.
 logo-mark = "images/logo-mark.png"
+# Behind Media mode's pages when the focused video has no art of its own (assets/media-bg.png).
+media-background = "images/media-bg.jpg"
+# Behind Downloads (assets/downloads-bg.png).
+downloads-background = "images/downloads-bg.jpg"
+# The cover of a game, a video and a group of videos when they have none of their own
+# (assets/game-cover.png, assets/media-cover.png and assets/media-group-cover.png).
+game-cover = "images/game-cover.png"
+media-cover = "images/media-cover.png"
+media-group-cover = "images/media-group-cover.png"
 # The "All games" entry at the top of the list (scripts/make-system-art.sh).
 all-games-icon = "images/all-games-icon.png"
 all-games-cover = "images/all-games-cover.jpg"

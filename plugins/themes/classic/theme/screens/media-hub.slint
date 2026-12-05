@@ -1,0 +1,7 @@
+import { MediaHubPage } from "../kit/media-hub.slint";
+
+// Media mode's Media Hub, the page of one video: the kit's page, drawn in this theme's tokens.
+export component MediaHubScreen inherits MediaHubPage {
+    // While it goes, a click on it does nothing: it can't play what it no longer shows.
+    if !root.open : TouchArea { }
+}

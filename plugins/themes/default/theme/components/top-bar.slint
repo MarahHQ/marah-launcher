@@ -16,6 +16,8 @@ import { Games } from "../kit/games.slint";
 // systems, while a system's games show, and after it the Library's systems (in the Catalog,
 // the Catalog's). The far side holds Search, the kit's status bar, Settings and the tray's ⌃.
 component BackButton inherits Rectangle {
+    // Where the button goes back to.
+    in property <string> text: "Systems";
     callback clicked();
     width: row.preferred-width;
     height: 52 * Look.px;
@@ -38,7 +40,7 @@ component BackButton inherits Rectangle {
             height: 24 * Look.px;
             y: (parent.height - self.height) / 2;
         }
-        Text { text: "Systems"; font-size: 22 * Look.px; font-weight: 600; color: Tokens.color-text; vertical-alignment: center; }
+        Text { text: root.text; font-size: 22 * Look.px; font-weight: 600; color: Tokens.color-text; vertical-alignment: center; }
     }
     ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -91,7 +93,7 @@ component PillButton inherits Rectangle {
 // the active download, Search, the status bar, Settings, the tray's ⌃ and the clock, last, on
 // the other.
 export component TopBar inherits Rectangle {
-    // The keys are on the top bar (home only).
+    // The keys are on the top bar (home, and a Media page that hands them up).
     in property <bool> keys;
     // The keys' mark on the bar: none while the tray is open, which has the keys and its own.
     property <bool> marks: root.keys && Nav.zone == "tabs" && !Tray.open;
@@ -119,10 +121,12 @@ export component TopBar inherits Rectangle {
     }
 
     // Back to the list of systems while a system's games show, then the Library's systems (or
-    // the Catalog's), in one row on the reading side, up to the far side's buttons. Right to
-    // left, the way back is on the right.
-    property <bool> back: Games.library;
-    property <bool> chips: root.back || Vm.screen == "catalog";
+    // the Catalog's), in one row on the reading side, up to the far side's buttons. A Media
+    // Library group's page has the same way back, to the Media Library, with no systems. Right
+    // to left, the way back is on the right.
+    property <bool> media-group: Vm.base == "media-library" && Vm.library-group-id != "";
+    property <bool> back: Games.library || root.media-group;
+    property <bool> chips: Games.library || Vm.screen == "catalog";
     HorizontalLayout {
         x: Look.rtl ? side.x + side.width + 24 * Look.px : 96 * Look.px;
         width: Math.max(0, root.width - side.width - 96 * Look.px * 2 - 24 * Look.px);
@@ -130,12 +134,12 @@ export component TopBar inherits Rectangle {
         padding-top: 26 * Look.px;
         padding-bottom: 26 * Look.px;
         spacing: 16 * Look.px;
-        if root.back && !Look.rtl : BackButton { clicked => { Nav.leave(); } }
+        if root.back && !Look.rtl : BackButton { text: root.media-group ? "Media Library" : "Systems"; clicked => { Nav.leave(); } }
         if root.chips : SystemChips {
             keys: Vm.screen == "catalog" || root.keys;
             horizontal-stretch: 1;
         }
-        if root.back && Look.rtl : BackButton { clicked => { Nav.leave(); } }
+        if root.back && Look.rtl : BackButton { text: root.media-group ? "Media Library" : "Systems"; clicked => { Nav.leave(); } }
     }
 
     side := HorizontalLayout {
@@ -209,14 +213,14 @@ export component TopBar inherits Rectangle {
             }
             TouchArea { mouse-cursor: pointer; clicked => { Commands.navigate("downloads"); } }
         }
-        // Search opens the Catalog, which a turned-off Game Catalog takes away. It keeps its
-        // place for the keys (`Nav.tabs`): the keys skip it.
-        if Vm.catalog-available : RoundButton {
+        // Search opens the Catalog, which a turned-off Game Catalog takes away; in Media mode,
+        // the Media Catalog. It keeps its place for the keys (`Nav.tabs`): the keys skip it.
+        if Nav.can-search : RoundButton {
             icon: "search";
             label: "Search";
-            current: Vm.screen == "catalog";
+            current: Vm.screen == Nav.search-screen;
             focused: root.marks && Nav.tab == Nav.tabs;
-            clicked => { Commands.navigate("catalog"); }
+            clicked => { Commands.navigate(Nav.search-screen); }
         }
         // The kit's status bar (the tray items in the bar now, the same in every theme) and
         // Settings, with no spacing of their own: each icon's place holds the gap after it, so a

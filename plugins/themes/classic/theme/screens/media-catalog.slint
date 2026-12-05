@@ -1,0 +1,14 @@
+import { MediaView } from "../components/media-view.slint";
+
+// Media mode's Media Catalog, drawn as the Library is: under the top bar, which Media mode shares
+// with the games.
+export component MediaCatalogScreen inherits Rectangle {
+    // False while it goes: Back, or another screen opened.
+    in property <bool> open: true;
+    MediaView {
+        catalog: true;
+        open: root.open;
+    }
+    // While it goes, a click on it does nothing: it can't open what it no longer shows.
+    if !root.open : TouchArea { }
+}

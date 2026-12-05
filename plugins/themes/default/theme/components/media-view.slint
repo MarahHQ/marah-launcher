@@ -1,0 +1,376 @@
+import { Vm, VideoSource } from "../types.slint";
+import { Commands } from "../kit/commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "../kit/look.slint";
+import { Reveal } from "../kit/reveal.slint";
+import { GridScroll, GridCell, GridProgress, GridEmpty } from "../kit/grid.slint";
+import { Osk } from "../kit/keyboard.slint";
+import { Vids, VideoTile } from "../kit/media-catalog.slint";
+import { Lib, LibraryTile } from "../kit/media-library.slint";
+import { Finder } from "../kit/media-find.slint";
+import { FilterChip } from "../kit/widgets.slint";
+import { SearchBox, MenuButton } from "search-box.slint";
+import { BarButton, BarEnds, BarStatus, ChipRow } from "../kit/grid-bar.slint";
+import { PickList, ListOption } from "../kit/pick-list.slint";
+
+// A page of Media mode, the Media Catalog or the Media Library, drawn as the Library is: a header
+// band with the chips (the sources, or what the Library shows), then the bar (search, sort, the
+// qualities' button, and the title and count at the far end), and the grid of cards under it.
+// The kit has the keys (`Vids`, `Lib`, `Finder`) and the cards; this draws them.
+export component MediaView inherits Rectangle {
+    // The Media Catalog; else the Media Library.
+    in property <bool> catalog;
+    // False while it goes: Back, or another screen opened.
+    in property <bool> open: true;
+    reveal := Reveal { open: root.open; }
+
+    property <string> zone: root.catalog ? Vids.zone : Lib.zone;
+    property <bool> keys: root.open;
+    property <int> cards: root.catalog ? Vids.cards : Lib.cards;
+    // The chips' row: none in a group.
+    property <bool> has-chips: root.catalog || !Lib.in-group;
+    property <length> chips-y: 112 * Look.px;
+    property <length> bar-y: root.has-chips ? 178 * Look.px : 112 * Look.px;
+    // The header band ends under the bar.
+    property <length> top: root.bar-y + 84 * Look.px;
+    property <length> card: 190 * Look.px;
+    property <length> gap: 22 * Look.px;
+    property <length> pitch: root.card * 1.5 + 96 * Look.px;
+    property <int> columns: Math.max(1, Math.floor((root.width - 192 * Look.px + root.gap) / (root.card + root.gap)));
+    init => {
+        Finder.shown = true;
+        Finder.quality-row = false;
+        root.tell-columns();
+        root.more();
+    }
+    changed columns => { root.tell-columns(); }
+    function tell-columns() {
+        if (root.catalog) { Vids.columns = root.columns; } else { Lib.columns = root.columns; }
+    }
+    // Another group, or back to the top: the keys start afresh.
+    property <string> group: Vm.library-group-id;
+    changed group => { if (!root.catalog) { Lib.reset(); } }
+    function set-zone(zone: string) {
+        if (root.catalog) { Vids.zone = zone; } else { Lib.zone = zone; }
+    }
+    function focus-card(index: int) {
+        root.set-zone("grid");
+        if (root.catalog) { Vids.card = index; } else { Lib.card = index; }
+    }
+
+    pure function at(x: length, w: length) -> length {
+        Look.rtl ? root.width - x - w : x
+    }
+    pure function within(x: length, w: length, span: length) -> length {
+        Look.rtl ? span - x - w : x
+    }
+
+    // The Media Catalog shows a page at a time: near the grid's end, the next, once for each
+    // page. A short grid asks at once, and again as each page comes in.
+    property <int> asked-at: -1;
+    function more() {
+        if (root.catalog && flick.near-end && Vm.video-more && root.cards != root.asked-at) {
+            root.asked-at = root.cards;
+            Commands.video-more();
+        }
+    }
+    changed cards => { root.more(); }
+
+    // The keys' row on the grid; -1 when they are on the chips or the bar.
+    property <int> focused-row: root.zone == "grid" ? Math.floor((root.catalog ? Vids.card : Lib.card) / root.columns) : -1;
+
+    // The grid, as the games' (`GridScroll`, `GridCell`): it starts where it was left, moves by
+    // whole rows, and builds only the cards near the screen.
+    flick := GridScroll {
+        y: root.top;
+        height: root.height - self.y;
+        opacity: reveal.fade;
+        pitch: root.pitch;
+        rows: Math.ceil(root.cards / root.columns);
+        selected-row: root.focused-row;
+        saved: root.catalog ? Vids.scroll : Lib.scroll;
+        moves: root.catalog ? 0 : Lib.moves;
+        live: root.open;
+        // The focused card's place on screen, for the Media Hub's cover to grow from.
+        keeps-origin: root.open;
+        origin-index: root.catalog ? Vids.card : Lib.card;
+        columns: root.columns;
+        card: root.card;
+        gap: root.gap;
+        scrolled(y) => { if (root.catalog) { Vids.scroll = y; } else { Lib.scroll = y; } }
+        wants-more => { root.more(); }
+        if root.catalog : Rectangle {
+            y: flick.lead;
+            for video[i] in Vm.video-cards : cell := GridCell {
+                index: i;
+                columns: root.columns;
+                card: root.card;
+                gap: root.gap;
+                pitch: root.pitch;
+                span: root.width;
+                first-row: flick.first-row;
+                screen-rows: flick.screen-rows;
+                if cell.near : VideoTile {
+                    width: parent.width;
+                    height: parent.height;
+                    video: video;
+                    focused: root.keys && Vids.zone == "grid" && Vids.card == i;
+                    clicked => {
+                        Vids.zone = "grid";
+                        Vids.card = i;
+                        cell.grow-from();
+                        Vids.activate-card(i);
+                    }
+                }
+            }
+        }
+        if !root.catalog : Rectangle {
+            y: flick.lead;
+            for item[i] in Vm.library-cards : place := GridCell {
+                index: i;
+                columns: root.columns;
+                card: root.card;
+                gap: root.gap;
+                pitch: root.pitch;
+                span: root.width;
+                first-row: flick.first-row;
+                screen-rows: flick.screen-rows;
+                if place.near : LibraryTile {
+                    width: parent.width;
+                    height: parent.height;
+                    item: item;
+                    focused: root.keys && Lib.zone == "grid" && Lib.card == i;
+                    clicked => {
+                        Lib.zone = "grid";
+                        Lib.card = i;
+                        place.grow-from();
+                        Lib.activate-card(i);
+                    }
+                }
+            }
+        }
+    }
+
+    // Nothing to show yet, or nothing at all.
+    if root.cards == 0 : GridEmpty {
+        x: 96 * Look.px;
+        y: root.top + 60 * Look.px;
+        width: root.width - 192 * Look.px;
+        text: root.catalog ? Vids.empty : Lib.empty;
+        label: root.catalog ? "video-empty" : "library-empty";
+        opacity: reveal.fade;
+    }
+
+    // The header band: the grid scrolls under it.
+    band := Rectangle {
+        y: 0;
+        height: root.top;
+        opacity: reveal.fade;
+        background: @linear-gradient(180deg, Look.band 0%, Look.band 88%, Look.band-clear 100%);
+
+        // The sources, or what the Library shows: a row that scrolls to keep the focused chip
+        // in view, as the Library's systems do. Right to left, the first chip is on the right.
+        if root.has-chips : chip-row := ChipRow {
+            x: 96 * Look.px;
+            y: root.chips-y;
+            width: root.width - 192 * Look.px;
+            height: 44 * Look.px;
+            label: root.catalog ? "video-chips" : "library-chips";
+            // The Catalog's: All, then each source.
+            for j in (root.catalog ? Vm.video-sources.length + 1 : 0) : FilterChip {
+                property <int> i: Look.rtl ? Vm.video-sources.length - j : j;
+                property <VideoSource> source: Vm.video-sources[self.i - 1];
+                text: self.i == 0 ? "All" : self.source.title;
+                count: self.i == 0 || self.source.loading ? -1 : self.source.count;
+                warn: self.i > 0 && self.source.problem != "";
+                label: "video-chip:" + (self.i == 0 ? "" : self.source.id);
+                active: Vm.video-filter == (self.i == 0 ? "" : self.source.id);
+                focused: root.keys && Vids.zone == "chips" && Vids.chip == self.i;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Vids.zone = "chips"; Vids.chip = self.i; Vids.activate-chip(self.i); }
+            }
+            // The Library's: what it shows.
+            for j in (root.catalog ? 0 : Vm.library-shows.length) : FilterChip {
+                property <int> i: Look.rtl ? Vm.library-shows.length - 1 - j : j;
+                text: Vm.library-shows[self.i].label;
+                count: Vm.library-shows[self.i].count;
+                label: "library-chip:" + Vm.library-shows[self.i].id;
+                active: Vm.library-shows[self.i].on;
+                focused: root.keys && Lib.zone == "chips" && Lib.chip == self.i;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = self.i; Lib.activate-chip(self.i); }
+            }
+        }
+
+        // Search, sort and the qualities' list; the title and the count at the far end, and on
+        // the Media Catalog the videos plugin's button, such as Refresh, after them.
+        bar := Rectangle {
+            x: 96 * Look.px;
+            y: root.bar-y;
+            width: root.width - 192 * Look.px;
+            height: 62 * Look.px;
+            property <bool> on-bar: root.keys && root.zone == "bar";
+            property <length> quality-room: Finder.has-qualities ? quality.width + 16 * Look.px : 0;
+            property <length> button-room: Finder.has-button ? media-button.width + 18 * Look.px : 0;
+            property <length> end-room: ends.width + 18 * Look.px + self.button-room;
+            // Where the bar's items before its far end stop.
+            property <length> after: search.width + 16 * Look.px + sort.width + self.quality-room + 18 * Look.px;
+            // While typing, the box has the keys: a letter typed in the grid starts the search.
+            property <bool> typing: Finder.typing;
+            changed typing => {
+                if (self.typing) {
+                    let letter = Finder.first-letter;
+                    Finder.first-letter = "";
+                    search.take-keys(letter);
+                }
+            }
+            search := SearchBox {
+                focused: bar.on-bar && Finder.bar == 0;
+                typing: Finder.typing;
+                x: root.within(0, self.width, bar.width);
+                width: Math.min(560 * Look.px, Math.max(180 * Look.px, bar.width - sort.width - bar.quality-room - bar.end-room - 34 * Look.px));
+                name: "media-search";
+                title: root.catalog ? "Search the Media Catalog" : "Search your videos";
+                placeholder: "Search videos";
+                query: Finder.query;
+                // Over the keys: the best matches of the search, else the last searches.
+                picks: Finder.query == "" ? Vm.media-recent : Finder.matches;
+                pick-action: Finder.query == "" && Vm.media-recent.length > 0 ? "Clear" : "";
+                picks-note: Finder.query == "" ? "Your last searches show here" : "No videos match";
+                picked(i) => {
+                    if (Finder.query == "" && i < Vm.media-recent.length) {
+                        // A last search: it runs again.
+                        Osk.put(Vm.media-recent[i]);
+                        Osk.finish();
+                    } else if (Finder.query == "") {
+                        Finder.forget();
+                    } else {
+                        // A match: the keys go to its card, the match at the same place.
+                        Osk.finish();
+                        root.focus-card(i);
+                    }
+                }
+                search(text) => { Finder.search(text); }
+                accepted(text) => {
+                    Finder.remember(text);
+                    Finder.typing = false;
+                    root.set-zone(root.cards > 0 ? "grid" : "bar");
+                }
+                let-go => { Finder.typing = false; root.set-zone("bar"); }
+                clicked => { root.set-zone("bar"); Finder.bar = 0; Finder.typing = true; }
+            }
+            sort := MenuButton {
+                focused: bar.on-bar && Finder.bar == 1;
+                x: root.within(search.width + 16 * Look.px, self.width, bar.width);
+                text: Finder.sort-label(Finder.sort);
+                label: "media-sort";
+                value: Finder.sort;
+                clicked => { root.set-zone("bar"); Finder.bar = 1; Finder.activate-bar(1); }
+            }
+            // The qualities, as a list under this button: it shows the quality in use.
+            quality := MenuButton {
+                visible: Finder.has-qualities;
+                focused: bar.on-bar && Finder.bar == 2;
+                x: root.within(search.width + sort.width + 32 * Look.px, self.width, bar.width);
+                text: Finder.current-quality() == 0 ? "Any quality" : Finder.qualities[Finder.current-quality()].label;
+                label: "media-quality";
+                value: Finder.current-quality() == 0 ? "" : Finder.qualities[Finder.current-quality()].id;
+                clicked => { root.set-zone("bar"); Finder.bar = 2; Finder.activate-bar(2); }
+            }
+            // What the videos plugin says of its button, such as when it last read the
+            // sources, between the bar's items and the title.
+            if root.catalog && Vm.media-status.length > 0 : BarStatus {
+                width: Math.max(0, bar.width - bar.end-room - bar.after);
+                x: root.within(bar.after, self.width, bar.width);
+                height: parent.height;
+                text: Vm.media-status[0].text;
+                tone: Vm.media-status[0].tone;
+                label: Vm.media-status[0].label;
+            }
+            // The page's title, and how many videos the search and filters leave.
+            ends := BarEnds {
+                x: root.within(bar.width - bar.button-room - self.width, self.width, bar.width);
+                height: parent.height;
+                width: Math.min(self.preferred-width, 360 * Look.px);
+                property <int> total: root.catalog ? Vm.video-total : Lib.cards;
+                titled: true;
+                head: root.catalog ? "Media Catalog" : Lib.in-group ? Vm.library-group : "Media Library";
+                head-label: root.catalog ? "media-catalog-title" : "library-title";
+                note: root.catalog && !Vm.video-loaded ? "" : self.total == 1 ? "1 video" : self.total + " videos";
+                note-label: root.catalog ? "video-total" : "library-total";
+            }
+            // The videos plugin's first button, such as Refresh, at the far end.
+            media-button := BarButton {
+                shown: Finder.has-button;
+                focused: bar.on-bar && Finder.bar == Finder.button-at;
+                x: root.within(bar.width - self.width, self.width, bar.width);
+                text: Vm.media-actions[0].text;
+                label: Finder.has-button ? Vm.media-actions[0].label : "";
+                clicked => { root.set-zone("bar"); Finder.bar = Finder.button-at; Finder.activate-bar(Finder.button-at); }
+            }
+        }
+
+        // How far down all the videos the screen goes, under the band, as the games' grid has it.
+        GridProgress {
+            x: 96 * Look.px;
+            y: parent.height - self.height;
+            width: root.width - 192 * Look.px;
+            all-height: Math.ceil((root.catalog ? Vm.video-total : Lib.cards) / root.columns) * root.pitch;
+            view-height: flick.height;
+            scroll: flick.viewport-y;
+        }
+
+        // Why the last read of the source shown failed.
+        if root.catalog && Vids.problem != "" : Text {
+            x: 96 * Look.px;
+            y: root.top - 24 * Look.px;
+            width: root.width - 192 * Look.px;
+            text: "The last read failed: " + Vids.problem + ". These are the videos read before.";
+            font-size: 16 * Look.px;
+            color: Tokens.color-warning;
+            overflow: elide;
+            horizontal-alignment: Look.rtl ? right : left;
+            accessible-role: text;
+            accessible-label: "video-problem";
+            accessible-value: self.text;
+        }
+    }
+
+    // The list under the button that opened it: the sorts under Sort, the qualities under the
+    // qualities' button.
+    if root.open && Finder.list-open : PickList {
+        title: Finder.picking-quality ? "QUALITY" : "SORT BY";
+        focused: Finder.list-focus;
+        bar-x: bar.x;
+        bar-width: bar.width;
+        top: bar.y + bar.height;
+        from: Finder.picking-quality ? search.width + sort.width + 32 * Look.px : search.width + 16 * Look.px;
+        closed => { Finder.list-open = false; }
+        moved(step) => { Finder.list-focus = Math.clamp(Finder.list-focus + step, 0, Finder.list-length - 1); }
+        if !Finder.picking-quality : VerticalLayout {
+            spacing: 4 * Look.px;
+            for id[i] in Finder.sorts : ListOption {
+                caption: Finder.sort-label(id);
+                focused: Finder.list-focus == i;
+                current: Finder.sort == id;
+                label: "media-sort-option";
+                value: id;
+                current-label: "media-sort-current";
+                picked => { Finder.pick-sort(i); }
+            }
+        }
+        if Finder.picking-quality : VerticalLayout {
+            spacing: 4 * Look.px;
+            for q[i] in Finder.qualities : ListOption {
+                caption: i == 0 ? "Any quality" : q.label;
+                count: q.count;
+                focused: Finder.list-focus == i;
+                current: q.on;
+                label: "media-quality-option";
+                value: q.id;
+                current-label: "media-quality-current";
+                picked => { Finder.pick-quality(i); }
+            }
+        }
+    }
+}

@@ -36,9 +36,11 @@ export component Card inherits Rectangle {
         transform-scale: root.focused ? 1.05 : 1.0;
         animate transform-scale { duration: Look.timed(220ms); easing: ease-out-back; }
         FocusRing { w: parent.width; h: parent.height; on: root.lit; radius: 14 * Look.px; }
+        // No clip: the cover rounds its own art, and the tags stay inside the corners. A round
+        // clip draws all it holds into a layer again whenever any of it changes, such as the
+        // Play pill fading in as the focus comes.
         Rectangle {
             border-radius: 14 * Look.px;
-            clip: true;
             background: Tokens.color-surface;
             Cover {
                 radius: 14 * Look.px;
@@ -104,9 +106,11 @@ export component Card inherits Rectangle {
                 width: (root.small ? 30 : 36) * Look.px;
                 height: self.width;
                 border-radius: self.height / 2;
-                background: eye.has-hover ? #000000e0 : #000000a0;
-                opacity: root.lit || eye.has-hover || root.game.hidden ? 1 : 0;
-                animate opacity { duration: Tokens.motion-fast; }
+                // How much it shows. Its colors fade, not its `opacity`: an opacity under 1
+                // draws it into a layer on every frame, faded out too.
+                property <float> fade: root.lit || eye.has-hover || root.game.hidden ? 1 : 0;
+                animate fade { duration: Tokens.motion-fast; }
+                background: (eye.has-hover ? #000000e0 : #000000a0).transparentize(1 - self.fade);
                 accessible-role: button;
                 accessible-label: "card-hide";
                 accessible-value: root.game.hidden ? "Show " + root.game.title
@@ -116,6 +120,7 @@ export component Card inherits Rectangle {
                     width: parent.width * 0.6;
                     height: self.width;
                     name: root.game.hidden ? "eye-off" : "eye";
+                    color: Tokens.color-tint.transparentize(1 - parent.fade);
                 }
                 eye := TouchArea {
                     mouse-cursor: pointer;
@@ -133,11 +138,11 @@ export component Card inherits Rectangle {
                 width: action-row.preferred-width;
                 height: (root.small ? 32 : 38) * Look.px;
                 border-radius: self.height / 2;
-                background: act.has-hover ? #ffffff : #000000c0;
+                property <float> fade: root.lit || act.has-hover ? 1 : 0;
+                animate fade { duration: Tokens.motion-fast; }
+                background: (act.has-hover ? #ffffff : #000000c0).transparentize(1 - self.fade);
                 border-width: 1px;
-                border-color: #ffffff40;
-                opacity: root.lit || act.has-hover ? 1 : 0;
-                animate opacity { duration: Tokens.motion-fast; }
+                border-color: #ffffff40.transparentize(1 - self.fade);
                 accessible-role: button;
                 accessible-label: self.plays ? "card-play" : "card-get";
                 accessible-value: self.label + " " + root.game.title;
@@ -155,14 +160,14 @@ export component Card inherits Rectangle {
                         height: 16 * Look.px;
                         y: (parent.height - self.height) / 2;
                         name: pill.plays ? "play" : "download";
-                        color: act.has-hover ? #000000 : #ffffff;
+                        color: (act.has-hover ? #000000 : #ffffff).transparentize(1 - pill.fade);
                     }
                     Text {
                         text: pill.label;
                         font-size: (root.small ? 14 : 16) * Look.px;
                         font-weight: 600;
                         vertical-alignment: center;
-                        color: act.has-hover ? #000000 : #ffffff;
+                        color: (act.has-hover ? #000000 : #ffffff).transparentize(1 - pill.fade);
                     }
                 }
                 act := TouchArea { mouse-cursor: pointer; clicked => { parent.act(); } }

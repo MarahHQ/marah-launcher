@@ -2,6 +2,8 @@ import { DownloadsPage } from "../kit/downloads.slint";
 
 // Downloads: the kit's page, drawn in this theme's tokens.
 export component DownloadsScreen inherits DownloadsPage {
+    // The shell's backdrop draws the Downloads picture and its dim: no fill of the page's own.
+    wash: transparent;
     // While it goes, a click on it does nothing: it can't start what it no longer shows.
     if !root.open : TouchArea { }
 }

@@ -115,7 +115,7 @@ component PillButton inherits Rectangle {
 // active download, Search, the status bar, Settings, the tray's ⌃ and the clock, last, on the
 // other.
 export component TopBar inherits Rectangle {
-    // The keys are on the top bar (home only).
+    // The keys are on the top bar (home, and a Media page that hands them up).
     in property <bool> keys;
     // The keys' mark on the bar: none while the tray is open, which has the keys and its own.
     property <bool> marks: root.keys && Nav.zone == "tabs" && !Tray.open;
@@ -228,14 +228,14 @@ export component TopBar inherits Rectangle {
             }
             TouchArea { mouse-cursor: pointer; clicked => { Commands.navigate("downloads"); } }
         }
-        // Search opens the Catalog, which a turned-off Game Catalog takes away. It keeps its
-        // place for the keys (`Nav.tabs`): the keys skip it.
-        if Vm.catalog-available : RoundButton {
+        // Search opens the Catalog, which a turned-off Game Catalog takes away; in Media mode,
+        // the Media Catalog. It keeps its place for the keys (`Nav.tabs`): the keys skip it.
+        if Nav.can-search : RoundButton {
             icon: "search";
             label: "Search";
-            current: Vm.screen == "catalog";
+            current: Vm.screen == Nav.search-screen;
             focused: root.marks && Nav.tab == Nav.tabs;
-            clicked => { Commands.navigate("catalog"); }
+            clicked => { Commands.navigate(Nav.search-screen); }
         }
         // The kit's status bar (the tray items in the bar now, the same in every theme) and
         // Settings, with no spacing of their own: each icon's place holds the gap after it, so a

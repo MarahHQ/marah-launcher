@@ -7,6 +7,9 @@ import { LibraryScreen } from "screens/library.slint";
 import { GameDetailScreen } from "screens/game-detail.slint";
 import { CatalogScreen } from "screens/catalog.slint";
 import { DownloadsScreen } from "screens/downloads.slint";
+import { MediaCatalogScreen } from "screens/media-catalog.slint";
+import { MediaLibraryScreen } from "screens/media-library.slint";
+import { MediaHubScreen } from "screens/media-hub.slint";
 import { SettingsScreen } from "screens/settings.slint";
 import { EmulatorsScreen } from "screens/emulators.slint";
 import { ThemesScreen } from "screens/themes.slint";
@@ -68,6 +71,9 @@ export component Shell inherits Window {
                 if Vm.screen == "game-detail" : GameDetailScreen { width: parent.width; height: parent.height; }
                 if Vm.screen == "catalog" : CatalogScreen { width: parent.width; height: parent.height; }
                 if Vm.screen == "downloads" : DownloadsScreen { width: parent.width; height: parent.height; }
+                if Vm.screen == "media-catalog" : MediaCatalogScreen { width: parent.width; height: parent.height; }
+                if Vm.screen == "media-library" : MediaLibraryScreen { width: parent.width; height: parent.height; }
+                if Vm.screen == "media-hub" : MediaHubScreen { width: parent.width; height: parent.height; }
                 if Vm.screen == "settings" : SettingsScreen { width: parent.width; height: parent.height; }
                 if Vm.screen == "emulators" : EmulatorsScreen { width: parent.width; height: parent.height; }
                 if Vm.screen == "themes" : ThemesScreen { width: parent.width; height: parent.height; }

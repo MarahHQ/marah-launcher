@@ -5,6 +5,8 @@ import { Look } from "../kit/look.slint";
 import { GameMenu } from "../kit/game-menu.slint";
 import { Tray } from "../kit/tray.slint";
 import { Origin } from "../kit/origin.slint";
+import { Vids } from "../kit/media-catalog.slint";
+import { Lib } from "../kit/media-library.slint";
 // Origin is the kit's; the theme's files read it from here too.
 export { Origin } from "../kit/origin.slint";
 
@@ -48,6 +50,14 @@ export global Nav {
     in-out property <bool> to-search;
 
     out property <int> tabs: 2;
+    // Media mode's pages: the same top bar, where Search opens the Media Catalog.
+    out property <bool> media: Vm.screen == "media-library" || Vm.screen == "media-catalog";
+    // Search shows: there is a Catalog to search, the games' or Media's.
+    out property <bool> can-search: root.media ? Vm.media-available : Vm.catalog-available;
+    // Search opens this screen.
+    out property <string> search-screen: root.media ? "media-catalog" : "catalog";
+    // The first of the top bar's buttons the keys reach: Search, or the next one with none.
+    out property <int> first-button: root.can-search ? root.tabs : root.tabs + 1;
     // Search, the tray items in the bar now (`Tray.bar`), Settings, and the tray's ⌃ last.
     out property <int> buttons: 3 + root.statuses;
     out property <int> statuses: Tray.bar;
@@ -65,7 +75,7 @@ export global Nav {
         entry < 0 || entry >= Vm.home.groups.length ? "" : Vm.home.groups[entry].platform
     }
     public pure function count(entry: int) -> int {
-        entry < 0 || entry >= Vm.home.groups.length ? Vm.home.games.length : Vm.home.groups[entry].games.length
+        entry < 0 || entry >= Vm.home.groups.length ? Vm.home.games.length : Vm.home.groups[entry].count
     }
 
     // Opens the Library screen, as it was left: its filters stay in the core.
@@ -99,7 +109,7 @@ export global Nav {
             Tray.toggle();
         } else {
             Host.play-sound("select");
-            Commands.navigate(button == 0 ? "catalog" : "settings");
+            Commands.navigate(button == 0 ? root.search-screen : "settings");
         }
     }
     // The Catalog's bar has the catalog plugin's first button (`Vm.catalog-actions`), such as
@@ -167,7 +177,7 @@ export global Nav {
     public function step-tab(delta: int) {
         let next = root.tab + delta;
         // Search's place, with no Catalog: the next one on.
-        let skipped = next == root.tabs && !Vm.catalog-available ? next + delta : next;
+        let skipped = next == root.tabs && !root.can-search ? next + delta : next;
         // Round the ends: past the last item is the first.
         let count = root.tabs + root.buttons;
         root.tab = Math.mod(skipped + count, count);
@@ -198,6 +208,21 @@ export global Nav {
         }
     }
 
+    // The top bar's keys on a Media page, while the page hands them up (its zone `top`): along
+    // the bar, Enter opens the item, and Down gives the keys back to the page. Back is the
+    // shell's.
+    public function media-key(text: string) -> bool {
+        if (text == Key.LeftArrow || text == Key.RightArrow) {
+            root.step-tab((text == Key.RightArrow) == !Look.rtl ? 1 : -1);
+            return true;
+        }
+        if (text == Key.Return) { root.activate-tab(root.tab); return true; }
+        if (text == Key.DownArrow) {
+            if (Vm.screen == "media-catalog") { Vids.from-top(); } else { Lib.from-top(); }
+            return true;
+        }
+        text == Key.UpArrow
+    }
     // Handles a key on the home screen. Returns whether it did anything.
     public function key(text: string) -> bool {
         // A key that isn't a move acts on the game on screen: the core hears of it first.
