@@ -14,6 +14,10 @@ pub fn keep(on: bool) {
         std::thread::Builder::new()
             .name("keep-awake".into())
             .spawn(move || {
+                #[allow(
+                    clippy::default_constructed_unit_structs,
+                    reason = "a unit struct on Windows only; it has fields on Linux and macOS"
+                )]
                 let mut screen = Screen::default();
                 for on in rx {
                     screen.keep(on);
