@@ -1,0 +1,29 @@
+id = "telegram-channels"
+# A service: it runs no games, it lists the videos of public Telegram channels for Media mode.
+kind = "service"
+name = "Telegram Channels"
+version = "0.1.0"
+host_api = "^0.9"
+platforms = ["linux", "macos", "windows"]
+capabilities = ["videos", "configurator", "slots"]
+
+[permissions]
+# t.me serves each channel's public preview and each post's page. The thumbnails, the channel
+# pictures and the video files are on Telegram's file hosts, cdn1.telesco.pe to cdn5.telesco.pe.
+network = ["t.me", "*.telesco.pe"]
+# One exception to the rule that a plugin reaches the network through the host's HTTP client:
+# a player who signs in to a Telegram account (the App ID and App hash settings) connects to
+# Telegram's servers over MTProto, Telegram's own protocol, on a TCP connection of the plugin's
+# own (`src/mtproto.rs`). Without a sign-in, it opens none.
+
+# The player's videos folder: the launcher saves each video downloaded from a channel there, in
+# a folder of its own with its card file.
+[[permissions.filesystem]]
+folder = "videos"
+write = true
+title = "Videos folder"
+help = "Each video you download goes into a folder of its own here."
+default = "~/Videos/{product}"
+default_on = { macos = "~/Movies/{product}" }
+# After Follow links: the app's fields come last, next to the Telegram account block.
+after = "follow_links"

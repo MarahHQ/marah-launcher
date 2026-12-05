@@ -1,0 +1,22 @@
+[package]
+name = "telegram-channels"
+description = "The videos of public Telegram channels, read from their web previews, for Media mode's Media Catalog."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+launcher-api.workspace = true
+# The read runs in a task of its own: spawn, Notify and timers only, as in the Game Catalog.
+tokio = { version = "1.54", default-features = false, features = ["rt", "sync", "time"] }
+# The sign-in to the player's Telegram account, over MTProto: see `src/mtproto.rs`.
+grammers-client = { version = "0.12", default-features = false }
+
+[dev-dependencies]
+launcher-testkit.workspace = true
+tokio = { version = "1.54", default-features = false, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
