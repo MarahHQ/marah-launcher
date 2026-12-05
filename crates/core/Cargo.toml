@@ -17,13 +17,16 @@ icu_normalizer.workspace = true
 launcher-api.workspace = true
 launcher-ui-api.workspace = true
 petgraph.workspace = true
+qrcode.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tar.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
+# A video streams to the player in the window from a server on this computer
+# (src/video_stream.rs). Already built through reqwest.
+tokio = { workspace = true, features = ["net"] }
 toml.workspace = true
 tracing.workspace = true
 url.workspace = true

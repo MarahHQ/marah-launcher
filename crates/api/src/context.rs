@@ -27,6 +27,10 @@ pub trait Storage: Send + Sync {
     async fn read(&self, path: &RelPath) -> PluginResult<Vec<u8>>;
     /// Creates parent folders as needed.
     async fn write(&self, path: &RelPath, data: &[u8]) -> PluginResult<()>;
+    /// As [`Storage::write`], for a secret such as a sign-in: on Linux and macOS, only the
+    /// player's own account can read the file (mode 0600). On Windows the data folder is in the
+    /// player's profile, which other accounts can't read.
+    async fn write_private(&self, path: &RelPath, data: &[u8]) -> PluginResult<()>;
     /// Writes `data` at `offset`, as [`Folders::write_at`] does: for files too big to hold in
     /// memory, in pieces of at most [`MAX_FOLDER_READ`].
     async fn write_at(&self, path: &RelPath, offset: u64, data: &[u8]) -> PluginResult<()>;

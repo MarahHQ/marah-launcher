@@ -37,12 +37,13 @@ emu-pc.workspace = true
 emu-steam.workspace = true
 playstation-store.workspace = true
 release-catalog.workspace = true
+telegram-channels.workspace = true
 system-host.workspace = true
 theme-classic.workspace = true
 theme-default.workspace = true
 # Vulkan, for "This PC": the graphics cards, read in a child process (src/gpu_probe.rs).
 ash = "0.38"
-# libmpv at run time, for trailers in the window (src/trailer.rs). Already in the lock file
+# libmpv at run time, for trailers in the window (src/player.rs). Already in the lock file
 # through ash.
 libloading = "0.9"
 # BitTorrent, for the games a catalog offers (src/torrents.rs). Pinned: the adapter follows
@@ -63,21 +64,23 @@ zip.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# KDE's windows on Wayland, through KWin's scripting over D-Bus (src/desktop.rs). Already in
-# the lock file through winit.
+# KDE's windows on Wayland, through KWin's scripting over D-Bus (src/desktop.rs), and the
+# screen kept awake while a video plays (src/awake.rs). Already in the lock file through winit.
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 # The process behind a game's window that doesn't name its own, through the X server's
 # X-Resource extension (src/desktop.rs). Already in the lock file through winit.
 x11rb = { version = "0.14", default-features = false, features = ["res"] }
 
-# The window in front, and bringing a window to it (src/desktop.rs), and the local time.
+# The window in front, and bringing a window to it (src/desktop.rs), the local time, and the
+# screen kept awake while a video plays (src/awake.rs).
 # Already in the lock file through winit and tokio.
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Power",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",

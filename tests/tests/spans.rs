@@ -13,7 +13,7 @@ fn id(s: &str) -> PluginId {
 }
 
 fn manifest(id: &str, extra: &str) -> String {
-    format!("id = \"{id}\"\nkind = \"emulator\"\nname = \"{id}\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n{extra}")
+    format!("id = \"{id}\"\nkind = \"emulator\"\nname = \"{id}\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n{extra}")
 }
 
 #[test]

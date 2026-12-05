@@ -116,6 +116,8 @@ pub enum Capability {
     Metadata,
     /// Lists the games an emulator's catalog offers to download. See [`crate::Releases`].
     Releases,
+    /// Lists videos from the sources the player set, for Media mode. See [`crate::Videos`].
+    Videos,
     /// Names what of the plugin's data a backup holds. See [`crate::Backup`].
     Backup,
     /// Work the plugin does on its own at the start, which the boot screen waits for. See
@@ -258,6 +260,14 @@ pub const GAMES_DEFAULT: &str = "~/Games";
 pub const PACKAGES_FOLDER: &str = "packages";
 /// Where the packages folder is until the player maps it.
 pub const PACKAGES_DEFAULT: &str = "~/Downloads";
+
+/// The player's videos folder, which a `videos` plugin asks for in its
+/// `permissions.filesystem`: the host saves each video it downloads there, in a folder of its
+/// own. Plugins that ask for it share the player's mapping.
+pub const VIDEOS_FOLDER: &str = "videos";
+/// A video folder's card file, beside the video, and a group folder's: what the launcher knows
+/// of the video or the group. Its art is in [`ART_FOLDER`], as a game folder's.
+pub const MEDIA_FILE: &str = "launcher_media.json";
 
 /// A folder the host owns and shows once, in Settings, for every plugin that asks for it:
 /// its name, default, title and help line. A plugin's own default, title and help for it
@@ -761,7 +771,7 @@ mod tests {
         kind = "emulator"
         name = "Native example"
         version = "0.1.0"
-        host_api = "^0.8"
+        host_api = "^0.9"
         platforms = ["linux", "macos"]
         capabilities = ["catalog", "launcher"]
 
@@ -898,7 +908,7 @@ mod tests {
     fn an_emulator_names_its_console_in_any_case() {
         let with = |console: &str| {
             PluginManifest::from_toml(&format!(
-                "id = \"emu\"\nkind = \"emulator\"\nname = \"E\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+                "id = \"emu\"\nkind = \"emulator\"\nname = \"E\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
                  console = \"{console}\"\n"
             ))
         };
@@ -914,7 +924,7 @@ mod tests {
     fn folder_and_system_rules_need_their_own_pattern() {
         use crate::{HostPath, Location};
         let m = PluginManifest::from_toml(
-            "id = \"pc\"\nkind = \"emulator\"\nname = \"PC\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+            "id = \"pc\"\nkind = \"emulator\"\nname = \"PC\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
              [permissions]\nprocess = [\"folder:pc-games\", \"folder:not-granted\", \"system:wine\"]\n\
              [[permissions.filesystem]]\nfolder = \"pc-games\"",
         )
@@ -954,7 +964,7 @@ mod tests {
     fn a_folder_default_is_one_path_or_a_list_to_search() {
         let grant = |default: &str| {
             let m = PluginManifest::from_toml(&format!(
-                "id = \"emu\"\nkind = \"emulator\"\nname = \"E\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+                "id = \"emu\"\nkind = \"emulator\"\nname = \"E\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
                  [[permissions.filesystem]]\nfolder = \"emu-build\"\n{default}\n"
             ))
             .unwrap();
@@ -977,7 +987,7 @@ mod tests {
     fn rejects_bad_ids_and_bad_versions() {
         let bad_id = KYTY.replace("\"emu-kyty\"", "\"Emu Native\"");
         assert!(PluginManifest::from_toml(&bad_id).is_err());
-        let bad_req = KYTY.replace("\"^0.8\"", "\"not a range\"");
+        let bad_req = KYTY.replace("\"^0.9\"", "\"not a range\"");
         assert!(PluginManifest::from_toml(&bad_req).is_err());
     }
 }

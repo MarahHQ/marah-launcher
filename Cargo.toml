@@ -19,6 +19,7 @@ members = [
     "plugins/emulators/ps1",
     "plugins/services/playstation-store",
     "plugins/services/release-catalog",
+    "plugins/services/telegram-channels",
     "plugins/system/host",
     "tests",
 ]
@@ -52,6 +53,7 @@ emu-retro = { path = "plugins/emulators/retro" }
 emu-ps1 = { path = "plugins/emulators/ps1" }
 playstation-store = { path = "plugins/services/playstation-store" }
 release-catalog = { path = "plugins/services/release-catalog" }
+telegram-channels = { path = "plugins/services/telegram-channels" }
 system-host = { path = "plugins/system/host" }
 
 aes = "0.9"
@@ -68,9 +70,11 @@ hex = "0.4"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 hmac = "0.13"
 url = "2"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 inventory = "0.3"
 petgraph = "0.8"
+# A plugin popup's QR code, such as Telegram's sign-in: the squares only, the theme draws them.
+qrcode = { version = "0.14", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis"] }
 rsa = { version = "0.9", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
@@ -78,10 +82,10 @@ schemars = "1.2"
 semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-slint = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2"] }
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2"] }
 # `internal` gives create_with_existing_window, for swapping themes in one window. Pinned for that.
-slint-interpreter = { version = "=1.18.1", default-features = false, features = ["std", "compat-1-2", "internal"] }
-i-slint-backend-testing = "=1.18.1"
+slint-interpreter = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "internal"] }
+i-slint-backend-testing = "=1.19.1"
 sha2 = "0.11"
 spin_on = "0.1"
 tar = "0.4"
