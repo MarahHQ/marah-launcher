@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.24.0](https://github.com/MarahHQ/marah-launcher/compare/v0.23.1...v0.24.0) (2026-12-05)
+
+
+### Features
+
+* **api:** plugin API 0.9 for videos, popups and media actions ([cd71c9e](https://github.com/MarahHQ/marah-launcher/commit/cd71c9eea9f6c0a2f8ad3e21a455e8d72fde51f4))
+* **kit:** the contract and kit components for the Media pages ([75fcc4a](https://github.com/MarahHQ/marah-launcher/commit/75fcc4a688563082a55a10b83b3ee3ddb3153977))
+* **media:** Media mode in the core ([8bdc841](https://github.com/MarahHQ/marah-launcher/commit/8bdc84124481357e510e27a8ff6f9dbe67f088b2))
+* **player:** play videos in the window with libmpv ([c29a897](https://github.com/MarahHQ/marah-launcher/commit/c29a89790104c75d1cbc75460638caa12278c994))
+* **telegram:** a plugin that lists and downloads videos from Telegram channels ([cbeb89e](https://github.com/MarahHQ/marah-launcher/commit/cbeb89e43a8c887d5b8071602ddeeb5290fbb13e))
+* **themes:** the Media pages in the Default and Classic themes ([25a22c7](https://github.com/MarahHQ/marah-launcher/commit/25a22c7b9822d94ea24895a98cd96f78adbcbebf))
+
+
+### Bug Fixes
+
+* **player:** clippy on Windows, where the keep-awake Screen is a unit struct ([1e3ac79](https://github.com/MarahHQ/marah-launcher/commit/1e3ac792adeeb4e5e4460428b92998c5b91c2c2a))
+* **release-catalog:** read a PC title with a Cyrillic group without a panic ([b3756a9](https://github.com/MarahHQ/marah-launcher/commit/b3756a9bc7649d7c44670896e9a38c32b32d11d8))
+
 ## [0.23.1](https://github.com/MarahHQ/marah-launcher/compare/v0.23.0...v0.23.1) (2026-12-03)
 
 
