@@ -28,11 +28,16 @@ pub enum SlotId {
     /// the `releases` capability: for example a catalog refresh and when it last ran.
     #[serde(rename = "catalog.action")]
     CatalogAction,
+    /// Buttons on the Media Catalog, and badges that say what they did, from a service with
+    /// the `videos` capability: for example a refresh of its sources and when it last ran. The
+    /// host asks again when the plugin publishes [`SLOTS_CHANGED`].
+    #[serde(rename = "media.action")]
+    MediaAction,
 }
 
 /// The topic of the [`crate::Event::Custom`] a plugin publishes when its emulator panel
-/// (`emulator.panel`) changed between the core's asks, for example when work in the background
-/// ends. The core then asks for the panel again.
+/// (`emulator.panel`) or its Media Catalog buttons (`media.action`) changed between the core's
+/// asks, for example when work in the background ends. The core then asks for them again.
 pub const SLOTS_CHANGED: &str = "slots.changed";
 
 /// A slot action the host runs itself: opens the Settings screen, for example from a button
@@ -50,13 +55,14 @@ pub const HOST_OPEN_EMULATOR: &str = "host:open-emulator";
 pub const HOST_SET_CONSOLE: &str = "host:set-console";
 
 impl SlotId {
-    pub const ALL: [SlotId; 6] = [
+    pub const ALL: [SlotId; 7] = [
         Self::GameBadge,
         Self::GameAction,
         Self::GameDetailSection,
         Self::SettingsPanel,
         Self::EmulatorPanel,
         Self::CatalogAction,
+        Self::MediaAction,
     ];
 
     /// Slots that belong to one game. The host asks only the plugin that owns the game.
@@ -72,6 +78,7 @@ impl SlotId {
             Self::SettingsPanel => "settings.panel",
             Self::EmulatorPanel => "emulator.panel",
             Self::CatalogAction => "catalog.action",
+            Self::MediaAction => "media.action",
         }
     }
 }
@@ -178,6 +185,55 @@ pub enum SlotContent {
         title: String,
         scope: ConfigScope,
     },
+    /// A popup over the plugin's page, in the `emulator.panel` slot, while the plugin lists
+    /// it: for steps the player goes through, such as a sign-in. The plugin changes it, or
+    /// stops listing it, and publishes [`SLOTS_CHANGED`]. Only the first one listed shows.
+    Dialog(Dialog),
+}
+
+/// What a [`SlotContent::Dialog`] shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Dialog {
+    pub title: String,
+    /// A sentence or two under the title.
+    #[serde(default)]
+    pub text: String,
+    /// Text the host draws as a QR code, such as a sign-in link to scan with a phone.
+    #[serde(default)]
+    pub qr: Option<String>,
+    /// A line the player types. Each button's action gets it as its args: `{"text": "…"}`.
+    #[serde(default)]
+    pub input: Option<DialogInput>,
+    /// A problem with the last step, such as a wrong code, shown in the danger tone.
+    #[serde(default)]
+    pub problem: String,
+    /// The buttons, in order. The first primary one is what Enter in the line does.
+    #[serde(default)]
+    pub buttons: Vec<DialogButton>,
+    /// The action Back (Esc, ○) runs, which closes the popup.
+    pub close: String,
+}
+
+/// The line a [`Dialog`] asks for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogInput {
+    /// What to type, such as "Phone number".
+    pub label: String,
+    /// An example in the empty line, such as "+20 100 123 4567".
+    #[serde(default)]
+    pub placeholder: String,
+    /// A password: the line shows dots, and the host never logs it.
+    #[serde(default)]
+    pub secret: bool,
+}
+
+/// A button of a [`Dialog`]: picking it runs `action`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogButton {
+    pub label: String,
+    pub action: String,
+    #[serde(default)]
+    pub style: ActionStyle,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

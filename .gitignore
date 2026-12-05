@@ -1,4 +1,5 @@
 target/
+target-*/
 node_modules/
 # Packages (scripts/package.sh and the make targets), and the catalog collector's work folder
 # (dist/catalog/): the published assets/catalog/*.json are the source of each refresh.

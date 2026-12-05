@@ -19,6 +19,7 @@ emu-pc.workspace = true
 emu-steam.workspace = true
 playstation-store.workspace = true
 release-catalog.workspace = true
+telegram-channels.workspace = true
 emu-shadps4 = { workspace = true, features = ["fixtures"] }
 emulator-kit = { workspace = true, features = ["fixtures"] }
 i-slint-backend-testing.workspace = true

@@ -90,6 +90,7 @@ pub struct Provided {
     pub game_installer: Option<Arc<dyn GameInstaller>>,
     pub metadata: Option<Arc<dyn crate::Metadata>>,
     pub releases: Option<Arc<dyn crate::Releases>>,
+    pub videos: Option<Arc<dyn crate::Videos>>,
     pub backup: Option<Arc<dyn crate::Backup>>,
     pub startup: Option<Arc<dyn crate::StartupWork>>,
     /// The system areas the plugin manages, each through the same interface. System plugins
@@ -119,6 +120,7 @@ impl Provided {
             (Capability::GameInstaller, self.game_installer.is_some()),
             (Capability::Metadata, self.metadata.is_some()),
             (Capability::Releases, self.releases.is_some()),
+            (Capability::Videos, self.videos.is_some()),
             (Capability::Backup, self.backup.is_some()),
             (Capability::Startup, self.startup.is_some()),
         ];
