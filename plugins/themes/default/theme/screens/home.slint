@@ -235,10 +235,10 @@ export component HomeScreen inherits Rectangle {
     // The focused system's cover. Under the Library, the Library's own cover names its system.
     SystemsCover {
         system: list.shown-system;
-        labelled: Vm.screen != "library";
+        labelled: Vm.base != "library";
     }
     list := SystemsView {
-        opacity: Vm.screen != "library" ? 1 : 0;
+        opacity: Vm.base != "library" ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: Look.timed(Tokens.motion-normal); easing: ease-out-quad; }
     }

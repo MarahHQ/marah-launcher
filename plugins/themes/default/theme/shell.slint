@@ -12,6 +12,11 @@ import { GameDetailScreen } from "screens/game-detail.slint";
 import { Hub } from "kit/game-detail.slint";
 import { CatalogScreen } from "screens/catalog.slint";
 import { DownloadsScreen } from "screens/downloads.slint";
+import { MediaCatalogScreen } from "screens/media-catalog.slint";
+import { MediaLibraryScreen } from "screens/media-library.slint";
+import { MediaHubScreen } from "screens/media-hub.slint";
+import { Lib, LibMenu } from "kit/media-library.slint";
+import { Vids } from "kit/media-catalog.slint";
 import { SettingsScreen } from "screens/settings.slint";
 import { Prefs } from "kit/settings-rows.slint";
 import { EmulatorsScreen } from "screens/emulators.slint";
@@ -31,6 +36,7 @@ import { Browser } from "kit/folder-browser.slint";
 import { Leaving, Motion } from "kit/motion.slint";
 import { Viewer } from "kit/shot-viewer.slint";
 import { Trailers } from "kit/trailer-player.slint";
+import { Player } from "kit/video-player.slint";
 import { Notices, NoticeStack } from "kit/notices.slint";
 import { Osk, OnScreenKeyboard } from "kit/keyboard.slint";
 import { Sys, SystemSheet } from "kit/system-panel.slint";
@@ -56,18 +62,51 @@ export component Shell inherits Window {
 
     // Home, or the Library over it: the top bar is the same, and Home stays drawn under it.
     property <bool> home: Screens.home;
-    property <bool> bar: root.home || Vm.screen == "catalog" || Vm.screen == "downloads";
+    property <bool> bar: root.home || Vm.screen == "catalog" || Vm.screen == "downloads" || Nav.media;
+    // A Media page handed its keys up to the top bar: the bar has them, as on Home.
+    property <bool> media-top: (Vm.screen == "media-catalog" && Vids.zone == "top")
+        || (Vm.screen == "media-library" && Lib.zone == "top");
+    changed media-top => {
+        if (root.media-top) { Nav.zone = "tabs"; Nav.tab = Nav.first-tab; }
+    }
     property <bool> list: Screens.list;
     property <bool> sheet: Screens.sheet;
-    // The art behind: the shown game's art once its details are loaded, its cover until then.
-    property <image> art: Vm.screen == "game-detail" && Vm.detail.background.width > 0 ? Vm.detail.background
-        : Vm.screen == "game-detail" ? Vm.detail.cover
+    // Home, or the Library over it, fills the window, also under a side sheet.
+    property <bool> base-home: Screens.base == "home" || Screens.base == "library";
+    // The art behind, of the screen that fills the window (`Screens.base`), also under a side
+    // sheet: the shown game's art once its details are loaded, its cover until then.
+    // In Media mode, the focused video's: a card's background, else its cover; a Catalog
+    // card's thumbnail. On the Media Hub, its video's background, else its cover. With none,
+    // Media's own picture.
+    property <image> video-art: Screens.base == "media-hub"
+            ? (Vm.media-hub.background.width > 0 ? Vm.media-hub.background : Vm.media-hub.cover)
+        : Screens.base == "media-library" && Lib.card < Lib.cards
+            ? (Vm.library-cards[Lib.card].background.width > 0 ? Vm.library-cards[Lib.card].background : Vm.library-cards[Lib.card].cover)
+        : Screens.base == "media-catalog" && Vids.card < Vids.cards ? Vm.video-cards[Vids.card].thumbnail
+        : Assets.media-background;
+    property <image> art: Screens.base == "media-library" || Screens.base == "media-catalog" || Screens.base == "media-hub"
+            ? (root.video-art.width > 0 ? root.video-art : Assets.media-background)
+        : Screens.base == "downloads" ? Assets.downloads-background
+        : Screens.base == "game-detail" && Vm.detail.background.width > 0 ? Vm.detail.background
+        : Screens.base == "game-detail" ? Vm.detail.cover
         : Games.has-detail && Vm.detail.background.width > 0 ? Vm.detail.background
         : Games.has-game ? Games.games[Games.shown].cover
         : Vm.detail.background;
 
     // Sizes follow the window from its first frame.
-    init => { Look.window-height = root.height; }
+    init => {
+        Look.window-height = root.height;
+        root.covers();
+    }
+    // The kit's cards show the theme's covers where a game or a video has none. The host
+    // serves the images after the start.
+    function covers() {
+        Look.game-cover = Assets.game-cover;
+        Look.media-cover = Assets.media-cover;
+        Look.media-group-cover = Assets.media-group-cover;
+    }
+    property <bool> assets-in: Assets.loaded;
+    changed assets-in => { root.covers(); }
     changed height => { Look.window-height = root.height; }
 
     // A game starts: the start sound. The screen stays as it is.
@@ -100,13 +139,20 @@ export component Shell inherits Window {
     changed asking => { if (root.asking == "") { keys.focus(); } }
 
     Backdrop {
+        visible: !Screens.covered;
         width: root.width;
         height: root.height;
         art: root.art;
         // On Home, a newly selected game's art waits for its details.
         ready: !root.home || !Games.has-game || !Games.library || Games.has-detail;
-        // Settings and the running card draw their own wash.
-        dim: root.home || Vm.screen == "game-detail" || root.sheet ? 0 : 0.84;
+        // As for the screen that fills the window; a side sheet draws its own wash over it.
+        // The Media Hub draws its own wash, as the Game Hub does.
+        dim: root.base-home || Screens.base == "game-detail" || Screens.base == "media-hub" ? 0
+            // The video pages: the art shows, and their cards stay readable over it.
+            : Screens.base == "media-library" || Screens.base == "media-catalog" ? 0.55
+            // Downloads: its own picture, under cards with their own fill.
+            : Screens.base == "downloads" ? 0.5
+            : 0.84;
     }
 
     keys := ShellKeys {
@@ -115,9 +161,12 @@ export component Shell inherits Window {
         splash-keys: Splash.keys;
         sort-key(text) => { Nav.sort-key(text); }
         theme-key(text) => {
-            // Triangle or /: search the Catalog on its screen, else the Library.
+            // Triangle or /: search the Catalog on its screen, a Media page on its own, else the
+            // Library.
             if (text == "/" && !Nav.typing && !Prefs.editing) {
-                if (Games.catalog) {
+                if (Nav.media) {
+                    if (Vm.screen == "media-catalog") { Vids.start-search(""); } else { Lib.start-search(""); }
+                } else if (Games.catalog) {
                     Nav.zone = "bar";
                     Nav.bar = 0;
                     Nav.typing = true;
@@ -140,7 +189,7 @@ export component Shell inherits Window {
             }
             false
         }
-        screen-key(text) => { (root.home || Games.catalog) && Nav.key(text) }
+        screen-key(text) => { ((root.home || Games.catalog) && Nav.key(text)) || (root.media-top && Nav.media-key(text)) }
         // The kit's pages are back at their start (`ShellKeys`); the theme's own keys follow.
         screen-changed => {
             Nav.sort-open = false;
@@ -155,48 +204,72 @@ export component Shell inherits Window {
             if (Vm.screen == "home") { Nav.zone = "row"; }
         }
 
-        // Home stays under the other screens, so coming back doesn't rebuild it. Under a side
-        // sheet it steps back and dims, so the sheet sits in front of it.
-        HomeScreen {
+        // While a trailer or a video covers the window, nothing under it is drawn.
+        Rectangle {
             width: parent.width;
             height: parent.height;
-            opacity: root.home ? 1 : root.sheet ? 0.3 : 0;
-            visible: self.opacity > 0;
-            animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
-        }
-        // Made each time the Library opens, so its cards come in again.
-        // Each stays while it goes out, then goes; the one it leaves for comes in meanwhile.
-        library-screen := Lingering { open: Vm.screen == "library"; }
-        detail-screen := Lingering { open: Vm.screen == "game-detail"; }
-        catalog-screen := Lingering { open: Vm.screen == "catalog"; }
-        downloads-screen := Lingering { open: Vm.screen == "downloads"; }
-        if library-screen.shown : LibraryScreen { width: parent.width; height: parent.height; open: library-screen.open; }
-        if detail-screen.shown : GameDetailScreen { width: parent.width; height: parent.height; open: detail-screen.open; }
-        if catalog-screen.shown : CatalogScreen { width: parent.width; height: parent.height; open: catalog-screen.open; }
-        if downloads-screen.shown : DownloadsScreen { width: parent.width; height: parent.height; open: downloads-screen.open; }
-        // A plugin's sheet opens beside the Plugins sheet, which stays. Each sheet slides in
-        // from the edge and, when it closes, back out before it goes.
-        emulators-sheet := Lingering { open: Vm.screen == "emulators" || (Vm.screen == "plugin" && !PluginList.themes); }
-        themes-sheet := Lingering { open: Vm.screen == "themes" || (Vm.screen == "plugin" && PluginList.themes); }
-        plugin-sheet := Lingering { open: Vm.screen == "plugin"; }
-        settings-sheet := Lingering { open: Vm.screen == "settings"; }
-        game-settings-sheet := Lingering { open: Vm.screen == "game-settings"; }
-        if emulators-sheet.shown : EmulatorsScreen { width: parent.width; height: parent.height; open: emulators-sheet.open; pushed: Vm.screen == "plugin"; }
-        if themes-sheet.shown : ThemesScreen { width: parent.width; height: parent.height; open: themes-sheet.open; pushed: Vm.screen == "plugin"; }
-        if plugin-sheet.shown : PluginScreen { width: parent.width; height: parent.height; open: plugin-sheet.open; }
-        if settings-sheet.shown : SettingsScreen { width: parent.width; height: parent.height; open: settings-sheet.open; }
-        if game-settings-sheet.shown : GameSettingsScreen { width: parent.width; height: parent.height; open: game-settings-sheet.open; }
+            visible: !Screens.covered;
+            // The screen that fills the window, and Home under it. Under a side sheet it stays,
+            // steps back and dims, so the sheet sits in front of the screen it opened from.
+            Rectangle {
+                width: parent.width;
+                height: parent.height;
+                opacity: root.sheet ? 0.3 : 1;
+                animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+                // Home stays under the other screens, so coming back doesn't rebuild it.
+                HomeScreen {
+                    width: parent.width;
+                    height: parent.height;
+                    opacity: root.base-home ? 1 : 0;
+                    visible: self.opacity > 0;
+                    animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+                }
+                // Made each time the Library opens, so its cards come in again.
+                // Each stays while it goes out, then goes; the one it leaves for comes in meanwhile.
+                library-screen := Lingering { open: Screens.base == "library"; }
+                detail-screen := Lingering { open: Screens.base == "game-detail"; }
+                catalog-screen := Lingering { open: Screens.base == "catalog"; }
+                downloads-screen := Lingering { open: Screens.base == "downloads"; }
+                media-catalog-screen := Lingering { open: Screens.base == "media-catalog"; }
+                media-library-screen := Lingering { open: Screens.base == "media-library"; }
+                media-hub-screen := Lingering { open: Screens.base == "media-hub"; }
+                if library-screen.shown : LibraryScreen { width: parent.width; height: parent.height; open: library-screen.open; }
+                if detail-screen.shown : GameDetailScreen { width: parent.width; height: parent.height; open: detail-screen.open; }
+                if catalog-screen.shown : CatalogScreen { width: parent.width; height: parent.height; open: catalog-screen.open; }
+                if downloads-screen.shown : DownloadsScreen { width: parent.width; height: parent.height; open: downloads-screen.open; }
+                if media-catalog-screen.shown : MediaCatalogScreen { width: parent.width; height: parent.height; open: media-catalog-screen.open; }
+                if media-library-screen.shown : MediaLibraryScreen { width: parent.width; height: parent.height; open: media-library-screen.open; }
+                if media-hub-screen.shown : MediaHubScreen { width: parent.width; height: parent.height; open: media-hub-screen.open; }
+                // Under a side sheet the screen is only shown: clicks, the wheel and hover don't
+                // reach it.
+                if root.sheet : TouchArea {
+                    scroll-event(event) => { accept }
+                }
+            }
+            // A plugin's sheet opens beside the Plugins sheet, which stays. Each sheet slides in
+            // from the edge and, when it closes, back out before it goes.
+            emulators-sheet := Lingering { open: Vm.screen == "emulators" || (Vm.screen == "plugin" && !PluginList.themes); }
+            themes-sheet := Lingering { open: Vm.screen == "themes" || (Vm.screen == "plugin" && PluginList.themes); }
+            plugin-sheet := Lingering { open: Vm.screen == "plugin"; }
+            settings-sheet := Lingering { open: Vm.screen == "settings"; }
+            game-settings-sheet := Lingering { open: Vm.screen == "game-settings"; }
+            if emulators-sheet.shown : EmulatorsScreen { width: parent.width; height: parent.height; open: emulators-sheet.open; pushed: Vm.screen == "plugin"; }
+            if themes-sheet.shown : ThemesScreen { width: parent.width; height: parent.height; open: themes-sheet.open; pushed: Vm.screen == "plugin"; }
+            if plugin-sheet.shown : PluginScreen { width: parent.width; height: parent.height; open: plugin-sheet.open; }
+            if settings-sheet.shown : SettingsScreen { width: parent.width; height: parent.height; open: settings-sheet.open; }
+            if game-settings-sheet.shown : GameSettingsScreen { width: parent.width; height: parent.height; open: game-settings-sheet.open; }
 
-        if root.bar : TopBar {
-            y: 0;
-            width: parent.width;
-            keys: root.home;
-        }
-        // A panel stays while it fades out (`Leaving`).
-        sys-leaving := Leaving { open: Sys.open >= 0; time: Motion.popover-out; }
-        if sys-leaving.shown : SystemSheet { width: parent.width; height: parent.height; }
+            if root.bar : TopBar {
+                y: 0;
+                width: parent.width;
+                keys: root.home || root.media-top;
+            }
+            // A panel stays while it fades out (`Leaving`).
+            sys-leaving := Leaving { open: Sys.open >= 0; time: Motion.popover-out; }
+            if sys-leaving.shown : SystemSheet { width: parent.width; height: parent.height; }
 
-        RunningScreen { width: parent.width; height: parent.height; }
+            RunningScreen { width: parent.width; height: parent.height; }
+        }
         Overlays { width: parent.width; height: parent.height; logo: Assets.logo-mark; }
     }
 
@@ -205,14 +278,14 @@ export component Shell inherits Window {
     property <bool> game-keys: Vm.has-detail && Hub.consent < 0 && !Nav.sort-open
         && (Vm.screen == "game-detail" || (Games.library && Games.has-detail));
     property <bool> trailer-key: root.game-keys && Vm.detail.trailer-url != "";
-    property <bool> overlay: Vm.has-install-prompt || Vm.has-question || GameMenu.open || Vm.has-trailer || Viewer.open || Nav.sort-open
+    property <bool> overlay: Vm.has-install-prompt || Vm.has-question || GameMenu.open || LibMenu.open || Vm.has-trailer || Player.open || Viewer.open || Nav.sort-open
         || Osk.open || PowerMenu.open || PowerAsk.asking != "" || Tray.open;
     // The PS or Xbox button, held: the host counts it up.
     property <int> power-asks: Vm.power-menu;
     changed power-asks => { PowerMenu.show(); }
     // No pill over the Library's and the Catalog's cards: it would cover
     // their titles. Over their header rows (search, filters, genres) it says how the keys move.
-    // Over a trailer, the hints hide with its controls.
+    // Over a trailer or a video, the hints hide with its controls.
     // Home's hints: the theme's own top bar and row.
     property <[Hint]> home-hints: !root.home ? []
         : Nav.zone == "tabs" ? [
@@ -238,6 +311,7 @@ export component Shell inherits Window {
         && (Nav.zone == "bar" || Nav.zone == "filters" || Nav.zone == "genres") && !Nav.typing;
     if (root.overlay || root.grid-header || !(Games.library || Vm.screen == "catalog"))
         && !(Vm.has-trailer && Vm.trailer.playing && !Trailers.controls)
+        && !(Player.open && Vm.video-status.playing && !Player.controls)
         // The folder browser shows its own keys.
         && !Browser.open
         // Over the launch splash's keys, the keys are the game's.

@@ -460,9 +460,9 @@ component HomeView inherits Rectangle {
 // Home stays drawn under the Library screen: the row slides out as the Library comes in.
 export component HomeScreen inherits Rectangle {
     HomeView {
-        opacity: Vm.screen != "library" ? 1 : 0;
+        opacity: Vm.base != "library" ? 1 : 0;
         visible: self.opacity > 0;
-        x: Vm.screen != "library" ? 0 : -40 * Look.px * (Look.rtl ? -1 : 1);
+        x: Vm.base != "library" ? 0 : -40 * Look.px * (Look.rtl ? -1 : 1);
         animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
         animate x { duration: Tokens.motion-slow; easing: ease-out-expo; }
     }
