@@ -598,7 +598,7 @@ mod tests {
 
     fn library(results: &[(&Offer, CompatLevel)]) -> LibrarySnapshot {
         let mut library = LibrarySnapshot::default();
-        library.results = results.iter().map(|(o, l)| (o.entry.key.to_string(), *l)).collect();
+        library.results = results.iter().map(|(o, l)| (o.entry.key.clone(), *l)).collect();
         library
     }
 

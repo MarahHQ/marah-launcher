@@ -67,10 +67,68 @@ fn tray_of(
     unseen: usize,
     choices: &Choices,
 ) -> Tray {
-    let facts =
-        Facts { system, drives, downloads, unseen, emulators: 2, theme: "Classic".into(), vpn_chosen: String::new() };
+    let facts = Facts {
+        system,
+        drives,
+        downloads,
+        unseen,
+        emulators: 2,
+        theme: "Classic".into(),
+        vpn_chosen: String::new(),
+        media: false,
+        in_media: false,
+    };
     let (items, bar, rows) = vm(&facts, choices);
     Tray { items, bar, rows }
+}
+
+/// Media mode's item is in the bar once a videos plugin lists a source, and opens the Video
+/// Catalog. With no source it isn't listed at all.
+#[test]
+fn the_media_item_shows_only_when_a_source_is_listed() {
+    let system = SystemState::default();
+    let facts = |media: bool| Facts {
+        system: &system,
+        drives: &[],
+        downloads: Downloads::default(),
+        unseen: 0,
+        emulators: 0,
+        theme: String::new(),
+        vpn_chosen: String::new(),
+        media,
+        in_media: false,
+    };
+    let (items, bar, _) = vm(&facts(false), &Choices::new());
+    assert!(!items.iter().any(|i| i.id == "media"));
+    assert!(bar.iter().all(|&at| items[at as usize].id != "media"));
+    let (items, bar, _) = vm(&facts(true), &Choices::new());
+    let at = items.iter().position(|i| i.id == "media").expect("listed");
+    assert!(items[at].in_bar && bar.contains(&(at as i32)));
+    assert_eq!((items[at].opens.as_str(), items[at].target.as_str()), ("screen", "media-library"));
+}
+
+/// In Media mode the same item, in the same place, goes back to the games: one top bar for both
+/// modes, with the other mode's button.
+#[test]
+fn in_media_mode_the_media_item_goes_back_to_the_games() {
+    let system = SystemState::default();
+    let facts = Facts {
+        system: &system,
+        drives: &[],
+        downloads: Downloads::default(),
+        unseen: 0,
+        emulators: 0,
+        theme: String::new(),
+        vpn_chosen: String::new(),
+        media: true,
+        in_media: true,
+    };
+    let (items, bar, _) = vm(&facts, &Choices::new());
+    let at = items.iter().position(|i| i.id == "media").expect("listed");
+    assert!(bar.contains(&(at as i32)));
+    let item = &items[at];
+    assert_eq!((item.name.as_str(), item.icon.as_str()), ("Games", "gamepad"));
+    assert_eq!((item.opens.as_str(), item.target.as_str()), ("screen", "home"));
 }
 
 fn tray(system: &SystemState) -> Tray {
@@ -99,7 +157,9 @@ fn the_tray_lists_the_status_items_then_the_shortcuts_each_in_its_group() {
     let groups: Vec<&str> = tray.items.iter().map(|i| i.group.as_str()).collect();
     assert_eq!(groups[..8], ["status"; 8]);
     assert_eq!(groups[8..], ["shortcuts"; 2]);
-    assert_eq!(rows, IDS, "IDS lists every item in the tray's order");
+    // Media is listed only when a videos plugin lists a source: none here.
+    let listed: Vec<&str> = IDS.into_iter().filter(|id| *id != "media").collect();
+    assert_eq!(rows, listed, "IDS lists every item in the tray's order");
 }
 
 #[test]
@@ -364,6 +424,8 @@ fn where_the_system_can_t_tell_vpns_apart_only_the_picked_one_counts() {
         emulators: 0,
         theme: String::new(),
         vpn_chosen: chosen.into(),
+        media: false,
+        in_media: false,
     };
     let in_bar = |facts: Facts| vm(&facts, &Choices::new()).0.into_iter().find(|i| i.id == "vpn").unwrap().in_bar;
     assert!(!in_bar(facts("")), "a network with an address isn't a VPN");

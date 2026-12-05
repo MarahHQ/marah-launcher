@@ -11,6 +11,13 @@
 //! When all bytes are in, the SHA-256 (and the signature, if any) must match before the part
 //! becomes `<dest>`. A file that fails the check is deleted. A paused job keeps its part
 //! files; a cancelled job deletes them.
+//!
+//! A job is a plugin's [`DownloadPlan`], into the plugin's data folder, or one file to a full
+//! path ([`Downloads::submit_file`]), such as a video into the player's videos folder. A file
+//! has no SHA-256: its size is checked, the size its plugin gave or else the size the server
+//! sent. Its address may work for a while only, so the job asks for it ([`Locate`]) at each
+//! start. A file can also come from its plugin itself, a piece at a time ([`Pieces`]), as a
+//! video read through a sign-in: a later attempt then goes on from the last whole piece.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -69,24 +76,122 @@ pub struct Job {
     pub id: JobId,
     pub plugin: PluginId,
     pub label: String,
+    /// Where it comes from, for the player: a video's channel. Empty for a plugin's plan.
+    pub from: String,
+    /// One file of the player's, such as a video: it follows "Download only through a VPN".
+    pub file: bool,
     pub received: u64,
     pub total: Option<u64>,
+    /// Bytes a second, while it downloads; 0 otherwise.
+    pub rate: u64,
     pub phase: JobPhase,
+    /// Paused until the VPN is back, by "Download only through a VPN".
+    pub waiting_vpn: bool,
     pub error: Option<String>,
+}
+
+/// A file job: one file of the player's, which the job puts at `dest`.
+pub(crate) struct FileJob {
+    pub label: String,
+    /// Where it comes from, for the player.
+    pub from: String,
+    pub dest: PathBuf,
+    /// Finds its address at each start.
+    pub locate: Locate,
+    /// The config path of the job's record; the manager removes it when the job ends.
+    pub saved_at: Option<Vec<String>>,
+    /// How far the job wrote the file, for a reader of the same file on this computer.
+    pub written: Option<Arc<Written>>,
+}
+
+/// How far a file job wrote its file, start to end: a reader on this computer, such as the
+/// stream of a video that downloads ([`crate::video_stream`]), reads those bytes from the disk.
+///
+/// The job writes `<dest>.part` in order, from its start. `bytes` is never more than the part
+/// holds: the job lowers it before it cuts the part, and raises it only once a chunk is in the
+/// file. When the part becomes `<dest>`, `done` is set. A reader that finds fewer bytes than it
+/// asked for, or no file, reads them from the source again.
+#[derive(Debug, Default)]
+pub(crate) struct Written {
+    bytes: AtomicU64,
+    done: std::sync::atomic::AtomicBool,
+}
+
+impl Written {
+    /// How many bytes from the start of the part are in it.
+    pub fn bytes(&self) -> u64 {
+        self.bytes.load(Ordering::SeqCst)
+    }
+
+    /// The part became the file: every byte is at `<dest>`.
+    pub fn done(&self) -> bool {
+        self.done.load(Ordering::SeqCst)
+    }
+
+    fn set(&self, bytes: u64) {
+        self.bytes.store(bytes, Ordering::SeqCst);
+    }
+
+    fn finish(&self) {
+        self.done.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The result of a job: the checked files.
 pub(crate) type Outcome = CoreResult<Vec<DownloadedArtifact>>;
 
+/// Where a file job's file is now: its address, and its size when known.
+#[derive(Clone)]
+pub(crate) struct Located {
+    pub url: String,
+    pub size: Option<u64>,
+    /// The plugin hands out the file itself, in place of `url`.
+    pub pieces: Option<Pieces>,
+}
+
+/// The piece of a file that starts at an offset, a multiple of
+/// [`launcher_api::VIDEO_PIECE`]: empty past the end.
+pub(crate) type Pieces = Arc<dyn Fn(u64) -> futures::future::BoxFuture<'static, PluginResult<Vec<u8>>> + Send + Sync>;
+
+/// Finds a file job's address, at each start of the job.
+pub(crate) type Locate = Arc<dyn Fn() -> futures::future::BoxFuture<'static, CoreResult<Located>> + Send + Sync>;
+
+/// What a job fetches.
+#[derive(Clone)]
+enum Work {
+    /// A plugin's plan, into its data folder.
+    Plan(DownloadPlan),
+    /// One file, to the full path `dest`.
+    File { dest: PathBuf, locate: Locate, written: Option<Arc<Written>> },
+}
+
+/// Who waits for a job's end, and what it gets.
+enum Reply {
+    Plan(oneshot::Sender<Outcome>),
+    /// The file's size.
+    File(oneshot::Sender<CoreResult<u64>>),
+}
+
+/// What a job got.
+enum Done {
+    Plan(Vec<DownloadedArtifact>),
+    File(u64),
+}
+
 enum Msg {
     Submit {
         id: JobId,
         plugin: PluginId,
-        plan: DownloadPlan,
-        saved_as: Option<String>,
-        reply: oneshot::Sender<Outcome>,
+        label: String,
+        from: String,
+        work: Work,
+        /// The config path of the job's record, which the manager removes when it ends.
+        saved_at: Option<Vec<String>>,
+        reply: Reply,
     },
     Pause(JobId, oneshot::Sender<CoreResult<()>>),
+    /// Takes an ended job off the list.
+    Remove(JobId, oneshot::Sender<CoreResult<()>>),
     Resume(JobId, oneshot::Sender<CoreResult<()>>),
     Cancel(JobId, oneshot::Sender<CoreResult<()>>),
 }
@@ -96,13 +201,17 @@ enum Report {
     Phase(JobId, JobPhase),
     Total(JobId, u64),
     Progress(JobId, u64),
-    Ended(JobId, Result<Vec<DownloadedArtifact>, Stopped>),
+    Ended(JobId, Result<Done, Stopped>),
+    /// The VPN the file jobs wait for is back.
+    VpnBack,
 }
 
 /// Why a worker ended without the files.
 enum Stopped {
     /// The manager asked it to stop.
     Asked,
+    /// "Download only through a VPN" is on, and no VPN is connected.
+    Vpn,
     Error(CoreError),
 }
 
@@ -127,6 +236,15 @@ pub(crate) struct DownloadContext {
     /// Holds a job's record under `app.downloads` until it ends.
     pub config: Arc<ConfigService>,
     pub bus: EventBus,
+    /// "Download only through a VPN", which file jobs follow.
+    pub vpn: crate::vpn::VpnRule,
+}
+
+impl DownloadContext {
+    /// The rule is on and no VPN is connected.
+    async fn without_vpn(&self) -> bool {
+        self.vpn.only() && self.vpn.read().await.1.is_none()
+    }
 }
 
 impl DownloadContext {
@@ -157,6 +275,7 @@ impl Downloads {
             entries: BTreeMap::new(),
             queue: VecDeque::new(),
             reports_tx,
+            vpn_watched: false,
         };
         tokio::spawn(manager.run(rx, reports));
         Self { next: AtomicU64::new(0), tx, jobs }
@@ -182,8 +301,36 @@ impl Downloads {
     ) -> (JobId, oneshot::Receiver<Outcome>) {
         let id = self.next_id();
         let (reply, rx) = oneshot::channel();
+        let saved_at = saved_as.map(|key| vec!["app".to_owned(), "downloads".to_owned(), key]);
+        let label = plan.label.clone();
         // A closed channel means the app is stopping; the receiver then reports that.
-        let _ = self.tx.send(Msg::Submit { id, plugin: plugin.clone(), plan, saved_as, reply });
+        let _ = self.tx.send(Msg::Submit {
+            id,
+            plugin: plugin.clone(),
+            label,
+            from: String::new(),
+            work: Work::Plan(plan),
+            saved_at,
+            reply: Reply::Plan(reply),
+        });
+        (id, rx)
+    }
+
+    /// Queues one file as a job of `plugin`, to the full path `dest`. `locate` finds its address
+    /// at each start. The receiver gets the file's size when the job ends. `saved_at` is the
+    /// config path of the job's record; the manager removes it when the job ends.
+    pub fn submit_file(&self, plugin: &PluginId, job: FileJob) -> (JobId, oneshot::Receiver<CoreResult<u64>>) {
+        let id = self.next_id();
+        let (reply, rx) = oneshot::channel();
+        let _ = self.tx.send(Msg::Submit {
+            id,
+            plugin: plugin.clone(),
+            label: job.label,
+            from: job.from,
+            work: Work::File { dest: job.dest, locate: job.locate, written: job.written },
+            saved_at: job.saved_at,
+            reply: Reply::File(reply),
+        });
         (id, rx)
     }
 
@@ -205,6 +352,11 @@ impl Downloads {
         self.ask(|reply| Msg::Cancel(job, reply)).await
     }
 
+    /// Takes a job that ended (done, failed or cancelled) off the list.
+    pub async fn remove(&self, job: JobId) -> CoreResult<()> {
+        self.ask(|reply| Msg::Remove(job, reply)).await
+    }
+
     async fn ask(&self, msg: impl FnOnce(oneshot::Sender<CoreResult<()>>) -> Msg) -> CoreResult<()> {
         let (reply, rx) = oneshot::channel();
         self.tx.send(msg(reply)).map_err(|_| stopping())?;
@@ -218,13 +370,15 @@ fn stopping() -> CoreError {
 
 struct Entry {
     plugin: PluginId,
-    plan: DownloadPlan,
-    saved_as: Option<String>,
-    reply: Option<oneshot::Sender<Outcome>>,
+    work: Work,
+    saved_at: Option<Vec<String>>,
+    reply: Option<Reply>,
     /// Set while a worker runs. Sending `true` asks it to stop.
     stop: Option<watch::Sender<bool>>,
     /// What to do when the worker has stopped.
     after_stop: AfterStop,
+    /// When the speed was last worked out, and what had come then.
+    sample: Option<(std::time::Instant, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -241,6 +395,8 @@ struct Manager {
     entries: BTreeMap<JobId, Entry>,
     queue: VecDeque<JobId>,
     reports_tx: mpsc::UnboundedSender<Report>,
+    /// A task waits for the VPN, for the file jobs that wait.
+    vpn_watched: bool,
 }
 
 impl Manager {
@@ -279,24 +435,40 @@ impl Manager {
     fn handle(&mut self, msg: Msg) {
         let bus = self.context.bus.clone();
         match msg {
-            Msg::Submit { id, plugin, plan, saved_as, reply } => {
-                let total = plan.artifacts.iter().map(|a| a.size).sum::<Option<u64>>();
+            Msg::Submit { id, plugin, label, from, work, saved_at, reply } => {
+                let total = match &work {
+                    Work::Plan(plan) => plan.artifacts.iter().map(|a| a.size).sum::<Option<u64>>(),
+                    // Known once the job finds the file.
+                    Work::File { .. } => None,
+                };
                 let job = Job {
                     id,
                     plugin: plugin.clone(),
-                    label: plan.label.clone(),
+                    label: label.clone(),
+                    from,
+                    file: matches!(work, Work::File { .. }),
                     received: 0,
                     total,
+                    rate: 0,
                     phase: JobPhase::Queued,
+                    waiting_vpn: false,
                     error: None,
                 };
                 self.jobs.send_modify(|jobs| {
                     jobs.insert(id, job);
                 });
-                bus.publish(Event::DownloadQueued { job: id, plugin: plugin.clone(), label: plan.label.clone() });
+                bus.publish(Event::DownloadQueued { job: id, plugin: plugin.clone(), label });
                 self.entries.insert(
                     id,
-                    Entry { plugin, plan, saved_as, reply: Some(reply), stop: None, after_stop: AfterStop::Nothing },
+                    Entry {
+                        plugin,
+                        work,
+                        saved_at,
+                        reply: Some(reply),
+                        stop: None,
+                        after_stop: AfterStop::Nothing,
+                        sample: None,
+                    },
                 );
                 self.queue.push_back(id);
             }
@@ -308,6 +480,9 @@ impl Manager {
             }
             Msg::Cancel(id, reply) => {
                 let _ = reply.send(self.cancel(id));
+            }
+            Msg::Remove(id, reply) => {
+                let _ = reply.send(self.remove(id));
             }
         }
     }
@@ -337,9 +512,13 @@ impl Manager {
         if phase != JobPhase::Paused {
             return Err(CoreError::Invalid(format!("download {id} is {}, not paused", phase.as_str())));
         }
-        // A paused job has no worker, so it goes straight back in the queue.
+        // A paused job has no worker, so it goes straight back in the queue. One that waited
+        // for the VPN checks it again when it starts.
         self.queue.push_back(id);
-        self.set(id, |j| j.phase = JobPhase::Queued);
+        self.set(id, |j| {
+            j.phase = JobPhase::Queued;
+            j.waiting_vpn = false;
+        });
         self.context.bus.publish(Event::DownloadResumed { job: id });
         Ok(())
     }
@@ -363,6 +542,85 @@ impl Manager {
         Ok(())
     }
 
+    fn remove(&mut self, id: JobId) -> CoreResult<()> {
+        let phase = self.phase(id).ok_or(CoreError::UnknownJob(id))?;
+        if !phase.is_over() {
+            return Err(CoreError::Invalid(format!("download {id} is {}: cancel it first", phase.as_str())));
+        }
+        self.jobs.send_modify(|jobs| {
+            jobs.remove(&id);
+        });
+        Ok(())
+    }
+
+    /// Works out the speed of job `id`, which has `received` bytes now: over a second at least,
+    /// and smoothed.
+    fn sample(&mut self, id: JobId, received: u64) {
+        let now = self.context.ports.clock.now();
+        let Some(entry) = self.entries.get_mut(&id) else { return };
+        let Some((then, before)) = entry.sample else {
+            entry.sample = Some((now, received));
+            return;
+        };
+        let elapsed = now.saturating_duration_since(then).as_secs_f64();
+        if elapsed < 1.0 {
+            return;
+        }
+        entry.sample = Some((now, received));
+        let now_rate = (received.saturating_sub(before) as f64 / elapsed) as u64;
+        self.set(id, |j| j.rate = if j.rate == 0 { now_rate } else { (j.rate * 2 + now_rate) / 3 });
+    }
+
+    /// Job `id` doesn't download now: it has no speed.
+    fn still(&mut self, id: JobId) {
+        if let Some(entry) = self.entries.get_mut(&id) {
+            entry.sample = None;
+        }
+        self.set(id, |j| j.rate = 0);
+    }
+
+    /// Job `id` waits for the VPN, paused; a task looks for the VPN every `vpn_poll`.
+    fn wait_for_vpn(&mut self, id: JobId) {
+        self.set(id, |j| {
+            j.phase = JobPhase::Paused;
+            j.waiting_vpn = true;
+        });
+        self.context.bus.publish(Event::DownloadPaused { job: id });
+        if std::mem::replace(&mut self.vpn_watched, true) {
+            return;
+        }
+        let (context, reports) = (self.context.clone(), self.reports_tx.clone());
+        tokio::spawn(async move {
+            loop {
+                context.ports.clock.sleep(context.host.vpn_poll).await;
+                if !context.without_vpn().await {
+                    let _ = reports.send(Report::VpnBack);
+                    return;
+                }
+            }
+        });
+    }
+
+    /// The VPN is back: the jobs that waited for it, and only those, go on.
+    fn vpn_back(&mut self) {
+        self.vpn_watched = false;
+        let waiting: Vec<JobId> = self
+            .jobs
+            .borrow()
+            .values()
+            .filter(|j| j.waiting_vpn && j.phase == JobPhase::Paused)
+            .map(|j| j.id)
+            .collect();
+        for id in waiting {
+            self.queue.push_back(id);
+            self.set(id, |j| {
+                j.phase = JobPhase::Queued;
+                j.waiting_vpn = false;
+            });
+            self.context.bus.publish(Event::DownloadResumed { job: id });
+        }
+    }
+
     fn running(&self) -> usize {
         self.entries.values().filter(|e| e.stop.is_some()).count()
     }
@@ -378,7 +636,7 @@ impl Manager {
                 context: self.context.clone(),
                 id,
                 plugin: entry.plugin.clone(),
-                artifacts: entry.plan.artifacts.clone(),
+                work: entry.work.clone(),
                 reports: self.reports_tx.clone(),
                 stop: stop_rx,
             };
@@ -393,18 +651,26 @@ impl Manager {
                 if self.entries.get(&id).is_some_and(|e| e.after_stop == AfterStop::Nothing) {
                     self.set(id, |j| j.phase = phase);
                 }
+                if phase != JobPhase::Downloading {
+                    self.still(id);
+                }
             }
             Report::Total(id, total) => self.set(id, |j| j.total = Some(total)),
             Report::Progress(id, received) => {
                 self.set(id, |j| j.received = received);
+                self.sample(id, received);
                 let total = self.jobs.borrow().get(&id).and_then(|j| j.total);
                 self.context.bus.publish(Event::DownloadProgress { job: id, received, total });
             }
-            Report::Ended(id, result) => self.ended(id, result).await,
+            Report::Ended(id, result) => {
+                self.still(id);
+                self.ended(id, result).await;
+            }
+            Report::VpnBack => self.vpn_back(),
         }
     }
 
-    async fn ended(&mut self, id: JobId, result: Result<Vec<DownloadedArtifact>, Stopped>) {
+    async fn ended(&mut self, id: JobId, result: Result<Done, Stopped>) {
         let Some(entry) = self.entries.get_mut(&id) else { return };
         entry.stop = None;
         let after = std::mem::replace(&mut entry.after_stop, AfterStop::Nothing);
@@ -426,6 +692,15 @@ impl Manager {
                 bus.publish(Event::DownloadFailed { job: id, error: message });
                 self.close(id, Err(error));
             }
+            // The parts stay for when the VPN is back. A pause or a cancel asked meanwhile wins.
+            Err(Stopped::Vpn) => match after {
+                AfterStop::Cancel => {
+                    self.delete_parts(id).await;
+                    self.finish_cancel(id);
+                }
+                AfterStop::Pause => self.paused(id),
+                AfterStop::Nothing => self.wait_for_vpn(id),
+            },
             Err(Stopped::Asked) => match after {
                 AfterStop::Cancel => {
                     self.delete_parts(id).await;
@@ -451,25 +726,79 @@ impl Manager {
     }
 
     /// Ends a job for good: forgets its record and tells whoever waits for it.
-    fn close(&mut self, id: JobId, outcome: Outcome) {
+    fn close(&mut self, id: JobId, outcome: CoreResult<Done>) {
         let Some(mut entry) = self.entries.remove(&id) else { return };
-        if let Some(key) = entry.saved_as.take()
-            && let Err(e) = self.context.config.remove(&["app", "downloads", &key])
-        {
-            tracing::warn!(error = %e, "could not save download state");
+        if let Some(path) = entry.saved_at.take() {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
+            if let Err(e) = self.context.config.remove(&path) {
+                tracing::warn!(error = %e, "could not save download state");
+            }
         }
-        if let Some(reply) = entry.reply.take() {
-            let _ = reply.send(outcome);
+        match entry.reply.take() {
+            Some(Reply::Plan(reply)) => {
+                let _ = reply.send(outcome.map(|done| match done {
+                    Done::Plan(files) => files,
+                    Done::File(_) => Vec::new(),
+                }));
+            }
+            Some(Reply::File(reply)) => {
+                let _ = reply.send(outcome.map(|done| match done {
+                    Done::File(size) => size,
+                    Done::Plan(files) => files.iter().map(|f| f.size).sum(),
+                }));
+            }
+            None => {}
         }
     }
 
     async fn delete_parts(&self, id: JobId) {
         let Some(entry) = self.entries.get(&id) else { return };
-        let storage = DirStorage::new(self.context.host.plugin_dir(&entry.plugin));
-        for artifact in &entry.plan.artifacts {
-            if let Ok(dest) = storage.resolve(&artifact.dest) {
-                let _ = tokio::fs::remove_file(part_path(&dest)).await;
+        match &entry.work {
+            Work::Plan(plan) => {
+                let storage = DirStorage::new(self.context.host.plugin_dir(&entry.plugin));
+                for artifact in &plan.artifacts {
+                    if let Ok(dest) = storage.resolve(&artifact.dest) {
+                        let _ = tokio::fs::remove_file(part_path(&dest)).await;
+                    }
+                }
             }
+            Work::File { dest, written, .. } => {
+                if let Some(written) = written {
+                    written.set(0);
+                }
+                let _ = tokio::fs::remove_file(part_path(dest)).await;
+            }
+        }
+    }
+}
+
+/// One file to fetch: its address, its size when known, and how it is checked.
+struct Target {
+    url: String,
+    /// The file comes from its plugin, a piece at a time, in place of `url`.
+    pieces: Option<Pieces>,
+    size: Option<u64>,
+    check: Check,
+    /// What an error calls the file.
+    name: String,
+}
+
+/// How a fetched file is checked before it takes its place.
+enum Check {
+    /// A plugin's file: its SHA-256, and its signature when it has one.
+    Sha256 { sha256: String, signature: Option<launcher_api::Signature> },
+    /// A file with no SHA-256: its size, when the plugin or the server gave it.
+    Size,
+}
+
+impl Target {
+    fn of(artifact: &Artifact) -> Self {
+        Self {
+            url: artifact.url.clone(),
+            pieces: None,
+            size: artifact.size,
+            check: Check::Sha256 { sha256: artifact.sha256.clone(), signature: artifact.signature.clone() },
+            name: artifact.dest.to_string(),
         }
     }
 }
@@ -479,7 +808,7 @@ struct Worker {
     context: Arc<DownloadContext>,
     id: JobId,
     plugin: PluginId,
-    artifacts: Vec<Artifact>,
+    work: Work,
     reports: mpsc::UnboundedSender<Report>,
     stop: watch::Receiver<bool>,
 }
@@ -494,21 +823,48 @@ impl Worker {
         let _ = self.reports.send(report);
     }
 
-    async fn run_job(&mut self) -> Result<Vec<DownloadedArtifact>, Stopped> {
+    async fn run_job(&mut self) -> Result<Done, Stopped> {
+        match self.work.clone() {
+            Work::Plan(plan) => self.run_plan(&plan.artifacts).await.map(Done::Plan),
+            Work::File { dest, locate, .. } => self.run_file(&dest, &locate).await.map(Done::File),
+        }
+    }
+
+    /// Finds the file, then fetches it to `dest` and checks its size.
+    async fn run_file(&mut self, dest: &Path, locate: &Locate) -> Result<u64, Stopped> {
+        if self.context.without_vpn().await {
+            return Err(Stopped::Vpn);
+        }
+        let located = locate().await.map_err(Stopped::Error)?;
+        let permissions = self.context.permissions(&self.plugin).map_err(Stopped::Error)?;
+        if located.pieces.is_none() {
+            check_url(&self.plugin, permissions, &located.url)
+                .map_err(|e| Stopped::Error(CoreError::Download(e.to_string())))?;
+        }
+        if let Some(size) = located.size {
+            self.report(Report::Total(self.id, size));
+        }
+        let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut target =
+            Target { url: located.url, pieces: located.pieces, size: located.size, check: Check::Size, name };
+        self.fetch(&mut target, dest, 0).await
+    }
+
+    async fn run_plan(&mut self, artifacts: &[Artifact]) -> Result<Vec<DownloadedArtifact>, Stopped> {
         let failed = |e: String| Stopped::Error(CoreError::Download(e));
         let permissions = self.context.permissions(&self.plugin).map_err(Stopped::Error)?;
         // Check every address before fetching anything.
-        for artifact in &self.artifacts {
+        for artifact in artifacts {
             check_url(&self.plugin, permissions, &artifact.url).map_err(|e| failed(e.to_string()))?;
         }
         let storage = DirStorage::new(self.context.host.plugin_dir(&self.plugin));
         let mut done_before = 0u64;
         let mut out = Vec::new();
-        for artifact in self.artifacts.clone() {
+        for artifact in artifacts {
             let dest = storage.resolve(&artifact.dest).map_err(|e| failed(e.to_string()))?;
             let sha256 = artifact.sha256.to_lowercase();
             let Some(unpack) = &artifact.unpack else {
-                let size = self.fetch(&artifact, &dest, done_before).await?;
+                let size = self.fetch(&mut Target::of(artifact), &dest, done_before).await?;
                 done_before += size;
                 out.push(DownloadedArtifact { dest: artifact.dest.clone(), sha256, size, unpacked: None });
                 continue;
@@ -519,7 +875,7 @@ impl Worker {
             let size = match unpacked_from(&into, &sha256, unpack).await {
                 Some(size) => size,
                 None => {
-                    let size = self.fetch(&artifact, &dest, done_before).await?;
+                    let size = self.fetch(&mut Target::of(artifact), &dest, done_before).await?;
                     self.report(Report::Phase(self.id, JobPhase::Unpacking));
                     let root = storage.root().to_path_buf();
                     let permissions = self.context.permissions(&self.plugin).map_err(Stopped::Error)?.clone();
@@ -556,13 +912,18 @@ impl Worker {
     }
 
     /// Fetches one file to `dest` and returns its size. A `dest` that is already there and
-    /// passes the checks is kept.
-    async fn fetch(&mut self, artifact: &Artifact, dest: &Path, done_before: u64) -> Result<u64, Stopped> {
+    /// passes the checks is kept. A target with no size takes the size the server sends.
+    async fn fetch(&mut self, target: &mut Target, dest: &Path, done_before: u64) -> Result<u64, Stopped> {
+        let written = self.written();
         if let Ok(meta) = tokio::fs::metadata(dest).await
             && meta.is_file()
         {
             self.report(Report::Phase(self.id, JobPhase::Verifying));
-            if verify(dest, artifact).await.is_ok() {
+            if verify(dest, target).await.is_ok() {
+                if let Some(written) = &written {
+                    written.set(meta.len());
+                    written.finish();
+                }
                 return Ok(meta.len());
             }
             let _ = tokio::fs::remove_file(dest).await;
@@ -575,16 +936,39 @@ impl Worker {
         self.report(Report::Phase(self.id, JobPhase::Downloading));
         // A part that already has every byte (the app stopped before the check) needs no
         // request: servers refuse a range that starts at the end of the file.
-        let complete = artifact.size.is_some_and(|size| offset >= size);
-        let received = if complete { offset } else { self.receive(artifact, &part, offset, done_before).await? };
+        let complete = target.size.is_some_and(|size| offset >= size);
+        let received = if complete {
+            if let Some(written) = &written {
+                written.set(offset);
+            }
+            offset
+        } else {
+            let (received, total) = self.receive(target, &part, offset, done_before).await?;
+            target.size = target.size.or(total);
+            received
+        };
 
         self.report(Report::Phase(self.id, JobPhase::Verifying));
-        if let Err(e) = verify(&part, artifact).await {
+        if let Err(e) = verify(&part, target).await {
+            if let Some(written) = &written {
+                written.set(0);
+            }
             let _ = tokio::fs::remove_file(&part).await;
             return Err(Stopped::Error(e));
         }
         tokio::fs::rename(&part, dest).await.map_err(io)?;
+        if let Some(written) = &written {
+            written.finish();
+        }
         Ok(received)
+    }
+
+    /// How far a file job wrote its file, when a reader follows it.
+    fn written(&self) -> Option<Arc<Written>> {
+        match &self.work {
+            Work::File { written, .. } => written.clone(),
+            Work::Plan(_) => None,
+        }
     }
 
     /// Opens `url` at `offset`, following redirects that stay in the allowlist.
@@ -602,31 +986,71 @@ impl Worker {
         Err(PluginError::Network(format!("more than {} redirects", crate::facades::MAX_REDIRECTS)))
     }
 
-    /// Downloads the rest of `artifact` into `part`, from `offset`. Returns the part's size.
-    /// Stops between chunks when the manager asks, with every byte so far written.
+    /// Downloads the rest of `target` into `part`, from `offset`. Returns the part's size, and
+    /// the whole file's size when the server sent it. Stops between chunks when the manager
+    /// asks, with every byte so far written.
     async fn receive(
         &mut self,
-        artifact: &Artifact,
+        target: &Target,
         part: &Path,
         mut offset: u64,
         done_before: u64,
-    ) -> Result<u64, Stopped> {
-        let body =
-            self.open(&artifact.url, offset).await.map_err(|e| Stopped::Error(CoreError::Download(e.to_string())))?;
+    ) -> Result<(u64, Option<u64>), Stopped> {
+        let written = self.written();
+        let body = match &target.pieces {
+            Some(pieces) => {
+                // Pieces start at whole multiples: a part cut in a piece goes back to its start.
+                offset -= offset % launcher_api::VIDEO_PIECE;
+                if let Some(written) = &written {
+                    written.set(written.bytes().min(offset));
+                }
+                if offset > 0 {
+                    let file = tokio::fs::OpenOptions::new().write(true).open(part).await.map_err(io)?;
+                    file.set_len(offset).await.map_err(io)?;
+                }
+                piece_body(pieces.clone(), offset, target.size)
+            }
+            None => {
+                self.open(&target.url, offset).await.map_err(|e| Stopped::Error(CoreError::Download(e.to_string())))?
+            }
+        };
         let mut file = if body.resumed && offset > 0 {
             tokio::fs::OpenOptions::new().append(true).open(part).await.map_err(io)?
         } else {
             offset = 0;
+            if let Some(written) = &written {
+                written.set(0);
+            }
             tokio::fs::File::create(part).await.map_err(io)?
         };
+        if let Some(written) = &written {
+            written.set(offset);
+        }
+        let whole = body.total;
         if let Some(total) = body.total
-            && artifact.size.is_none()
+            && target.size.is_none()
         {
             self.report(Report::Total(self.id, done_before + total));
         }
 
         let mut received = offset;
         let mut chunks = body.chunks;
+        // A file job stops when the VPN drops, with "Download only through a VPN" on: the
+        // kill switch, checked every `vpn_poll`.
+        let file_job = matches!(self.work, Work::File { .. });
+        let context = self.context.clone();
+        let vpn_lost = async move {
+            if !file_job {
+                return std::future::pending().await;
+            }
+            loop {
+                context.ports.clock.sleep(context.host.vpn_poll).await;
+                if context.without_vpn().await {
+                    return;
+                }
+            }
+        };
+        tokio::pin!(vpn_lost);
         loop {
             let stop = &mut self.stop;
             let chunk = tokio::select! {
@@ -635,17 +1059,48 @@ impl Worker {
                     file.flush().await.map_err(io)?;
                     return Err(Stopped::Asked);
                 }
+                () = &mut vpn_lost => {
+                    file.flush().await.map_err(io)?;
+                    return Err(Stopped::Vpn);
+                }
                 chunk = chunks.next() => chunk,
             };
             let Some(chunk) = chunk else { break };
             let chunk = chunk.map_err(|e| Stopped::Error(CoreError::Download(e.to_string())))?;
             file.write_all(&chunk).await.map_err(io)?;
             received += chunk.len() as u64;
+            if let Some(written) = &written {
+                // A tokio file writes on another thread: the bytes are in only after a flush.
+                file.flush().await.map_err(io)?;
+                written.set(received);
+            }
             self.report(Report::Progress(self.id, done_before + received));
         }
         file.flush().await.map_err(io)?;
-        Ok(received)
+        Ok((received, whole))
     }
+}
+
+/// A file its plugin hands out a piece at a time, from `offset`, as a body: each piece is a
+/// chunk, until an empty or a short one.
+fn piece_body(pieces: Pieces, offset: u64, total: Option<u64>) -> crate::Body {
+    let chunks = futures::stream::unfold(Some(offset), move |at| {
+        let pieces = pieces.clone();
+        async move {
+            let at = at?;
+            match pieces(at).await {
+                Ok(piece) if piece.is_empty() => None,
+                Ok(piece) => {
+                    // Only a whole piece has one after it.
+                    let next =
+                        (piece.len() as u64 == launcher_api::VIDEO_PIECE).then(|| at + launcher_api::VIDEO_PIECE);
+                    Some((Ok(piece), next))
+                }
+                Err(e) => Some((Err(e), None)),
+            }
+        }
+    });
+    crate::Body { resumed: true, total, chunks: chunks.boxed() }
 }
 
 /// Written into an unpacked folder: the archive's SHA-256 and size.
@@ -685,7 +1140,21 @@ fn io_error(e: std::io::Error) -> CoreError {
     CoreError::Io(e.to_string())
 }
 
-async fn verify(path: &Path, artifact: &Artifact) -> CoreResult<()> {
+async fn verify(path: &Path, target: &Target) -> CoreResult<()> {
+    let (sha256, signature) = match &target.check {
+        Check::Sha256 { sha256, signature } => (sha256, signature),
+        Check::Size => {
+            let Some(size) = target.size else { return Ok(()) };
+            let len = tokio::fs::metadata(path).await.map_err(io_error)?.len();
+            if len != size {
+                return Err(CoreError::Download(format!(
+                    "the size of {} is {len} bytes, not the {size} bytes expected",
+                    target.name
+                )));
+            }
+            return Ok(());
+        }
+    };
     let mut file = tokio::fs::File::open(path).await.map_err(io_error)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
@@ -697,18 +1166,18 @@ async fn verify(path: &Path, artifact: &Artifact) -> CoreResult<()> {
         hasher.update(&buffer[..n]);
     }
     let actual = hex::encode(hasher.finalize());
-    if !actual.eq_ignore_ascii_case(&artifact.sha256) {
+    if !actual.eq_ignore_ascii_case(sha256) {
         return Err(CoreError::Download(format!(
-            "checksum mismatch for {}: expected {}, got {actual}",
-            artifact.dest, artifact.sha256
+            "checksum mismatch for {}: expected {sha256}, got {actual}",
+            target.name
         )));
     }
-    if let Some(signature) = &artifact.signature {
+    if let Some(signature) = signature {
         match signature.algorithm {
             SignatureAlgorithm::Ed25519 => {
                 let bytes = tokio::fs::read(path).await.map_err(io_error)?;
                 verify_ed25519(&bytes, &signature.public_key, &signature.signature)
-                    .map_err(|e| CoreError::Download(format!("bad signature for {}: {e}", artifact.dest)))?;
+                    .map_err(|e| CoreError::Download(format!("bad signature for {}: {e}", target.name)))?;
             }
         }
     }

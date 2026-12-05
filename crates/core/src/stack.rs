@@ -55,6 +55,31 @@ impl Stack {
         &self.top().route
     }
 
+    /// The screen that fills the window: the top one, or under side sheets the one they opened
+    /// from ([`Route::is_sheet`]).
+    pub fn base(&self) -> &Route {
+        self.visits.iter().rev().map(|v| &v.route).find(|r| !r.is_sheet()).unwrap_or(&self.visits[0].route)
+    }
+
+    /// The screen under the base one ([`Stack::base`]), past side sheets: the page a Media Hub
+    /// opened from. Home when the base is Home.
+    pub fn under_base(&self) -> &Route {
+        self.visits.iter().rev().map(|v| &v.route).filter(|r| !r.is_sheet()).nth(1).unwrap_or(&self.visits[0].route)
+    }
+
+    /// Every visit's screen, Home first.
+    pub fn routes(&self) -> impl Iterator<Item = &Route> {
+        self.visits.iter().map(|v| &v.route)
+    }
+
+    /// Every visit of `from` shows `to` now: the same screen under a new name, such as a Media
+    /// Hub whose video moved. Each keeps its place and its selection.
+    pub fn rename(&mut self, from: &Route, to: Route) {
+        for visit in self.visits.iter_mut().filter(|v| &v.route == from) {
+            visit.route = to.clone();
+        }
+    }
+
     /// Every visit, Home first.
     #[cfg(test)]
     pub fn visits(&self) -> &[Visit] {
@@ -153,6 +178,16 @@ impl Stack {
     /// The screen is gone, such as the Catalog when no catalog is left: every visit of it closes.
     pub fn close(&mut self, route: &Route) {
         self.retain(|r| r != route);
+    }
+
+    /// Whether a visit's route passes `test`.
+    pub fn any(&self, test: impl Fn(&Route) -> bool) -> bool {
+        self.visits.iter().any(|v| test(&v.route))
+    }
+
+    /// Closes every visit whose route passes `gone`.
+    pub fn close_where(&mut self, gone: impl Fn(&Route) -> bool) {
+        self.retain(|r| !gone(r));
     }
 
     /// The game whose Game Hub the view shows: the one on top (its Hub or its settings), else
@@ -367,5 +402,40 @@ mod tests {
         assert_eq!(stack.detail_game(), Some(&game("emu-a:G1")), "the Hub under Settings");
         stack.open(Route::GameSettings(game("emu-a:G2")));
         assert_eq!(stack.detail_game(), Some(&game("emu-a:G2")), "the game whose settings show");
+    }
+
+    #[test]
+    fn a_renamed_visit_keeps_its_place_and_the_screen_under_the_top_is_known() {
+        use crate::media_hub::HubVideo;
+        let video = |id: &str| Route::MediaHub(HubVideo::Library(id.into()));
+        let mut stack = Stack::default();
+        assert_eq!(stack.under_base(), &Route::Home, "Home alone: Home");
+        stack.open(Route::MediaLibrary);
+        stack.open(Route::MediaGroup("g".into()));
+        stack.open(video("a"));
+        assert_eq!(stack.under_base(), &Route::MediaGroup("g".into()));
+        stack.rename(&video("a"), video("b"));
+        assert_eq!(routes(&stack), [Route::Home, Route::MediaLibrary, Route::MediaGroup("g".into()), video("b")]);
+        assert!(stack.back());
+        assert_eq!(stack.route(), &Route::MediaGroup("g".into()));
+    }
+
+    #[test]
+    fn the_base_is_the_top_screen_or_under_side_sheets_the_one_they_opened_from() {
+        let mut stack = Stack::default();
+        assert_eq!(stack.base(), &Route::Home);
+        stack.open(Route::MediaLibrary);
+        assert_eq!(stack.base(), &Route::MediaLibrary);
+        stack.open(Route::Settings);
+        stack.open(Route::Plugin("emu-a".parse().unwrap()));
+        assert_eq!(stack.base(), &Route::MediaLibrary, "a sheet over a sheet");
+        stack.back();
+        stack.back();
+        assert_eq!(stack.base(), &Route::MediaLibrary);
+        stack.open(Route::Settings);
+        stack.back();
+        stack.back();
+        stack.open(Route::Emulators);
+        assert_eq!(stack.base(), &Route::Home, "Home under a sheet");
     }
 }

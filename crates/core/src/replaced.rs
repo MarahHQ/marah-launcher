@@ -206,7 +206,7 @@ mod tests {
 
     fn retro() -> PluginManifest {
         PluginManifest::from_toml(
-            "id = \"emu-retro\"\nkind = \"emulator\"\nname = \"Retro\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+            "id = \"emu-retro\"\nkind = \"emulator\"\nname = \"Retro\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
              [[replaces]]\nplugin = \"emu-nes\"\nconsole = \"NES\"\n\
              [[replaces]]\nplugin = \"emu-genesis\"\nconsole = \"GENESIS\"\n",
         )

@@ -6,8 +6,11 @@ use serde_json::Value;
 
 use crate::{CoreError, CoreResult};
 
-/// Settings fields from a JSON Schema object: booleans, numbers, strings and string enums.
-/// Other properties are left out. They come in the order the schema's `x-order` list names,
+/// What a secret field shows once it is set.
+const SECRET_DOTS: &str = "••••••••";
+
+/// Settings fields from a JSON Schema object: booleans, numbers, strings, string enums and lists
+/// of strings. Other properties are left out. They come in the order the schema's `x-order` list names,
 /// then the rest by name: JSON objects don't keep their order.
 pub(crate) fn fields(schema: &Value, values: &Value) -> Vec<FieldVm> {
     let order: Vec<&str> = schema
@@ -102,6 +105,26 @@ fn resolved<'a>(schema: &'a Value, prop: &'a Value) -> &'a Value {
         .unwrap_or(inner)
 }
 
+/// A list property whose items are strings.
+fn string_items(prop: &Value) -> bool {
+    prop.get("items").and_then(|items| type_of(items)) == Some("string")
+}
+
+/// A list value's strings. Anything else is no item.
+fn list(value: Option<&Value>) -> Vec<String> {
+    value
+        .and_then(Value::as_array)
+        .map(|l| l.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Whether the field `key` of `schema` is a list of strings.
+pub(crate) fn is_list(schema: &Value, key: &str) -> bool {
+    let prop = schema.pointer(&format!("/properties/{key}")).unwrap_or(&Value::Null);
+    let target = resolved(schema, prop);
+    type_of(target).or_else(|| type_of(prop)) == Some("array") && string_items(target)
+}
+
 fn unordered_fields(schema: &Value, values: &Value) -> Vec<FieldVm> {
     let Some(properties) = schema.get("properties").and_then(Value::as_object) else { return Vec::new() };
     let text = |v: Option<&Value>| match v {
@@ -124,16 +147,33 @@ fn unordered_fields(schema: &Value, values: &Value) -> Vec<FieldVm> {
                 Some("boolean") => FieldKind::Toggle,
                 Some("integer" | "number") => FieldKind::Number,
                 Some("string") => FieldKind::Text,
+                Some("array") if string_items(target) => FieldKind::List,
                 _ => return None,
+            };
+            let current = values.get(key).or_else(|| prop.get("default"));
+            let items = match kind {
+                FieldKind::List => list(current),
+                _ => Vec::new(),
+            };
+            // A secret leaves the core as dots only: the theme, and what reads its tree, never
+            // see it.
+            let secret = prop.get("writeOnly").and_then(Value::as_bool).unwrap_or(false) && kind == FieldKind::Text;
+            let value = if kind == FieldKind::List { items.join(", ") } else { text(current) };
+            let value = match secret {
+                true if value.is_empty() => value,
+                true => SECRET_DOTS.to_owned(),
+                false => value,
             };
             Some(FieldVm {
                 key: key.clone(),
                 label: prop.get("title").and_then(Value::as_str).unwrap_or(key).to_owned(),
                 help: prop.get("description").and_then(Value::as_str).unwrap_or_default().to_owned(),
                 kind,
-                value: text(values.get(key).or_else(|| prop.get("default"))),
+                value,
                 choice_labels: choices.iter().map(|(_, label)| label.clone()).collect(),
                 choices: choices.into_iter().map(|(value, _)| value).collect(),
+                items,
+                secret,
             })
         })
         .collect()
@@ -160,6 +200,24 @@ mod tests {
         let unordered = serde_json::json!({ "properties": { "b": { "type": "string" }, "a": { "type": "string" } } });
         let keys: Vec<_> = fields(&unordered, &Value::Null).into_iter().map(|f| f.key).collect();
         assert_eq!(keys, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_list_of_strings_is_a_list_field_with_its_items() {
+        let schema = serde_json::json!({ "properties": {
+            "channels": { "title": "Channels", "type": "array", "items": { "type": "string" }, "default": [] },
+            "numbers": { "type": "array", "items": { "type": "integer" } },
+        } });
+        let values = serde_json::json!({ "channels": ["telegram", "durov"] });
+        let fields = fields(&schema, &values);
+        let [field] = fields.as_slice() else { panic!("only the list of strings: {fields:?}") };
+        assert_eq!((field.kind, field.label.as_str()), (FieldKind::List, "Channels"));
+        assert_eq!(field.items, ["telegram", "durov"]);
+        assert_eq!(field.value, "telegram, durov");
+        assert!(is_list(&schema, "channels"));
+        assert!(!is_list(&schema, "numbers"));
+        let empty = super::fields(&schema, &Value::Null).remove(0);
+        assert!(empty.items.is_empty(), "the default, an empty list");
     }
 
     #[test]

@@ -11,8 +11,11 @@ use crate::EventBus;
 /// A part of the core's state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Area {
-    /// The screen stack, the selection, and the grids' search, filters and pages.
+    /// The screen stack, and the grids' search, filters and pages.
     Navigation,
+    /// The game selected on the screen on top: a move in a grid. It changes no card, so the
+    /// Catalog's cards stand.
+    Selection,
     /// The installed games, their details and store metadata.
     Library,
     /// The releases the catalogs offer.
@@ -46,6 +49,8 @@ pub enum Area {
     Files,
     /// The player's choices of what the top bar shows.
     Tray,
+    /// Media mode's videos, as the `videos` plugins list them, and the Media Catalog's choices.
+    Media,
 }
 
 /// The core's state in `area` changed.

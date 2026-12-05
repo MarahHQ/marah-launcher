@@ -43,6 +43,51 @@ impl DirStorage {
     }
 }
 
+impl DirStorage {
+    /// Writes `data` as the whole file `path`. `private`: only the player's own account can
+    /// read it, on Linux and macOS.
+    async fn write_whole(&self, path: &RelPath, data: &[u8], private: bool) -> PluginResult<()> {
+        if path.is_root() {
+            return Err(PluginError::InvalidInput("can't write to the data folder itself".into()));
+        }
+        let full = self.resolve(path)?;
+        if let Some(parent) = full.parent() {
+            tokio::fs::create_dir_all(parent).await.map_err(io)?;
+        }
+        // Into a file beside it, then renamed over it: a reader, or a start after a crash,
+        // finds the old file or the new one, never one half written.
+        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let name = full.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let part = full.with_file_name(format!(".{name}.{}-{n}.writing", std::process::id()));
+        if let Err(e) = write_new(&part, data, private).await {
+            let _ = tokio::fs::remove_file(&part).await;
+            return Err(io(e));
+        }
+        tokio::fs::rename(&part, &full).await.map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            io(e)
+        })
+    }
+}
+
+/// Writes `data` into the new file `path`. `private`: made with mode 0600 on Linux and macOS,
+/// so no other account can read it, not even for a moment.
+async fn write_new(path: &Path, data: &[u8], private: bool) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if private {
+        options.mode(0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
+    let mut file = options.open(path).await?;
+    file.write_all(data).await?;
+    file.flush().await
+}
+
 fn io(e: std::io::Error) -> PluginError {
     PluginError::Storage(e.to_string())
 }
@@ -58,27 +103,11 @@ impl Storage for DirStorage {
     }
 
     async fn write(&self, path: &RelPath, data: &[u8]) -> PluginResult<()> {
-        if path.is_root() {
-            return Err(PluginError::InvalidInput("can't write to the data folder itself".into()));
-        }
-        let full = self.resolve(path)?;
-        if let Some(parent) = full.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(io)?;
-        }
-        // Into a file beside it, then renamed over it: a reader, or a start after a crash,
-        // finds the old file or the new one, never one half written.
-        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let name = full.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let part = full.with_file_name(format!(".{name}.{}-{n}.writing", std::process::id()));
-        if let Err(e) = tokio::fs::write(&part, data).await {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(io(e));
-        }
-        tokio::fs::rename(&part, &full).await.map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            io(e)
-        })
+        self.write_whole(path, data, false).await
+    }
+
+    async fn write_private(&self, path: &RelPath, data: &[u8]) -> PluginResult<()> {
+        self.write_whole(path, data, true).await
     }
 
     async fn write_at(&self, path: &RelPath, offset: u64, data: &[u8]) -> PluginResult<()> {
@@ -189,6 +218,22 @@ mod tests {
 
         let err = storage.read(&RelPath::new("link/secret").unwrap()).await.unwrap_err();
         assert!(matches!(err, PluginError::PermissionDenied(_)), "{err:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_private_file_is_only_the_player_s_and_stays_so_when_written_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let storage = DirStorage::new(root.path().to_path_buf());
+        let p = RelPath::new("account/session.json").unwrap();
+        let mode = || std::fs::metadata(root.path().join("account/session.json")).unwrap().permissions().mode() & 0o777;
+
+        storage.write_private(&p, b"one").await.unwrap();
+        assert_eq!(mode(), 0o600);
+        storage.write_private(&p, b"two").await.unwrap();
+        assert_eq!(mode(), 0o600);
+        assert_eq!(storage.read(&p).await.unwrap(), b"two");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

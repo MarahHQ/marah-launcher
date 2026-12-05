@@ -7,8 +7,7 @@ use launcher_ui_api::{AppView, GameCardVm, GameDetailVm, TorrentVm};
 /// sizes, dates and times a theme shows in words. The view calls it once, when it is built.
 pub(crate) fn write(view: &mut AppView) {
     let home = &mut view.home;
-    let groups = home.groups.iter_mut().flat_map(|g| g.games.iter_mut());
-    let cards = home.games.iter_mut().chain(groups).chain(&mut home.library.games).chain(&mut view.catalog.games.games);
+    let cards = home.games.iter_mut().chain(&mut home.library.games).chain(&mut view.catalog.games.games);
     cards.for_each(card);
     if let Some(detail) = &mut view.detail {
         game(detail);
@@ -16,6 +15,8 @@ pub(crate) fn write(view: &mut AppView) {
     view.catalog.updated_text = date_text(&view.catalog.updated);
     for job in &mut view.downloads.jobs {
         job.progress_text = progress_text(job.received, job.total);
+        job.state_text = job_state_text(job);
+        job.detail = job_detail(job);
     }
     for t in &mut view.downloads.torrents {
         t.state_text = torrent_state_text(t);
@@ -125,6 +126,111 @@ fn maybe_size_text(bytes: Option<u64>) -> String {
     bytes.map(size_text).unwrap_or_default()
 }
 
+/// A video's quality from its picture's size: `4K`, `2K`, `Full HD`, `HD` or `SD`, empty when
+/// the size isn't known. It is the better of what the long side and the short side say, so a
+/// wide film (1920 × 800), a 4:3 picture (1440 × 1080) and a portrait video (1080 × 1920) all
+/// read as Full HD. Each step allows a few pixels less, for files cut a little short.
+pub(crate) fn quality_text(width: Option<u32>, height: Option<u32>) -> &'static str {
+    const NAMES: [&str; 5] = ["SD", "HD", "Full HD", "2K", "4K"];
+    let Some((w, h)) = width.zip(height).filter(|(w, h)| *w > 0 && *h > 0) else { return "" };
+    let step = |side: u32, steps: [u32; 4]| steps.iter().filter(|at| side >= **at).count();
+    let long = step(w.max(h), [1260, 1900, 2500, 3800]);
+    let short = step(w.min(h), [700, 1060, 1400, 2100]);
+    NAMES[long.max(short)]
+}
+
+/// How long a video plays, as a player shows it: `0:06`, `12:34`, `1:02:03`.
+pub(crate) fn clock_text(secs: u64) -> String {
+    let (hours, minutes, seconds) = (secs / 3600, secs % 3600 / 60, secs % 60);
+    if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
+/// A video's title as a card shows it. A title from a file name joins its words with dots or
+/// underscores, as in `فيلم.Hotel Transylvania 3 2018.مدبلج..` or `Cars 1 .بدون.ترجمة`. A dot
+/// has no direction of its own, so between an Arabic and an English word it lands in the wrong
+/// place on the screen. Each `_`, and each dot or run of dots right before a word, becomes a
+/// space; dots and spaces at the ends then go. A dot before a space ("Mr. Robot") stays, and so
+/// do a dot in a short number ("5.1"), a dot after a single letter ("E.T.", "H.264") and a
+/// title's closing "...". A title with no such dot or `_` stays as it is.
+pub(crate) fn video_title(title: &str) -> String {
+    // A post's list mark at the start, "- " or "• ", is no part of the title.
+    let marked = title.trim_start();
+    let title = match marked.chars().next() {
+        Some(mark @ ('-' | '•' | '*' | '–' | '—' | '·' | '▪' | '●')) if marked[mark.len_utf8()..].starts_with(' ') => {
+            marked[mark.len_utf8()..].trim_start()
+        }
+        _ => title,
+    };
+    let chars: Vec<char> = title.chars().collect();
+    let word = |c: Option<&char>| c.is_some_and(|c| !c.is_whitespace() && *c != '.' && *c != '_');
+    // The ASCII digits in a row that end at `end` (`back`) or start at it.
+    let digits = |at: usize, back: bool| {
+        let run = |c: &&char| c.is_ascii_digit();
+        if back { chars[..at].iter().rev().take_while(run).count() } else { chars[at..].iter().take_while(run).count() }
+    };
+    let mut out = String::with_capacity(title.len());
+    let mut changed = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '_' {
+            changed = true;
+            out.push(' ');
+            i += 1;
+            continue;
+        }
+        if c != '.' {
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        let end = i + chars[i..].iter().take_while(|c| **c == '.').count();
+        let number = end == i + 1 && (1..=2).contains(&digits(i, true)) && (1..=2).contains(&digits(end, false));
+        // "E.T.", "S.W.A.T.", "H.264": a dot between two single letters, or between a single
+        // letter and a digit, is an initial's. "A.Quiet.Place" is a file name's.
+        let single = |at: Option<usize>| {
+            at.and_then(|at| chars.get(at)).is_some_and(char::is_ascii_alphabetic)
+                && at.is_some_and(|at| {
+                    (at == 0 || !chars[at - 1].is_alphanumeric())
+                        && !chars.get(at + 1).is_some_and(|c| c.is_alphanumeric())
+                })
+        };
+        let next = chars.get(end).copied();
+        let initial = end == i + 1
+            && single(i.checked_sub(1))
+            && (next.is_some_and(|c| c.is_ascii_digit())
+                || single(Some(end))
+                || next.is_none_or(|c| !c.is_alphanumeric()));
+        if word(chars.get(end)) && !number && !initial {
+            changed = true;
+            out.push(' ');
+        } else {
+            out.extend(&chars[i..end]);
+        }
+        i = end;
+    }
+    if !changed {
+        return title.to_owned();
+    }
+    let trimmed = out.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `text` runs right to left: its first letter is Arabic or Hebrew. A text with no
+/// letter runs left to right.
+pub(crate) fn rtl(text: &str) -> bool {
+    text.chars()
+        .find(|c| c.is_alphabetic())
+        .is_some_and(|c| matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'))
+}
+
+/// `text`, such as a video's title, as a part of an English sentence: it keeps its own
+/// direction, so an Arabic title doesn't turn the sentence around. The marks (Unicode isolates)
+/// show nothing.
+pub(crate) fn part(text: &str) -> String {
+    format!("\u{2068}{text}\u{2069}")
+}
+
 /// `4 hr 6 min`, `12 min`, or `Less than a minute`.
 fn duration_text(secs: u64) -> String {
     let (hours, minutes) = (secs / 3600, secs % 3600 / 60);
@@ -157,7 +263,7 @@ fn days_text(days: Option<u64>) -> String {
 }
 
 /// `2024-03-12` as `Mar 12, 2024`; empty stays empty.
-fn date_text(date: &str) -> String {
+pub(crate) fn date_text(date: &str) -> String {
     const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let day = date.get(8..10).and_then(|d| d.parse::<u32>().ok());
     let month = date.get(5..7).and_then(|m| m.parse::<usize>().ok()).filter(|m| (1..=12).contains(m));
@@ -210,6 +316,44 @@ pub(crate) fn progress_text(received: u64, total: Option<u64>) -> String {
 /// `3.1 MB/s`.
 fn rate_text(bytes: u64) -> String {
     format!("{:.1} MB/s", bytes as f64 / 1e6)
+}
+
+/// A file download's state in words, as a game download's.
+fn job_state_text(j: &launcher_ui_api::DownloadVm) -> String {
+    match j.state.as_str() {
+        "queued" => "Queued",
+        "downloading" => "Downloading",
+        "verifying" => "Checking",
+        "unpacking" => "Unpacking",
+        "installing" => "Installing",
+        "paused" if j.waiting_vpn => "Paused · waiting for your VPN",
+        "paused" => "Paused",
+        "done" => "Complete",
+        "failed" => "Failed",
+        "cancelled" => "Cancelled · its file is deleted",
+        _ => "",
+    }
+    .into()
+}
+
+/// One line about a file download: its sizes, then its speed and time left while it
+/// downloads.
+fn job_detail(j: &launcher_ui_api::DownloadVm) -> String {
+    let sizes = progress_text(j.received, j.total);
+    match j.state.as_str() {
+        "downloading" if j.rate > 0 => {
+            let left = j
+                .total
+                .map(|t| t.saturating_sub(j.received) / j.rate)
+                .filter(|s| *s > 0)
+                .map(|s| format!(" · {}", time_left_text(s)))
+                .unwrap_or_default();
+            format!("{sizes} · {}{left}", rate_text(j.rate))
+        }
+        "paused" if j.waiting_vpn => format!("{sizes} · it goes on once your VPN is connected"),
+        "done" => j.total.map(size_text).unwrap_or(sizes),
+        _ => sizes,
+    }
 }
 
 /// One line about a download: its sizes, speed and peers, by its state.
@@ -345,12 +489,92 @@ fn file_summary(t: &TorrentVm) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_video_title_s_dots_between_words_become_spaces() {
+        use super::video_title as t;
+        assert_eq!(t("فيلم.Hotel Transylvania 3 2018.مدبلج.."), "فيلم Hotel Transylvania 3 2018 مدبلج");
+        assert_eq!(t("Hotel.Transylvania.3.2018.1080p"), "Hotel Transylvania 3 2018 1080p");
+        assert_eq!(t("The_Movie_Name"), "The Movie Name");
+        assert_eq!(t("Show.5.1.Audio"), "Show 5.1 Audio", "a short number keeps its dot");
+        assert_eq!(t("Cars 1 .بدون.ترجمة.صوت"), "Cars 1 بدون ترجمة صوت", "a dot after a space");
+        assert_eq!(t("المحقق.كونان.29.:.الملاك"), "المحقق كونان 29 : الملاك");
+        assert_eq!(t("A..B"), "A B", "a run of dots");
+        assert_eq!(t("E.T. the Extra-Terrestrial"), "E.T. the Extra-Terrestrial", "initials keep their dots");
+        assert_eq!(t("A.Quiet.Place.2018"), "A Quiet Place 2018", "a one-letter word in a file name");
+        assert_eq!(t("I.Am.Legend"), "I Am Legend");
+        assert_eq!(t("Movie.2003.H.264"), "Movie 2003 H.264");
+        assert_eq!(t("S.W.A.T. 2003"), "S.W.A.T. 2003");
+        assert_eq!(t("Mr. Robot"), "Mr. Robot", "a dot before a space stays");
+        assert_eq!(t("To be continued..."), "To be continued...", "no dot joins two words");
+        assert_eq!(t("الحلقة 5"), "الحلقة 5");
+        assert_eq!(t("- المحقق كونان الفلم التاسع والعشرين."), "المحقق كونان الفلم التاسع والعشرين.", "a list mark");
+        assert_eq!(t("• Cars 2"), "Cars 2");
+        assert_eq!(t("-Cars"), "-Cars", "a dash on the word is the title's");
+    }
+
+    #[test]
+    fn a_text_runs_the_way_its_first_letter_does() {
+        use super::rtl;
+        assert!(rtl("أبطال التايتنز ومهمة طوكيو"));
+        assert!(rtl("- المحقق كونان HD"), "a mark before it has no direction");
+        assert!(rtl("1998 مولان"), "nor a number");
+        assert!(!rtl("Cars 1 بدون ترجمة"));
+        assert!(!rtl("1998"), "no letter");
+    }
+
+    #[test]
+    fn a_video_s_quality_is_the_better_of_its_long_and_its_short_side() {
+        use super::quality_text as q;
+        assert_eq!(q(None, Some(1080)), "", "no size, no quality");
+        assert_eq!(q(Some(0), Some(0)), "");
+        assert_eq!(q(Some(640), Some(360)), "SD");
+        assert_eq!(q(Some(1280), Some(720)), "HD");
+        assert_eq!(q(Some(1920), Some(1080)), "Full HD");
+        assert_eq!(q(Some(1920), Some(800)), "Full HD", "a wide film");
+        assert_eq!(q(Some(1440), Some(1080)), "Full HD", "a 4:3 picture");
+        assert_eq!(q(Some(1080), Some(1920)), "Full HD", "a portrait video");
+        assert_eq!(q(Some(1918), Some(1078)), "Full HD", "a file cut a little short");
+        assert_eq!(q(Some(2560), Some(1440)), "2K");
+        assert_eq!(q(Some(3840), Some(2160)), "4K");
+        assert_eq!(q(Some(3840), Some(1600)), "4K", "a wide 4K film");
+    }
+
     use super::*;
 
     #[test]
     fn an_availability_reads_in_words() {
         let words: Vec<String> = ["good", "low", "none", "unknown", ""].into_iter().map(availability_text).collect();
         assert_eq!(words, ["Good", "Low", "None", "Unknown", ""]);
+    }
+
+    #[test]
+    fn a_file_download_s_line_has_its_speed_and_time_left_while_it_downloads() {
+        let job = launcher_ui_api::DownloadVm {
+            id: 1,
+            plugin: launcher_api::PluginId::new("shelf").unwrap(),
+            label: "Steps".into(),
+            received: 24_600_000,
+            total: Some(1_306_500_000),
+            progress: 0.0,
+            progress_text: String::new(),
+            state: "downloading".into(),
+            error: String::new(),
+            can_pause: true,
+            can_resume: false,
+            can_cancel: true,
+            rate: 3_100_000,
+            waiting_vpn: false,
+            from: String::new(),
+            state_text: String::new(),
+            detail: String::new(),
+            actions: Vec::new(),
+        };
+        assert_eq!(job_detail(&job), "24.6 MB of 1306.5 MB · 3.1 MB/s · 6 min left");
+        let still = launcher_ui_api::DownloadVm { rate: 0, ..job.clone() };
+        assert_eq!(job_detail(&still), "24.6 MB of 1306.5 MB");
+        let waiting = launcher_ui_api::DownloadVm { state: "paused".into(), waiting_vpn: true, ..job };
+        assert_eq!(job_state_text(&waiting), "Paused · waiting for your VPN");
+        assert!(job_detail(&waiting).ends_with("once your VPN is connected"));
     }
 
     #[test]

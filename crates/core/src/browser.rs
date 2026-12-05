@@ -7,8 +7,13 @@
 //!   folders only, and "Use this folder" adds the folder shown to the named folder's list.
 //! - [`Purpose::BackupFolder`]: choose the backup folder. It lists folders only, and "Use this
 //!   folder" makes the folder shown the backup folder.
+//!
+//! A pick, of either kind, can make a new folder in the folder shown ([`BrowseCmd::NewFolder`]),
+//! and then shows it.
 //! - [`Purpose::SystemFiles`]: pick the archive of a plugin's system files. It lists folders and
 //!   archives, and an archive imports ([`crate::system_files`]).
+//! - [`Purpose::Art`]: pick a picture for a Media Library card's cover or background. It lists
+//!   folders and pictures, and a picture chosen ([`BrowseCmd::Choose`]) goes into the card.
 //!
 //! Its places are Home and its usual folders, each drive (a drive that isn't mounted mounts from
 //! here, then the browser opens it), and for a restore the backup folder and the folders restores
@@ -39,6 +44,9 @@ pub enum Purpose {
     /// Pick the archive of this plugin's system files, to import: of one of its
     /// `[[consoles]]`, or of its single `[system_files]` with `None`.
     SystemFiles(launcher_api::PluginId, Option<launcher_api::Console>),
+    /// Pick a picture for the cover, or with `background` the background, of the Video
+    /// Library's video or group `item`.
+    Art { item: String, background: bool },
 }
 
 /// The folder browser's commands.
@@ -63,6 +71,12 @@ pub enum BrowseCmd {
     Mount(String),
     /// A pick: adds the folder shown to the named folder, and closes the browser.
     Use,
+    /// A file chosen: a picture for a card's art ([`Purpose::Art`]). The browser closes.
+    Choose(PathBuf),
+    /// A pick: makes a folder of this name in the folder shown, and opens it. A name that is
+    /// empty, holds `/` or `\`, is `.` or `..`, or is there already is refused, as is a folder
+    /// that can't be written; a refusal makes nothing and is a notice.
+    NewFolder(String),
 }
 
 /// What a place the browser goes to is.
@@ -116,7 +130,8 @@ pub struct BrowseEntry {
     pub path: PathBuf,
     /// A backup's details; `None` for a folder or an archive.
     pub backup: Option<BackupFile>,
-    /// An archive's size, for a system files import; `None` for a folder or a backup.
+    /// A file's size: an archive's for a system files import, a picture's for a card's art. `None`
+    /// for a folder or a backup.
     pub archive: Option<u64>,
     /// A folder's: what is in it ("2 backups", "empty", "can't be read"). Empty for a backup,
     /// and for a folder with other things but no backups.
@@ -258,14 +273,98 @@ pub(crate) async fn handle(core: &Core, command: BrowseCmd) -> CoreResult<()> {
                 Purpose::BackupFolder => {
                     crate::backups::set_folder(core, serde_json::json!(open.at.display().to_string())).await?
                 }
-                Purpose::Restore | Purpose::SystemFiles(..) => {
+                Purpose::Restore | Purpose::SystemFiles(..) | Purpose::Art { .. } => {
                     return Err(CoreError::Invalid("the browser is open to pick a file, not to pick a folder".into()));
                 }
             }
             core.browsing().close();
             Ok(())
         }
+        BrowseCmd::Choose(file) => {
+            let open = core.browsing().snapshot().ok_or_else(|| CoreError::Invalid(CLOSED.into()))?;
+            let Purpose::Art { item, background } = &open.purpose else {
+                return Err(CoreError::Invalid("the browser is open to pick a folder, not a picture".into()));
+            };
+            let bytes = blocking(move || read_picture(&file)).await?;
+            crate::media::set_art(core, item.clone(), *background, bytes).await?;
+            core.browsing().close();
+            Ok(())
+        }
+        BrowseCmd::NewFolder(name) => {
+            let open = core.browsing().snapshot().ok_or_else(|| CoreError::Invalid(CLOSED.into()))?;
+            if !matches!(open.purpose, Purpose::Pick(_) | Purpose::BackupFolder) {
+                return Err(CoreError::Invalid("the browser is open to pick a file, not to pick a folder".into()));
+            }
+            let at = open.at.clone();
+            let made = tokio::task::spawn_blocking(move || make_folder(&at, &name))
+                .await
+                .map_err(|e| CoreError::Invalid(e.to_string()))?;
+            // A refused name is the player's to fix: the notice says why, and the dialog stays.
+            match made {
+                Ok(made) => go(core, made, open.purpose.clone(), open.places.clone(), open.places_loading).await,
+                Err(refused) => {
+                    core.notices().problem(format!("No new folder: {refused}"));
+                    Ok(())
+                }
+            }
+        }
     }
+}
+
+/// Why `name` can't be a new folder's name; `None` when it can. The name is trimmed first.
+fn refuse_name(name: &str) -> Option<&'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        Some("type a name for it")
+    } else if name.contains(['/', '\\', '\0']) {
+        Some("a folder name can't hold / or \\")
+    } else if name == "." || name == ".." {
+        Some("a folder name can't be . or ..")
+    } else {
+        None
+    }
+}
+
+/// Makes the folder `name`, trimmed, in `dir`, and gives its path. Refused, with why: a name
+/// [`refuse_name`] refuses, a name that is there already, and a folder that can't be written.
+/// A refusal makes nothing.
+fn make_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    if let Some(why) = refuse_name(name) {
+        return Err(why.into());
+    }
+    let name = name.trim();
+    let path = dir.join(name);
+    if std::fs::symlink_metadata(&path).is_ok() {
+        return Err(format!("{name} is here already"));
+    }
+    match std::fs::create_dir(&path) {
+        Ok(()) => Ok(path),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!("{name} is here already")),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) => {
+            Err("this folder can't be written".into())
+        }
+        Err(e) => Err(format!("this folder can't be written: {e}")),
+    }
+}
+
+/// The most bytes of a picture chosen for a card's art.
+const MAX_PICTURE: u64 = 20 * 1024 * 1024;
+
+/// Whether `path` is a picture a card's art can be, by its extension.
+fn is_picture(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
+}
+
+/// The bytes of the picture `path`: refused when it isn't one, or is over [`MAX_PICTURE`].
+fn read_picture(path: &Path) -> std::io::Result<Vec<u8>> {
+    if !is_picture(path) {
+        return Err(std::io::Error::other(format!("{} is not a PNG, JPEG or WebP picture", path.display())));
+    }
+    if std::fs::metadata(path)?.len() > MAX_PICTURE {
+        return Err(std::io::Error::other(format!("{} is over {} MB", path.display(), MAX_PICTURE / (1024 * 1024))));
+    }
+    std::fs::read(path)
 }
 
 /// Opens the browser for `purpose`, at `at` or where that purpose starts.
@@ -300,11 +399,15 @@ fn start(core: &Core, at: Option<PathBuf>, purpose: &Purpose) -> CoreResult<Path
             .or_else(|| core.kernel().host().home.clone())
             .or_else(|| std::env::temp_dir().ancestors().last().map(Path::to_path_buf))
             .ok_or_else(|| CoreError::Invalid("no folder to start from".into()))?,
-        // The Downloads folder, where an archive usually is, else Home.
-        (None, Purpose::SystemFiles(..)) => {
+        // The Downloads folder, where an archive usually is, or the Pictures folder, else Home.
+        (None, Purpose::SystemFiles(..) | Purpose::Art { .. }) => {
             let home = core.kernel().host().home.clone();
+            let usual = match purpose {
+                Purpose::Art { .. } => "Pictures",
+                _ => "Downloads",
+            };
             home.as_ref()
-                .map(|h| h.join("Downloads"))
+                .map(|h| h.join(usual))
                 .filter(|d| d.is_dir())
                 .or(home)
                 .or_else(|| std::env::temp_dir().ancestors().last().map(Path::to_path_buf))
@@ -408,6 +511,7 @@ enum Listing {
     Folders,
     Backups,
     Archives,
+    Pictures,
 }
 
 impl Listing {
@@ -415,20 +519,21 @@ impl Listing {
         match purpose {
             Purpose::Restore => Listing::Backups,
             Purpose::SystemFiles(..) => Listing::Archives,
+            Purpose::Art { .. } => Listing::Pictures,
             Purpose::Pick(_) | Purpose::BackupFolder => Listing::Folders,
         }
     }
 }
 
 /// The folders of `dir`, each by name, then for [`Listing::Backups`] its backups newest first, or
-/// for [`Listing::Archives`] its archives by name. For a restore the folders that hold backups
-/// come first. Hidden folders and archives only with `hidden`; other files and links are left
+/// for [`Listing::Archives`] its archives, or for [`Listing::Pictures`] its pictures, by name. For
+/// a restore the folders that hold backups come first. Hidden folders and files only with `hidden`; other files and links are left
 /// out.
 fn list(dir: &Path, hidden: bool, listing: Listing) -> std::io::Result<Vec<BrowseEntry>> {
     let restore = listing == Listing::Backups;
     let mut folders = Vec::new();
     let mut backups = Vec::new();
-    let mut archives = Vec::new();
+    let mut files = Vec::new();
     for entry in std::fs::read_dir(dir)?.filter_map(Result::ok) {
         let Ok(kind) = entry.file_type() else { continue };
         let name = entry.file_name();
@@ -445,7 +550,13 @@ fn list(dir: &Path, hidden: bool, listing: Listing) -> std::io::Result<Vec<Brows
             && (hidden || !name.to_string_lossy().starts_with('.'))
             && crate::system_files::is_archive(&entry.path())
         {
-            archives.push((entry.path(), entry.metadata().map(|m| m.len()).unwrap_or(0)));
+            files.push((entry.path(), entry.metadata().map(|m| m.len()).unwrap_or(0)));
+        } else if listing == Listing::Pictures
+            && kind.is_file()
+            && (hidden || !name.to_string_lossy().starts_with('.'))
+            && is_picture(&entry.path())
+        {
+            files.push((entry.path(), entry.metadata().map(|m| m.len()).unwrap_or(0)));
         }
     }
     folders.sort_by_key(|(p, inside)| {
@@ -462,8 +573,8 @@ fn list(dir: &Path, hidden: bool, listing: Listing) -> std::io::Result<Vec<Brows
         archive: None,
         detail: String::new(),
     }));
-    archives.sort_by_key(|(p, _)| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
-    out.extend(archives.into_iter().map(|(path, bytes)| BrowseEntry {
+    files.sort_by_key(|(p, _)| p.file_name().map(|n| n.to_string_lossy().to_lowercase()));
+    out.extend(files.into_iter().map(|(path, bytes)| BrowseEntry {
         path,
         backup: None,
         archive: Some(bytes),
@@ -518,6 +629,57 @@ fn inside(dir: &Path, restore: bool) -> Inside {
 
 #[cfg(test)]
 mod tests {
+    use super::{make_folder, refuse_name};
+
+    #[test]
+    fn a_new_folder_s_name_is_refused_when_empty_or_a_path() {
+        for name in ["", "   ", "a/b", "/", "a\\b", ".", "..", " .. "] {
+            assert!(refuse_name(name).is_some(), "{name:?}");
+        }
+        for name in ["Games", "My games", ".hidden", "a..b", "Jeux d'été"] {
+            assert_eq!(refuse_name(name), None, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_folder_is_made_in_the_folder_with_its_name_trimmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let made = make_folder(dir.path(), "  New games ").unwrap();
+        assert_eq!(made, dir.path().join("New games"));
+        assert!(made.is_dir());
+    }
+
+    #[test]
+    fn a_refused_new_folder_makes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("Games")).unwrap();
+        std::fs::write(dir.path().join("notes"), "x").unwrap();
+        for name in ["", "a/b", "..", "Games", "notes"] {
+            assert!(make_folder(dir.path(), name).is_err(), "{name:?}");
+        }
+        assert_eq!(make_folder(dir.path(), "Games").unwrap_err(), "Games is here already");
+        let mut names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        names.sort();
+        assert_eq!(names, ["Games", "notes"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_can_t_be_written_gets_no_new_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anywhere: then there is nothing to test.
+        if std::fs::create_dir(locked.join("probe")).is_ok() {
+            return;
+        }
+        assert_eq!(make_folder(&locked, "New").unwrap_err(), "this folder can't be written");
+        assert!(!locked.join("New").exists());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
     #[test]
     fn a_drive_of_a_thousand_gb_or_more_says_tb() {
         assert_eq!(super::drive_size_text(1_645_500_000_000), "1.6 TB");

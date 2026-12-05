@@ -127,11 +127,13 @@ fn quoted(text: &str) -> Vec<String> {
     words
 }
 
-/// `~/x` under the home folder; other relative paths mean nothing.
+/// `~/x` under the home folder; other relative paths mean nothing. `{product}` is the product's
+/// short name from brand.toml, so a plugin's default folder can be named after it.
 pub(crate) fn expand(path: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let path = path.replace("{product}", launcher_api::brand::PRODUCT_SHORT_NAME);
     match path.strip_prefix("~/") {
         Some(rest) => Some(home?.join(rest)),
-        None => Some(PathBuf::from(path)).filter(|p| p.is_absolute()),
+        None => Some(PathBuf::from(&path)).filter(|p| p.is_absolute()),
     }
 }
 
@@ -458,6 +460,14 @@ pub(crate) fn resolve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_default_folder_takes_the_product_s_name() {
+        let home = Path::new("/home/p");
+        let named = home.join("Videos").join(launcher_api::brand::PRODUCT_SHORT_NAME);
+        assert_eq!(expand("~/Videos/{product}", Some(home)), Some(named));
+        assert_eq!(expand("~/Videos", Some(home)), Some(home.join("Videos")));
+    }
 
     fn renamed(folder: &str, was: &str) -> PathGrant {
         serde_json::from_value(serde_json::json!({ "folder": folder, "was": was })).unwrap()
