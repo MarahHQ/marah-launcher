@@ -26,14 +26,21 @@ export global Dl {
         let i = row - Vm.torrents.length;
         return i >= 0 && i < Vm.downloads.length ? i : -1;
     }
-    // An emulator download's buttons, in order: resume, pause, cancel.
+    // A file download's buttons (`actions`): resume, pause, cancel, open-library, remove.
     public pure function job-actions(i: int) -> int {
-        return (Vm.downloads[i].can-resume ? 1 : 0) + (Vm.downloads[i].can-pause ? 1 : 0) + (Vm.downloads[i].can-cancel ? 1 : 0);
+        return Vm.downloads[i].actions.length;
     }
     public pure function job-action(i: int, n: int) -> string {
-        let resume = Vm.downloads[i].can-resume ? 1 : 0;
-        let pause = Vm.downloads[i].can-pause ? 1 : 0;
-        return n < resume ? "resume" : n < resume + pause ? "pause" : "cancel";
+        return n >= 0 && n < Vm.downloads[i].actions.length ? Vm.downloads[i].actions[n] : "";
+    }
+    // Runs a file download's button.
+    public function run-job(i: int, action: string) {
+        let id = Vm.downloads[i].id;
+        if (action == "resume") { Commands.resume-download(id); }
+        else if (action == "pause") { Commands.pause-download(id); }
+        else if (action == "cancel") { Commands.cancel-download(id); }
+        else if (action == "remove") { Commands.remove-download(id); }
+        else if (action == "open-library") { Commands.navigate("media-library"); }
     }
     // A torrent's folder is on disk from its start: Open folder comes after its actions.
     public pure function has-folder(i: int) -> bool {
@@ -290,10 +297,7 @@ export global Dl {
             } else if (t >= 0 && root.has-folder(t)) {
                 Host.open-download-folder(Vm.torrents[t].id);
             } else if (j >= 0 && root.job-actions(j) > 0) {
-                let action = root.job-action(j, root.at);
-                if (action == "resume") { Commands.resume-download(Vm.downloads[j].id); }
-                else if (action == "pause") { Commands.pause-download(Vm.downloads[j].id); }
-                else { Commands.cancel-download(Vm.downloads[j].id); }
+                root.run-job(j, root.job-action(j, root.at));
             }
             return true;
         }
@@ -833,7 +837,10 @@ export component DownloadsPage inherits Rectangle {
     in property <bool> open: true;
     // Its column rises in after its first frame.
     reveal := Reveal { open: root.open; }
-    background: Tokens.color-bg.with-alpha(0.851);
+    // The page's fill over the screen behind it. A theme that draws its own backdrop picture
+    // and dim behind Downloads sets it to transparent.
+    in property <brush> wash: Tokens.color-bg.with-alpha(0.851);
+    background: root.wash;
     property <TextHorizontalAlignment> align: Look.rtl ? right : left;
 
     // Keeps the focused card in view.
@@ -1047,6 +1054,7 @@ export component DownloadsPage inherits Rectangle {
                     }
                 }
             }
+            // A file download, such as a video: the same card as a game download's.
             for job[i] in Vm.downloads : job-card := Rectangle {
                 property <bool> failed: job.state == "failed";
                 property <bool> done: job.state == "done";
@@ -1056,6 +1064,9 @@ export component DownloadsPage inherits Rectangle {
                 border-radius: 18 * Look.px;
                 border-width: self.focused ? 2 * Look.px : 1px;
                 border-color: self.focused ? Look.ring : Look.line;
+                accessible-role: text;
+                accessible-label: "download";
+                accessible-value: job.label + " " + job.state;
                 VerticalLayout {
                     padding: 22 * Look.px;
                     spacing: 10 * Look.px;
@@ -1063,47 +1074,46 @@ export component DownloadsPage inherits Rectangle {
                         spacing: 20 * Look.px;
                         Text { text: job.label; font-size: 24 * Look.px; font-weight: 600; color: Tokens.color-text; overflow: elide; horizontal-stretch: 1; horizontal-alignment: root.align; }
                         Text {
-                            text: Look.job-state-label(job.state);
+                            text: job.state-text != "" ? job.state-text : Look.job-state-label(job.state);
                             accessible-role: text;
                             accessible-label: "download-state";
                             accessible-value: self.text;
                             font-size: 17 * Look.px;
-                            color: job.state == "failed" ? Tokens.color-danger : job.state == "done" ? Tokens.color-success : Tokens.color-accent-soft;
+                            color: job-card.failed ? Tokens.color-danger : job-card.done ? Tokens.color-success : Tokens.color-accent-soft;
                         }
                     }
                     ProgressBar {
                         progress: job.progress;
-                        bar-color: job.state == "done" ? Tokens.color-success : job.state == "failed" ? Tokens.color-danger : Tokens.color-accent;
+                        bar-color: job-card.done ? Tokens.color-success : job-card.failed ? Tokens.color-danger : Tokens.color-accent;
                     }
-                    Text { text: job.progress-text; font-size: 18 * Look.px; color: Tokens.color-text-muted; overflow: elide; horizontal-alignment: root.align; }
-                    Text { text: job.plugin; font-size: 16 * Look.px; color: Look.text3; overflow: elide; horizontal-alignment: root.align; }
+                    Text {
+                        text: job.detail != "" ? job.detail : job.progress-text;
+                        font-size: 18 * Look.px;
+                        color: Tokens.color-text-muted;
+                        overflow: elide;
+                        horizontal-alignment: root.align;
+                        accessible-role: text;
+                        accessible-label: "download-detail";
+                        accessible-value: self.text;
+                    }
+                    Text { text: job.from; font-size: 15 * Look.px; color: Look.text3; overflow: elide; horizontal-alignment: root.align; }
                     if job.error != "" : Text { text: job.error; font-size: 17 * Look.px; color: Tokens.color-danger; wrap: word-wrap; horizontal-alignment: root.align; }
-                    HorizontalLayout {
+                    if job.actions.length > 0 : HorizontalLayout {
                         spacing: 14 * Look.px;
                         alignment: Look.rtl ? end : start;
-                        if job.can-resume : Button {
-                            text: "Resume";
-                            primary: true;
-                            focused: job-card.focused && Dl.job-action(i, Dl.at) == "resume";
-                            clicked => { Dl.row = Vm.torrents.length + i; Dl.button = 0; Commands.resume-download(job.id); }
-                        }
-                        if job.can-pause : Button {
-                            text: "Pause";
-                            focused: job-card.focused && Dl.job-action(i, Dl.at) == "pause";
-                            clicked => {
-                                Dl.row = Vm.torrents.length + i;
-                                Dl.button = job.can-resume ? 1 : 0;
-                                Commands.pause-download(job.id);
-                            }
-                        }
-                        if job.can-cancel : Button {
-                            text: "Cancel";
-                            focused: job-card.focused && Dl.job-action(i, Dl.at) == "cancel";
-                            clicked => {
-                                Dl.row = Vm.torrents.length + i;
-                                Dl.button = Dl.job-actions(i) - 1;
-                                Commands.cancel-download(job.id);
-                            }
+                        for action[n] in job.actions : Button {
+                            primary: n == 0;
+                            focused: job-card.focused && Dl.at == n;
+                            text: action == "resume" ? "Resume"
+                                : action == "pause" ? "Pause"
+                                : action == "cancel" ? "Cancel"
+                                : action == "open-library" ? "Open in Media Library"
+                                : "Remove";
+                            accessible-role: button;
+                            accessible-label: "download-action:" + action;
+                            accessible-value: job.id;
+                            accessible-action-default => { self.clicked(); }
+                            clicked => { Dl.row = Vm.torrents.length + i; Dl.button = n; Dl.run-job(i, action); }
                         }
                     }
                 }

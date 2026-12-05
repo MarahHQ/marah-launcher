@@ -1,7 +1,8 @@
 //! The app shell: what the launcher does on the UI thread around the theme host. It routes
 //! the theme's requests, coalesces renders, loads images, and runs the tick: dev reload, the
 //! monitor, the "window shown" line, the Gamescope claim, the trailer, the clock's minute, and
-//! the renders while a game runs.
+//! the renders while a game runs. It plays the Media Library's video the core names
+//! ([`Core::video_playing`]) in the window, and tells the core how far it got.
 //!
 //! The shell never touches the system itself: it asks its [`Platform`]. The app plugs in the
 //! real one; the test kit's `FakePlatform` records each call. The shell reads the time from
@@ -22,7 +23,7 @@ use launcher_ui_api::ThemeError;
 use slint_interpreter::ComponentHandle;
 use tokio::sync::broadcast::error::TryRecvError;
 
-use crate::host::{ThemeHost, TrailerRequest, TrailerStatus, UiRequest};
+use crate::host::{PlayerStatus, PlayerTrack, ThemeHost, TrailerRequest, UiRequest, VideoRequest};
 use crate::images::ImageKey;
 use crate::input::PadButton;
 use crate::loader::{ImageLoader, Pixels};
@@ -42,6 +43,9 @@ pub const TICK: Duration = Duration::from_millis(250);
 
 /// How often the Running screen renders while a game runs: the time played shows in minutes.
 const PLAYING_GAP: Duration = Duration::from_secs(15);
+
+/// How often the core hears how far the video in the window got: its card keeps the place.
+const VIDEO_PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
 /// What the system does for the shell: the app's adapter, or the test kit's fake. Every call is
 /// on the UI thread. The `window` the calls get is the launcher's.
@@ -77,20 +81,56 @@ pub trait Platform {
     fn claim_window(&self) -> bool;
     /// Plays the trailer at `url` in the window. The error says why it can't.
     fn play_trailer(&self, url: &str) -> Result<(), String>;
-    fn pause_trailer(&self);
-    /// Moves the trailer `seconds` on, or back.
-    fn seek_trailer(&self, seconds: f64);
-    fn close_trailer(&self);
-    /// The trailer's state, or `None` when none is open.
-    fn poll_trailer(&self) -> Option<TrailerPoll>;
+    /// Plays the video file `path` in the window from `start` seconds. The error says why it
+    /// can't. The calls below are for the trailer or the video, as one plays at a time.
+    fn play_video(&self, path: &Path, start: f64) -> Result<(), String>;
+    /// Plays the video the core streams from `url`, an address on this computer, in the window
+    /// from `start` seconds. The error says why it can't.
+    fn stream_video(&self, url: &str, start: f64) -> Result<(), String>;
+    fn pause_player(&self);
+    /// Moves the trailer or the video `seconds` on, or back.
+    fn seek_player(&self, seconds: f64);
+    /// Turns the sound `step` of 100 up, or down.
+    fn add_volume(&self, step: f64);
+    /// Plays the next audio track, or shows the next subtitles.
+    fn next_track(&self, kind: PlayerTrack);
+    /// Keeps the screen from sleeping while `on`, as a video plays; `false` lets it sleep again.
+    fn keep_awake(&self, on: bool);
+    fn close_player(&self);
+    /// The state of the trailer or the video, or `None` when none is open.
+    fn poll_player(&self) -> Option<PlayerPoll>;
 }
 
-/// The trailer open, as the player says.
+/// The trailer or the video open, as the player says.
 #[derive(Clone, Debug, PartialEq)]
-pub enum TrailerPoll {
-    Playing(TrailerStatus),
-    /// It played to the end or failed: it closes.
+pub enum PlayerPoll {
+    Playing(PlayerStatus),
+    /// It played to the end: it closes.
     Ended,
+    /// It failed, for this reason: it closes.
+    Failed(String),
+}
+
+/// The Media Library's video the shell plays in the window.
+struct OpenVideo {
+    id: String,
+    file: PathBuf,
+    /// It streams: no file opens in the system's player.
+    streams: bool,
+    /// The file loaded: before, its place isn't known.
+    loaded: bool,
+    /// Where it plays, and its length, as the player last said.
+    at: f64,
+    duration: f64,
+    /// When the core last heard where it is.
+    told: Instant,
+}
+
+impl OpenVideo {
+    /// The command that stops it where the player last said it was, once its file loaded.
+    fn stop(self) -> launcher_core::MediaCmd {
+        launcher_core::MediaCmd::Stop { item: self.id, seconds: self.loaded.then_some(self.at) }
+    }
 }
 
 /// How this run of the shell behaves.
@@ -125,6 +165,8 @@ pub struct AppShell {
     /// A change came that names no area (an event of the core's other than a change, or a
     /// test's): the next render builds the whole view.
     unnamed: bool,
+    /// A download moved on since the last tick: see [`AppShell::on_download_progress`].
+    progressed: bool,
     /// The images wait for the first frame: see [`AppShell::wait_for_first_frame`].
     images_wait: bool,
     tick: TickPolicy,
@@ -137,6 +179,11 @@ pub struct AppShell {
     /// Where Log out is: `Closing` while the core closes what runs, `Left` once the shell told
     /// the session and quit.
     log_out: LogOutStep,
+    /// The video playing in the window, and the serial of the last play the shell carried out.
+    video: Option<OpenVideo>,
+    video_serial: i32,
+    /// The platform keeps the screen awake: a video plays.
+    awake: bool,
 }
 
 /// Where Log out is.
@@ -178,6 +225,7 @@ impl AppShell {
             renders: Coalescer::default(),
             changes,
             unnamed: false,
+            progressed: false,
             images_wait: false,
             tick: TickPolicy::default(),
             dev: options.dev,
@@ -185,6 +233,9 @@ impl AppShell {
             rendered: 0,
             timings: ShellTimings::default(),
             log_out: LogOutStep::NotAsked,
+            video: None,
+            video_serial: 0,
+            awake: false,
         }
     }
 
@@ -273,6 +324,7 @@ impl AppShell {
                 }
             }
             UiRequest::Trailer(request) => return self.trailer(request),
+            UiRequest::Video(request) => return self.video(request),
             UiRequest::Render => self.ask_render(),
             UiRequest::PlaySound(name) => match self.ui.sound(&name) {
                 Some(bytes) => self.platform.play_sound(&name, bytes),
@@ -296,6 +348,13 @@ impl AppShell {
     pub fn on_core_events(&mut self, only_changes: bool) {
         self.unnamed |= !only_changes;
         self.ask_render();
+    }
+
+    /// A download moved on. A download reports each piece it gets, many times a second, and a
+    /// render binds the whole view: its progress shows with the next tick instead, at most once
+    /// each [`TICK`], and not while a video or a trailer covers the screens.
+    pub fn on_download_progress(&mut self) {
+        self.progressed = true;
     }
 
     /// An image load ended: it shows with the others that came in, at most once each
@@ -325,9 +384,10 @@ impl AppShell {
     }
 
     /// Every [`TICK`]: dev mode reloads edited theme files, the window goes to its monitor,
-    /// the session hears that the window shows, the trailer moves on, and the view renders when
-    /// the window's size, the clock's minute or the trailer changed, while the boot screen
-    /// waits for Home's art, and every 15 s while a game runs.
+    /// the session hears that the window shows, and the view renders when the window's size or
+    /// the clock's minute changed, while the boot screen waits for Home's art, and every 15 s
+    /// while a game runs. A trailer or a video that plays shows its new status alone: its time
+    /// moves with no view built.
     pub fn on_tick(&mut self) {
         let started = Instant::now();
         self.tick_untimed();
@@ -343,13 +403,18 @@ impl AppShell {
             }
         }
         self.place_on_monitor();
-        let trailer_open = match self.platform.poll_trailer() {
-            Some(TrailerPoll::Ended) => {
-                self.platform.close_trailer();
+        self.follow_video();
+        let player_open = match self.platform.poll_player() {
+            poll if self.video.is_some() => {
+                self.video_polled(poll);
+                true
+            }
+            Some(PlayerPoll::Ended | PlayerPoll::Failed(_)) => {
+                self.platform.close_player();
                 self.ui.set_trailer(None);
                 true
             }
-            Some(TrailerPoll::Playing(status)) => {
+            Some(PlayerPoll::Playing(status)) => {
                 self.ui.set_trailer(Some(status));
                 true
             }
@@ -360,9 +425,13 @@ impl AppShell {
             size: self.ui.instance().map(|i| i.window().size()).map(|s| (s.width, s.height)),
             playing: self.core.game_running(),
             waiting: self.ui.waiting_for_art(),
-            trailer_open,
             clock: self.platform.local_time(),
         };
+        if player_open && let Err(error) = self.ui.show_player() {
+            tracing::error!(%error, "the player's status didn't show");
+        }
+        // A download's progress shows now, unless the player covers the screens.
+        let progressed = !player_open && std::mem::take(&mut self.progressed);
         // The Marah Launcher session reads "log out" when Marah Launcher ends, and ends too instead of starting
         // it again.
         if self.log_out == LogOutStep::Closing && self.core.log_out_ready() {
@@ -383,7 +452,7 @@ impl AppShell {
         if let Some(clock) = done.clock {
             self.ui.set_clock(clock);
         }
-        if done.render {
+        if done.render || progressed {
             self.render_logged();
         }
     }
@@ -410,6 +479,7 @@ impl AppShell {
         let started = Instant::now();
         let start = self.clock.now();
         self.rendered += 1;
+        self.follow_video();
         let shown = show(&mut self.ui);
         self.load_wanted();
         let end = self.clock.now();
@@ -506,21 +576,164 @@ impl AppShell {
     fn trailer(&mut self, request: TrailerRequest) -> Result<(), ThemeError> {
         match request {
             TrailerRequest::Play(url) => match self.platform.play_trailer(&url) {
-                Ok(()) => self.ui.set_trailer(Some(TrailerStatus { loading: true, ..TrailerStatus::default() })),
+                Ok(()) => self.ui.set_trailer(Some(PlayerStatus { loading: true, ..PlayerStatus::default() })),
                 Err(error) => {
                     tracing::warn!(%error, "the trailer didn't open in the window");
                     self.platform.open_url(&url);
                     self.core.report(format!("The trailer opened in your browser: {error}"));
                 }
             },
-            TrailerRequest::TogglePause => self.platform.pause_trailer(),
-            TrailerRequest::Seek(seconds) => self.platform.seek_trailer(seconds),
+            TrailerRequest::TogglePause => self.platform.pause_player(),
+            TrailerRequest::Seek(seconds) => self.platform.seek_player(seconds),
             TrailerRequest::Close => {
-                self.platform.close_trailer();
+                self.platform.close_player();
                 self.ui.set_trailer(None);
             }
         }
         self.render()
+    }
+
+    /// Plays the video the core names, when it is a play the shell didn't carry out yet; closes
+    /// the video when the core names none. A video that can't play in the window opens in the
+    /// system's player, and the player is told why.
+    fn follow_video(&mut self) {
+        match self.core.video_playing() {
+            Some(wanted) if wanted.serial > self.video_serial => {
+                self.video_serial = wanted.serial;
+                if self.video.take().is_some() || self.ui.trailer().is_some() {
+                    self.platform.close_player();
+                    self.ui.set_trailer(None);
+                }
+                let opened = match &wanted.stream {
+                    Some(url) => self.platform.stream_video(url, wanted.start),
+                    None => self.platform.play_video(&wanted.file, wanted.start),
+                };
+                match opened {
+                    Ok(()) => {
+                        self.ui.set_video(Some(PlayerStatus { loading: true, ..PlayerStatus::default() }));
+                        self.video = Some(OpenVideo {
+                            id: wanted.id,
+                            file: wanted.file,
+                            streams: wanted.stream.is_some(),
+                            loaded: false,
+                            at: wanted.start,
+                            duration: 0.0,
+                            told: self.clock.now(),
+                        });
+                    }
+                    Err(error) => {
+                        self.keep_awake(false);
+                        tracing::warn!(%error, "the video didn't open in the window");
+                        // A stream lives only while the window plays it: the system's player
+                        // can't have it.
+                        if wanted.stream.is_some() {
+                            self.core.report(format!("The video can't play before it is downloaded: {error}"));
+                        } else {
+                            self.platform.open_path(&wanted.file);
+                            self.core.report(format!("The video opened in your video player: {error}"));
+                        }
+                        self.tell_core(launcher_core::MediaCmd::Stop { item: wanted.id, seconds: None });
+                    }
+                }
+            }
+            None => {
+                self.close_video();
+                // The status left to show the next video of a group loading.
+                self.ui.set_video(None);
+            }
+            _ => {}
+        }
+    }
+
+    /// What the player says of the video playing. Its place goes to the core every
+    /// [`VIDEO_PROGRESS_EVERY`] once the file loaded; at its end the core plays the next one.
+    /// A file that fails before it loads opens in the system's player.
+    fn video_polled(&mut self, poll: Option<PlayerPoll>) {
+        let now = self.clock.now();
+        let Some(video) = self.video.as_mut() else { return };
+        let status = match poll {
+            Some(PlayerPoll::Playing(status)) => status,
+            Some(PlayerPoll::Ended) => {
+                let Some(video) = self.close_video() else { return };
+                // The next video of its group may follow: it loads, with no pause sign before.
+                self.ui.set_video(Some(PlayerStatus { loading: true, ..PlayerStatus::default() }));
+                return self.tell_core(launcher_core::MediaCmd::Ended(video.id));
+            }
+            failed => {
+                let error = match failed {
+                    Some(PlayerPoll::Failed(error)) => error,
+                    _ => "the player closed".to_owned(),
+                };
+                tracing::warn!(%error, "the video stopped");
+                let Some(video) = self.close_video() else { return };
+                if video.loaded || video.streams {
+                    self.core.report(format!("The video stopped: {error}"));
+                } else {
+                    self.platform.open_path(&video.file);
+                    self.core.report(format!("The video opened in your video player: {error}"));
+                }
+                return self.tell_core(video.stop());
+            }
+        };
+        video.loaded |= !status.loading && status.duration > 0.0;
+        let progress = video.loaded && now.saturating_duration_since(video.told) >= VIDEO_PROGRESS_EVERY;
+        if video.loaded {
+            (video.at, video.duration) = (status.position, status.duration);
+        }
+        let command = progress.then(|| {
+            video.told = now;
+            launcher_core::MediaCmd::Progress { item: video.id.clone(), seconds: video.at, duration: video.duration }
+        });
+        self.keep_awake(status.playing && !status.loading);
+        self.ui.set_video(Some(status));
+        if let Some(command) = command {
+            self.tell_core(command);
+        }
+    }
+
+    /// The video player's requests. Close keeps where the video stopped.
+    fn video(&mut self, request: VideoRequest) -> Result<(), ThemeError> {
+        match request {
+            VideoRequest::TogglePause => self.platform.pause_player(),
+            VideoRequest::Seek(seconds) => self.platform.seek_player(seconds),
+            VideoRequest::Volume(step) => self.platform.add_volume(step),
+            VideoRequest::Track(kind) => self.platform.next_track(kind),
+            VideoRequest::Close => match self.close_video() {
+                Some(video) => self.tell_core(video.stop()),
+                // The core still names a video the shell let go: it stops it, so the player closes.
+                None => {
+                    if let Some(playing) = self.core.video_playing() {
+                        self.tell_core(launcher_core::MediaCmd::Stop { item: playing.id, seconds: None });
+                    }
+                }
+            },
+        }
+        self.render()
+    }
+
+    /// Closes the video playing in the window, and returns it; `None` when none plays.
+    fn close_video(&mut self) -> Option<OpenVideo> {
+        let video = self.video.take()?;
+        self.platform.close_player();
+        self.keep_awake(false);
+        self.ui.set_video(None);
+        Some(video)
+    }
+
+    /// Keeps the screen awake while `on`; the platform hears only of a change.
+    fn keep_awake(&mut self, on: bool) {
+        if self.awake != on {
+            self.awake = on;
+            self.platform.keep_awake(on);
+        }
+    }
+
+    /// Runs a command of the videos on the core, off the UI thread.
+    fn tell_core(&self, command: launcher_core::MediaCmd) {
+        let core = self.core.clone();
+        self.platform.spawn(Box::pin(async move {
+            core.dispatch(launcher_core::Command::Media(command)).await.map_err(|e| e.to_string())
+        }));
     }
 
     /// The monitors' names, and the launcher's window moved to the one the player chose. The
@@ -674,8 +887,6 @@ struct Tick {
     playing: bool,
     /// The boot screen waits for Home's art.
     waiting: bool,
-    /// A trailer is open.
-    trailer_open: bool,
     /// The local time, as the clock shows it.
     clock: String,
 }
@@ -732,7 +943,7 @@ impl TickPolicy {
                 false
             }
         };
-        done.render = resized || done.clock.is_some() || tick.waiting || tick.trailer_open || playing;
+        done.render = resized || done.clock.is_some() || tick.waiting || playing;
         done
     }
 
@@ -832,14 +1043,7 @@ mod tests {
     }
 
     fn tick(now: Instant) -> Tick {
-        Tick {
-            now,
-            size: Some((1280, 800)),
-            playing: false,
-            waiting: false,
-            trailer_open: false,
-            clock: "9:38 PM".into(),
-        }
+        Tick { now, size: Some((1280, 800)), playing: false, waiting: false, clock: "9:38 PM".into() }
     }
 
     #[test]
@@ -860,7 +1064,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tick_renders_when_the_size_the_minute_the_art_or_the_trailer_change() {
+    fn the_tick_renders_when_the_size_the_minute_or_the_art_change() {
         let start = Instant::now();
         let mut policy = TickPolicy::default();
         policy.tick(tick(start));
@@ -869,7 +1073,6 @@ mod tests {
         let minute = policy.tick(Tick { clock: "9:39 PM".into(), ..tick(start) });
         assert_eq!((minute.render, minute.clock.as_deref()), (true, Some("9:39 PM")));
         assert!(policy.tick(Tick { clock: "9:39 PM".into(), waiting: true, ..tick(start) }).render);
-        assert!(policy.tick(Tick { clock: "9:39 PM".into(), trailer_open: true, ..tick(start) }).render);
     }
 
     #[test]

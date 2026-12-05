@@ -1,0 +1,205 @@
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Reveal } from "reveal.slint";
+import { Origin } from "origin.slint";
+
+// The parts of a grid of cards, the same for the games (the Library, the Catalog) and the videos
+// (the Media Catalog, the Media Library): the scroll, a card's place in it, the bar of how far
+// down the grid the screen goes, and what an empty grid says. A theme's grid view puts its own
+// cards in them.
+//
+//     flick := GridScroll {
+//         pitch: ...; rows: ...; selected-row: ...; saved: Nav.library-scroll;
+//         scrolled(y) => { Nav.library-scroll = y; }
+//         wants-more => { root.more(); }
+//         for game[i] in Games.games : cell := GridCell {
+//             index: i; columns: ...; card: ...; gap: ...; pitch: ...; span: root.width;
+//             first-row: flick.first-row; screen-rows: flick.screen-rows;
+//             if cell.near : Card { ... }
+//         }
+//     }
+
+// The scroll of a grid: up and down only. It starts where the page was left (`saved`), says each
+// new place (`scrolled`), and moves by whole rows to keep the selected row in view, so no part of
+// the row above shows under the header. A key move glides; the wheel and a drag move it at once.
+// The cards are its children, from `lead` down.
+export component GridScroll inherits Flickable {
+    // The height of a row of cards, with the room under it.
+    in property <length> pitch;
+    in property <int> rows;
+    // The row of the card the keys are on; -1 when they are on none.
+    in property <int> selected-row: -1;
+    // Room over the first row: the cards' own Rectangle starts this far down.
+    in property <length> lead: 26 * Look.px;
+    // Room under the last row, as the grid had it: it counts the lead.
+    in property <length> trail: 140 * Look.px;
+    // Where the page was left, as a `viewport-y`: the grid starts there.
+    in property <length> saved;
+    // Each time it goes up by one, the grid moves to `saved` at once: the page put back a place
+    // while the grid stayed, such as the Media Library's back from a group.
+    in property <int> moves;
+    // False while the page goes: the grid neither follows the keys nor says where it is, so a
+    // key state reset as the next screen opens doesn't overwrite the place it was left at.
+    in property <bool> live: true;
+    // The grid moved to `viewport-y`, for the page to keep.
+    callback scrolled(length);
+    // Near the end of the cards shown: the page loads its next page, if it has one.
+    callback wants-more();
+    // The rows on screen: a card far from them needn't be built.
+    out property <int> first-row: Math.max(0, Math.floor(-root.viewport-y / root.pitch));
+    out property <int> screen-rows: Math.ceil(root.height / root.pitch) + 1;
+    out property <bool> near-end: root.viewport-height + root.viewport-y - root.height < 2 * root.height;
+    viewport-width: self.width;
+    viewport-height: root.rows * root.pitch + root.trail;
+    // A key move glides; the wheel and a drag set the place at once, without this. The place a
+    // new grid starts at doesn't glide.
+    animate viewport-y { duration: root.placed ? Look.timed(Tokens.motion-normal) : 0ms; easing: ease-out-quart; }
+    property <bool> placed;
+    init => { root.place(); }
+    changed moves => { root.place(); }
+    // To `saved`, with no glide.
+    function place() {
+        root.placed = false;
+        // Within the grid as it is now: it may have got shorter meanwhile.
+        let saved = Math.min(0, Math.max(root.saved, root.height - root.viewport-height));
+        root.viewport-y = saved;
+        root.aim = -saved;
+        root.keyed = saved != 0;
+        root.placed = true;
+        root.keep-origin();
+    }
+    changed viewport-y => { if (root.live) { root.scrolled(self.viewport-y); } }
+    // Where the last key move scrolls to, while no wheel or drag moved the grid after it: the
+    // next key move counts from there, not from the middle of the glide.
+    property <length> aim;
+    property <bool> keyed;
+    flicked => { self.keyed = false; }
+    changed near-end => { if (self.near-end) { root.wants-more(); } }
+
+    // The focused card's place on screen, kept in `Origin` while `keeps-origin` is on: a Hub's
+    // cover grows from it when the keys open the card. The cards are laid out as `GridCell`
+    // lays them: `columns` to a row, `card` wide with `gap` between, the first `start` from
+    // the start side of a row `span` wide.
+    in property <bool> keeps-origin;
+    in property <int> origin-index;
+    in property <int> columns: 1;
+    in property <length> card;
+    in property <length> gap;
+    in property <length> start: 96 * Look.px;
+    in property <length> span: self.width;
+    property <length> origin-lx: root.start + Math.mod(root.origin-index, root.columns) * (root.card + root.gap);
+    property <length> card-x: root.absolute-position.x
+        + (Look.rtl ? root.span - root.origin-lx - root.card : root.origin-lx);
+    property <length> card-y: root.absolute-position.y + root.viewport-y + root.lead
+        + Math.floor(root.origin-index / root.columns) * root.pitch;
+    changed card-x => { root.keep-origin(); }
+    changed card-y => { root.keep-origin(); }
+    changed keeps-origin => { root.keep-origin(); }
+    function keep-origin() {
+        if (root.keeps-origin) {
+            Origin.card-x = root.card-x;
+            Origin.card-y = root.card-y;
+            Origin.card-width = root.card;
+            Origin.card-height = root.card * 1.5;
+        }
+    }
+    // The grid scrolls only when the selected row leaves the view, and by whole rows.
+    changed selected-row => {
+        if (self.selected-row < 0 || !root.live) { return; }
+        if (self.selected-row >= self.rows - 2) { root.wants-more(); }
+        let shown = self.keyed ? self.aim : -self.viewport-y;
+        let top = self.selected-row * self.pitch;
+        let low = self.lead + top + self.pitch - self.height;
+        let snapped = Math.ceil(low / self.pitch) * self.pitch;
+        let wanted = top < shown ? top : low <= shown ? shown : snapped <= top ? snapped : top;
+        let target = Math.max(0, Math.min(wanted, self.viewport-height - self.height));
+        if (target != shown) {
+            self.aim = target;
+            self.keyed = true;
+            self.viewport-y = -target;
+        }
+    }
+}
+
+// A card's place in a grid: its column and row from its `index`, mirrored right to left. The
+// cards come in as a wave, row by row and across each row, after their first frame, over the
+// first four rows. The wave is here, not in the card: a theme's own Card keeps the contract's
+// interface, and the card's own animations carry the wave.
+export component GridCell inherits Rectangle {
+    in property <int> index;
+    in property <int> columns: 1;
+    // A card's width, the room between two, and a row's height.
+    in property <length> card;
+    in property <length> gap;
+    in property <length> pitch;
+    // Where the first column starts, from the start side, and the width it is mirrored in.
+    in property <length> start: 96 * Look.px;
+    in property <length> span;
+    // The rows on screen, from the `GridScroll`.
+    in property <int> first-row;
+    in property <int> screen-rows;
+    out property <int> line: Math.floor(root.index / root.columns);
+    out property <int> column: Math.mod(root.index, root.columns);
+    // Only the rows on screen and a screen around them build their card: a long grid keeps its
+    // places, but not hundreds of cards to lay out and draw.
+    out property <bool> near: root.line >= root.first-row - root.screen-rows
+        && root.line < root.first-row + 2 * root.screen-rows;
+    // A click opens the card here: the Hub's cover grows from its place.
+    public function grow-from() {
+        Origin.from = "grid";
+        Origin.x = root.absolute-position.x;
+        Origin.y = root.absolute-position.y;
+        Origin.width = root.card;
+        Origin.height = root.card * 1.5;
+    }
+    card-in := Reveal { }
+    property <length> lx: root.start + root.column * (root.card + root.gap);
+    property <duration> wave: root.line < 4 ? Look.timed((root.line * 70 + root.column * 30) * 1ms) : 0ms;
+    x: Look.rtl ? root.span - root.lx - root.card : root.lx;
+    y: root.line * root.pitch + (card-in.in-view ? 0 : 30 * Look.px);
+    width: root.card;
+    height: root.pitch;
+    opacity: card-in.in-view ? 1 : 0;
+    animate y { duration: Look.timed(Tokens.motion-slow); delay: root.wave; easing: ease-out-expo; }
+    animate opacity { duration: Look.timed(Tokens.motion-normal); delay: root.wave; easing: ease-out-quad; }
+}
+
+// How far down all the grid's cards the screen goes: against every card the search and filters
+// leave (`all-height`), not only the pages loaded, so it doesn't jump back as a page comes in.
+// Only for a grid longer than the screen.
+export component GridProgress inherits Rectangle {
+    // The height of all the rows, and of the part of the grid on screen.
+    in property <length> all-height;
+    in property <length> view-height;
+    // The grid's `viewport-y`.
+    in property <length> scroll;
+    out property <float> progress: Math.min(1, (root.view-height - root.scroll) / Math.max(1px, root.all-height));
+    height: 3 * Look.px;
+    if root.all-height > root.view-height : Rectangle {
+        border-radius: self.height / 2;
+        background: Look.fill;
+        accessible-role: progress-indicator;
+        accessible-label: "grid-progress";
+        accessible-value: Math.round(root.progress * 100) + "%";
+        Rectangle {
+            x: Look.rtl ? parent.width - self.width : 0;
+            width: parent.width * root.progress;
+            border-radius: parent.border-radius;
+            background: Tokens.color-accent;
+            animate width { duration: Look.timed(Tokens.motion-fast); }
+        }
+    }
+}
+
+// What a grid with no card says: still loading, no match, or nothing yet. The page places it.
+export component GridEmpty inherits Text {
+    // For tests and screen readers.
+    in property <string> label;
+    horizontal-alignment: center;
+    font-size: 24 * Look.px;
+    color: Look.text3;
+    wrap: word-wrap;
+    accessible-role: text;
+    accessible-label: root.label;
+    accessible-value: self.text;
+}

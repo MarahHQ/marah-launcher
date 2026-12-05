@@ -58,6 +58,9 @@ pub const KIT: &[(&str, &str)] = &[
     ("game-settings.slint", include_str!("../kit/game-settings.slint")),
     ("game-stage.slint", include_str!("../kit/game-stage.slint")),
     ("games.slint", include_str!("../kit/games.slint")),
+    ("grid-bar.slint", include_str!("../kit/grid-bar.slint")),
+    ("grid.slint", include_str!("../kit/grid.slint")),
+    ("hub-frame.slint", include_str!("../kit/hub-frame.slint")),
     ("icon.slint", include_str!("../kit/icon.slint")),
     ("install-os.slint", include_str!("../kit/install-os.slint")),
     ("install-prompt.slint", include_str!("../kit/install-prompt.slint")),
@@ -66,9 +69,15 @@ pub const KIT: &[(&str, &str)] = &[
     ("list-item.slint", include_str!("../kit/list-item.slint")),
     ("loading.slint", include_str!("../kit/loading.slint")),
     ("look.slint", include_str!("../kit/look.slint")),
+    ("media-catalog.slint", include_str!("../kit/media-catalog.slint")),
+    ("media-find.slint", include_str!("../kit/media-find.slint")),
+    ("media-hub.slint", include_str!("../kit/media-hub.slint")),
+    ("media-library.slint", include_str!("../kit/media-library.slint")),
     ("motion.slint", include_str!("../kit/motion.slint")),
     ("notices.slint", include_str!("../kit/notices.slint")),
     ("origin.slint", include_str!("../kit/origin.slint")),
+    ("pick-list.slint", include_str!("../kit/pick-list.slint")),
+    ("plugin-dialog.slint", include_str!("../kit/plugin-dialog.slint")),
     ("plugin-list.slint", include_str!("../kit/plugin-list.slint")),
     ("plugin.slint", include_str!("../kit/plugin.slint")),
     ("pop.slint", include_str!("../kit/pop.slint")),
@@ -94,6 +103,7 @@ pub const KIT: &[(&str, &str)] = &[
     ("system-panel.slint", include_str!("../kit/system-panel.slint")),
     ("trailer-player.slint", include_str!("../kit/trailer-player.slint")),
     ("tray.slint", include_str!("../kit/tray.slint")),
+    ("video-player.slint", include_str!("../kit/video-player.slint")),
     ("widgets.slint", include_str!("../kit/widgets.slint")),
 ];
 
@@ -117,6 +127,9 @@ impl ScreenId {
             Self::Themes => "ThemesScreen",
             Self::Plugin => "PluginScreen",
             Self::GameSettings => "GameSettingsScreen",
+            Self::MediaCatalog => "MediaCatalogScreen",
+            Self::MediaLibrary => "MediaLibraryScreen",
+            Self::MediaHub => "MediaHubScreen",
         }
     }
 }

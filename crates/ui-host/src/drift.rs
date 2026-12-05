@@ -16,7 +16,7 @@ use crate::bind::{self, CardModels, ImageSource};
 use crate::{Crop, ImageSize};
 
 /// The `Vm` properties that change on events, set one by one, not with the view.
-const SET_ON_EVENTS: [&str; 4] = ["art-ready", "trailer-frame", "pad-key", "power-menu"];
+const SET_ON_EVENTS: [&str; 5] = ["art-ready", "trailer-frame", "video-frame", "pad-key", "power-menu"];
 
 /// The contract as the test reads it: each struct's fields, and each `Vm` property, with their
 /// types as written.
@@ -147,7 +147,6 @@ fn card() -> GameCardVm {
         platform: "PS4".into(),
         system: GameSystemVm { name: s(), color: Some([1, 2, 3]) },
         cover: Some(image()),
-        selected: true,
         badges: vec![slot()],
         release_year: Some(2024),
         rating: Some(4.0),
@@ -166,6 +165,47 @@ fn card() -> GameCardVm {
 
 fn filter() -> FilterVm {
     FilterVm { id: s(), label: s(), count: 1, on: true }
+}
+
+fn video_card() -> VideoCardVm {
+    VideoCardVm {
+        id: s(),
+        plugin: s(),
+        title: s(),
+        title_rtl: true,
+        caption: s(),
+        source: s(),
+        via: s(),
+        posted: s(),
+        length: s(),
+        size: s(),
+        quality: s(),
+        thumbnail: Some(image()),
+        link: s(),
+        downloadable: true,
+        saved: true,
+        downloading: false,
+    }
+}
+
+fn library_card() -> LibraryCardVm {
+    LibraryCardVm {
+        id: s(),
+        kind: s(),
+        title: s(),
+        title_rtl: true,
+        detail: s(),
+        length: s(),
+        size: s(),
+        quality: s(),
+        cover: Some(image()),
+        background: Some(image()),
+        favorite: true,
+        group: s(),
+        count: 1,
+        progress: 0.5,
+        resume: s(),
+    }
 }
 
 fn library() -> LibraryVm {
@@ -192,6 +232,8 @@ fn field() -> FieldVm {
         value: s(),
         choices: vec![s()],
         choice_labels: vec![s()],
+        items: vec![s()],
+        secret: true,
     }
 }
 
@@ -360,6 +402,7 @@ fn detail() -> GameDetailVm {
 fn full_view() -> AppView {
     AppView {
         screen: ScreenId::Home,
+        base: ScreenId::Home,
         nav_direction: s(),
         game: Some(s()),
         can_go_back: true,
@@ -367,7 +410,7 @@ fn full_view() -> AppView {
             games: vec![card()],
             selected: Some(0),
             loading: true,
-            groups: vec![GroupVm { platform: s(), games: vec![card()], selected: None }],
+            groups: vec![GroupVm { platform: s(), count: 1 }],
             library: library(),
         },
         detail: Some(detail()),
@@ -381,6 +424,64 @@ fn full_view() -> AppView {
             loading: true,
             actions: vec![slot()],
             status: vec![slot()],
+        },
+        media: MediaVm {
+            media_available: true,
+            video_loaded: true,
+            video_sources: vec![VideoSourceVm { id: s(), title: s(), count: 1, problem: s(), loading: true }],
+            video_filter: s(),
+            video_chip: 1,
+            video_cards: vec![video_card()],
+            video_total: 1,
+            video_more: true,
+            video_query: s(),
+            video_sort: s(),
+            video_qualities: vec![filter()],
+            video_matches: vec![s()],
+            media_actions: vec![slot()],
+            media_status: vec![slot()],
+            media_recent: vec![s()],
+            library_loaded: true,
+            library_filter: s(),
+            library_shows: vec![filter()],
+            library_query: s(),
+            library_sort: s(),
+            library_qualities: vec![filter()],
+            library_matches: vec![s()],
+            library_group: s(),
+            library_group_id: s(),
+            library_groups: vec![LibraryGroupVm { id: s(), title: s() }],
+            library_cards: vec![library_card()],
+            video_playing: VideoPlayingVm {
+                id: s(),
+                file: s(),
+                title: s(),
+                start: 1.0,
+                serial: 1,
+                next: s(),
+                plugin: s(),
+                video: s(),
+                save: s(),
+                progress: 0.5,
+            },
+            media_hub: MediaHubVm {
+                kind: s(),
+                title: s(),
+                title_rtl: true,
+                caption: s(),
+                caption_rtl: true,
+                channel: s(),
+                posted: s(),
+                length: s(),
+                size: s(),
+                quality: s(),
+                cover: Some(image()),
+                background: Some(image()),
+                link: s(),
+                card: library_card(),
+                video: video_card(),
+                place: 1,
+            },
         },
         downloads: DownloadsVm {
             jobs: vec![DownloadVm {
@@ -396,6 +497,12 @@ fn full_view() -> AppView {
                 can_pause: true,
                 can_resume: true,
                 can_cancel: true,
+                rate: 1,
+                waiting_vpn: true,
+                from: s(),
+                state_text: s(),
+                detail: s(),
+                actions: vec![s()],
             }],
             torrents: vec![TorrentVm {
                 files: vec![s()],
@@ -435,6 +542,12 @@ fn full_view() -> AppView {
             folders: vec![folder()],
             folders_after: 0,
             current: true,
+            dialog: Some(DialogVm {
+                qr: vec![true],
+                qr_size: 1,
+                buttons: vec![DialogButtonVm::default()],
+                ..DialogVm::default()
+            }),
         }),
         running: Some(RunningVm {
             session: 1,
@@ -546,18 +659,32 @@ fn host_view(monitors: &[String]) -> bind::HostVm<'_> {
         pad_name: "pad",
         monitors,
         monitor: s(),
-        has_trailer: true,
-        trailer: bind::TrailerVm::default(),
     }
 }
 
-/// Every `Vm` property of a full view, and of the host.
+fn player_view() -> bind::PlayerVm {
+    bind::PlayerVm { has_trailer: true, ..bind::PlayerVm::default() }
+}
+
+/// Every `Vm` property of a full view, of the host and of the players.
 fn all_values() -> Vec<(String, Value)> {
     let view = full_view();
     let monitors = vec![s()];
-    let mut values = bind::vm_values(&view, &NoImages, &CardModels::default()).unwrap();
+    let mut values = bind::vm_values(&view, &NoImages, &CardModels::default(), None, &[]).unwrap();
     values.extend(bind::host_values(&host_view(&monitors), &NoImages).unwrap());
+    values.extend(bind::player_values(&player_view(), &NoImages).unwrap());
     values
+}
+
+/// The fields a render leaves out when the core kept them ([`bind::same_fields`]) are top-level
+/// fields of the view: a renamed one would bind every time again.
+#[test]
+fn the_fields_a_kept_part_leaves_out_are_the_view_s_own() {
+    let serde_json::Value::Object(top) = serde_json::to_value(full_view()).unwrap() else { panic!("not an object") };
+    let all = launcher_core::Standing { game_lists: true, media: true };
+    for name in bind::same_fields(all) {
+        assert!(top.contains_key(name), "{name} is no top-level field of the view");
+    }
 }
 
 #[test]

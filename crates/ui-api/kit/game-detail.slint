@@ -4,14 +4,14 @@ import { Tokens } from "../tokens.slint";
 import { Look } from "look.slint";
 import { Reveal } from "reveal.slint";
 import { GameMenu } from "game-menu.slint";
-import { Origin } from "origin.slint";
 import { Viewer } from "shot-viewer.slint";
 import { Trailers } from "trailer-player.slint";
 import { Button } from "button.slint";
 import { Icon } from "icon.slint";
 import { SlotActions } from "slot-actions.slint";
 import { SlotSections } from "slot-sections.slint";
-import { BackButton, Chip, Cover, Kicker, Pill, Shimmer } from "widgets.slint";
+import { Chip, Fact, Kicker, Pill, Shimmer } from "widgets.slint";
+import { HubFrame } from "hub-frame.slint";
 import { Editor, Prefs, Row, Value } from "settings-rows.slint";
 import { Brand } from "../brand.slint";
 
@@ -245,26 +245,6 @@ export global Hub {
             return true;
         }
         false
-    }
-}
-
-// A fact about the game: a small-caps key over its value.
-component Fact inherits Rectangle {
-    in property <string> key;
-    in property <string> value;
-    in property <color> tint: Tokens.color-text;
-    height: 92 * Look.px;
-    border-radius: 16 * Look.px;
-    background: Tokens.color-panel.with-alpha(0.722);
-    border-width: 1px;
-    border-color: Look.line;
-    VerticalLayout {
-        padding-left: 22 * Look.px;
-        padding-right: 16 * Look.px;
-        alignment: center;
-        spacing: 6 * Look.px;
-        Text { text: root.key; font-size: 15 * Look.px; font-weight: 600; letter-spacing: 1.5 * Look.px; color: Look.text3; overflow: elide; horizontal-alignment: Look.rtl ? right : left; }
-        Text { text: root.value; font-size: 21 * Look.px; font-weight: 500; color: root.tint; overflow: elide; horizontal-alignment: Look.rtl ? right : left; }
     }
 }
 
@@ -734,47 +714,15 @@ component DownloadSheet inherits Rectangle {
 export component GameDetailPage inherits Rectangle {
     // False while it goes: Back, or another screen opened. It fades out as it came in.
     in property <bool> open: true;
-    // After its first frame the cover grows into place, or fades in, and the column rises in
-    // a moment later.
-    cover-in := Reveal { open: root.open; }
-    column-in := Reveal { open: root.open; delay: Look.timed(60ms); }
-    // The Game Hub opens out of the card the player was on (`Origin`): its cover grows from the
-    // card's place and size into its own, and its column comes in after it. When the card's
-    // place isn't known, the cover fades in at its own place.
-    property <string> from;
-    property <length> from-x;
-    property <length> from-y;
-    property <length> from-width;
-    property <length> from-height;
-    init => {
-        self.from = Origin.from;
-        if (Origin.from == "row") {
-            // Home's selected tile.
-            self.from-x = Look.rtl ? root.width - 96 * Look.px - 172 * Look.px : 96 * Look.px;
-            self.from-y = 128 * Look.px;
-            self.from-width = 172 * Look.px;
-            self.from-height = 172 * Look.px;
-        } else if (Origin.from == "grid") {
-            self.from-x = Origin.x - root.absolute-position.x;
-            self.from-y = Origin.y - root.absolute-position.y;
-            self.from-width = Origin.width;
-            self.from-height = Origin.height;
-        }
-        Origin.from = "";
-    }
-    property <bool> grows: root.from != "";
     // "PS5 · KONAMI · 2024 · Europe": the line over the title.
     property <string> meta: Vm.detail.platform
         + (Vm.detail.developer != "" ? " · " + Vm.detail.developer.to-uppercase() : "")
         + (Vm.detail.year != "" ? " · " + Vm.detail.year : "")
         + (Vm.detail.region != "" ? " · " + Vm.detail.region : "");
-    property <length> cover-x: Look.rtl ? root.width - 96 * Look.px - 380 * Look.px : 96 * Look.px;
-    property <length> col-w: Math.min(1060 * Look.px, root.width - 540 * Look.px - 96 * Look.px);
+    property <length> col-w: frame.col-w;
     // The screenshots row's place in the column, and where the reading below it starts.
     property <length> shots-y;
     property <length> read-y;
-    property <int> reading: Hub.reading;
-    changed reading => { root.read(); }
     // The Hide pill: a game on several consoles asks, in the game's menu, which versions to hide.
     function hide() {
         if (Vm.detail.versions.length > 0 && !Vm.detail.hidden) {
@@ -782,14 +730,6 @@ export component GameDetailPage inherits Rectangle {
         } else {
             Commands.hide-game(Vm.detail.key, !Vm.detail.hidden);
         }
-    }
-    // A step of reading: about 360 px further down the page from where the reading starts.
-    function read() {
-        if (Hub.reading < 0) { return; }
-        let end = flick.viewport-height - flick.height;
-        let want = root.read-y - 200 * Look.px + Hub.reading * 360 * Look.px;
-        Hub.read-end = want >= end;
-        flick.viewport-y = -Math.max(0, Math.min(want, end));
     }
     property <TextHorizontalAlignment> align: Look.rtl ? right : left;
     // The player's own result when there is one, as YOUR RESULT.
@@ -801,496 +741,445 @@ export component GameDetailPage inherits Rectangle {
         : Vm.detail.has-compat && Vm.detail.compat.tested != "" ? "COMPATIBILITY · " + Vm.detail.compat.tested.to-uppercase()
         : "COMPATIBILITY";
 
-    // Dark enough behind the column for long descriptions over busy art.
-    if !Look.rtl : Rectangle { background: @linear-gradient(90deg, Tokens.color-bg.with-alpha(0.969) 0%, Tokens.color-bg.with-alpha(0.91) 50%, Tokens.color-bg.with-alpha(0.651) 72%, Tokens.color-bg.with-alpha(0.251) 100%); }
-    if Look.rtl : Rectangle { background: @linear-gradient(270deg, Tokens.color-bg.with-alpha(0.969) 0%, Tokens.color-bg.with-alpha(0.91) 50%, Tokens.color-bg.with-alpha(0.651) 72%, Tokens.color-bg.with-alpha(0.251) 100%); }
-    Rectangle { background: @linear-gradient(0deg, Tokens.color-bg.with-alpha(0.902) 0%, Tokens.color-bg.with-alpha(0) 50%); }
-
-    Rectangle {
-        // From the card it was, when it grows: `move` takes it from there to its place.
-        property <float> at: root.grows ? cover-in.move : 1;
-        x: root.from-x + (root.cover-x - root.from-x) * self.at;
-        y: root.from-y + (130 * Look.px - root.from-y) * self.at;
-        width: root.from-width + (380 * Look.px - root.from-width) * self.at;
-        height: root.from-height + (570 * Look.px - root.from-height) * self.at;
-        opacity: root.grows ? 1 : cover-in.fade;
-        accessible-role: image;
-        accessible-label: "hub-cover";
-        accessible-value: root.grows ? "grows" : "fades";
-        drop-shadow-blur: 40 * Look.px;
-        drop-shadow-color: Tokens.color-shade.with-alpha(0.6);
-        border-radius: 20 * Look.px;
-        Cover {
-            radius: 20 * Look.px;
-            source: Vm.detail.cover;
-            title: Vm.detail.title;
-            system-color: Vm.detail.system-color;
-            name-size: 40 * Look.px;
-        }
+    // Scrolls the column so the part at `y` (on screen), `h` high, is in view.
+    function reveal(y: length, h: length) { frame.reveal(y, h); }
+    // Up from the releases to the buttons: back to the top.
+    property <int> release: Hub.release;
+    changed release => { if (self.release < 0 && !Hub.details) { frame.scroll = 0; } }
+    // The screenshots in view while the keys are on them.
+    property <bool> on-shots: Hub.shots;
+    changed on-shots => {
+        // On to the reading below: that scrolls the page itself.
+        if (!self.on-shots && Hub.reading >= 0) { return; }
+        // The row near the top, as far as the column goes.
+        frame.scroll = self.on-shots ? Math.min(0, Math.max(frame.view-height - frame.page-height, 120 * Look.px - root.shots-y)) : 0;
     }
 
-    // Scrolls the page so the part at `y` (on screen), `h` high, is in view, as Settings does.
-    function reveal(y: length, h: length) {
-        let top = y - flick.absolute-position.y;
-        let margin = 120 * Look.px;
-        if (top + h > flick.height - margin) {
-            flick.viewport-y = Math.max(flick.height - flick.viewport-height, flick.viewport-y - (top + h - flick.height + margin));
-        } else if (top < margin) {
-            flick.viewport-y = Math.min(0, flick.viewport-y + (margin - top));
+    frame := HubFrame {
+        open: root.open;
+        cover: Vm.detail.cover;
+        title: Vm.detail.title;
+        system-color: Vm.detail.system-color;
+        reading: Hub.reading;
+        read-y: root.read-y;
+        read-ended(end) => { Hub.read-end = end; }
+
+        Kicker {
+            alignment: Look.rtl ? end : start;
+            accent: Vm.detail.running ? "● PLAYING " + Vm.running.elapsed : "";
+            text: root.meta;
         }
-    }
-
-    flick := Flickable {
-        // Up from the releases to the buttons: back to the top.
-        property <int> release: Hub.release;
-        changed release => { if (self.release < 0 && !Hub.details) { self.viewport-y = 0; } }
-        // The screenshots in view while the keys are on them.
-        property <bool> on-shots: Hub.shots;
-        changed on-shots => {
-            // On to the reading below: that scrolls the page itself.
-            if (!self.on-shots && Hub.reading >= 0) { return; }
-            // The row near the top, as far as the column goes.
-            self.viewport-y = self.on-shots ? Math.min(0, Math.max(self.height - self.viewport-height, 120 * Look.px - root.shots-y)) : 0;
+        Rectangle { height: 16 * Look.px; }
+        if Vm.detail.has-logo : Image {
+            source: Vm.detail.logo;
+            height: 210 * Look.px;
+            image-fit: contain;
+            horizontal-alignment: Look.rtl ? right : left;
+            accessible-role: text;
+            accessible-label: "hub-title";
+            accessible-value: Vm.detail.title;
         }
-        animate viewport-y { duration: Tokens.motion-normal; easing: ease-out-quad; }
-
-        // Up and down only: nothing drags sideways.
-
-        viewport-width: self.width;
-        property <length> gutter: 40 * Look.px;
-        x: Look.rtl ? 60 * Look.px : 540 * Look.px - self.gutter;
-        width: root.width - 540 * Look.px - 60 * Look.px + self.gutter;
-        viewport-height: col.preferred-height + 200 * Look.px;
-        col := VerticalLayout {
-            x: Look.rtl ? parent.width - self.width - parent.gutter : parent.gutter;
-            y: (1 - column-in.move) * 24 * Look.px;
-            width: root.col-w;
-            height: self.preferred-height;
-            padding-top: 130 * Look.px;
-            spacing: 0;
-            opacity: column-in.fade;
-
-            Kicker {
-                alignment: Look.rtl ? end : start;
-                accent: Vm.detail.running ? "● PLAYING " + Vm.running.elapsed : "";
-                text: root.meta;
-            }
-            Rectangle { height: 16 * Look.px; }
-            if Vm.detail.has-logo : Image {
-                source: Vm.detail.logo;
-                height: 210 * Look.px;
-                image-fit: contain;
-                horizontal-alignment: Look.rtl ? right : left;
+        if !Vm.detail.has-logo : Text {
+            text: Vm.detail.title;
+            font-size: 72 * Look.px;
+            font-weight: 700;
+            color: Tokens.color-text;
+            wrap: word-wrap;
+            horizontal-alignment: root.align;
+        }
+        Rectangle { height: 22 * Look.px; }
+        HorizontalLayout {
+            spacing: 10 * Look.px;
+            alignment: Look.rtl ? end : start;
+            // The chips: the plugin's badges, the rating, the age rating, the genres. Its size
+            // is a fact card below.
+            for badge in Vm.detail.badges : Chip {
+                text: badge.text;
+                dot: badge.tone == "neutral" ? transparent : Look.tone(badge.tone);
                 accessible-role: text;
-                accessible-label: "hub-title";
-                accessible-value: Vm.detail.title;
+                accessible-label: badge.label;
+                accessible-value: badge.text;
             }
-            if !Vm.detail.has-logo : Text {
-                text: Vm.detail.title;
-                font-size: 72 * Look.px;
-                font-weight: 700;
-                color: Tokens.color-text;
-                wrap: word-wrap;
+            if Vm.detail.rating > 0 : Chip { text: Vm.detail.rating-text; stars: Vm.detail.rating; }
+            if Vm.detail.age-rating != "" : Chip { text: Vm.detail.age-rating; }
+            if Vm.detail.age-rating == "" && Vm.detail.age != "" : Chip { text: "Ages " + Vm.detail.age; }
+            for genre in Vm.detail.genres : Chip { text: genre; }
+        }
+        Rectangle { height: 30 * Look.px; }
+        HorizontalLayout {
+            spacing: 16 * Look.px;
+            alignment: Look.rtl ? end : start;
+            height: 76 * Look.px;
+            padding-top: 4 * Look.px;
+            padding-bottom: 4 * Look.px;
+            if Vm.detail.can.play : Pill {
+                text: Vm.detail.running ? "Resume" : "Play";
+                icon: "play";
+                primary: true;
+                focused: Hub.on-buttons && Hub.focus == 0;
+                dim: Hub.focus != 0;
+                clicked => {
+                    Hub.focus = 0;
+                    if (Vm.detail.running) { Commands.show-game(Vm.running.session); } else { Commands.launch(Vm.detail.key); }
+                }
+            }
+            if Vm.detail.can.play && Vm.detail.running : Pill {
+                text: "Stop";
+                icon: "stop";
+                danger: true;
+                focused: Hub.on-buttons && Hub.focus == 1;
+                accessible-role: button;
+                accessible-label: "hub-stop";
+                accessible-value: self.text;
+                clicked => { Hub.focus = 1; Commands.stop(Vm.running.session); }
+            }
+            SlotActions {
+                items: Vm.detail.actions;
+                game: Vm.detail.key;
+                focused: Hub.on-buttons ? Hub.focus - Hub.play : -1;
+            }
+            if Vm.detail.store-url != "" : Pill {
+                text: "Store";
+                icon: "web";
+                round: true;
+                focused: Hub.on-buttons && Hub.focus == Hub.buttons;
+                accessible-role: button;
+                accessible-label: "hub-store";
+                accessible-value: self.text;
+                clicked => { Hub.focus = Hub.buttons; Host.open-url(Vm.detail.store-url); }
+                pointed => { Hub.focus = Hub.buttons; }
+            }
+            if Hub.trailer : Pill {
+                text: "Trailer";
+                icon: "film";
+                round: true;
+                focused: Hub.on-buttons && Hub.focus == Hub.trailer-button;
+                accessible-role: button;
+                accessible-label: "hub-trailer";
+                accessible-value: self.text;
+                accessible-action-default => { Trailers.watch(); }
+                clicked => { Hub.focus = Hub.trailer-button; Trailers.watch(); }
+                pointed => { Hub.focus = Hub.trailer-button; }
+            }
+            // A Catalog game hides from the Catalog, or shows again. The pad's way is the
+            // game's menu (Options), so the eye is the pointer's, outside the key order. A
+            // game on several consoles opens the menu, to hide this version or every one.
+            if Vm.detail.releases.length > 0 : Pill {
+                text: Vm.detail.hidden ? "Show" : "Hide";
+                icon: Vm.detail.hidden ? "eye-off" : "eye";
+                round: true;
+                accessible-role: button;
+                accessible-label: "hub-hide";
+                accessible-value: self.text;
+                accessible-action-default => { root.hide(); }
+                clicked => { root.hide(); }
+            }
+            Pill {
+                text: "Options";
+                icon: "more";
+                round: true;
+                focused: Hub.on-buttons && Hub.focus == Hub.menu;
+                accessible-role: button;
+                accessible-label: "game-options";
+            accessible-value: self.text;
+                clicked => { Hub.focus = Hub.menu; GameMenu.show(); }
+                pointed => { Hub.focus = Hub.menu; }
+            }
+        }
+        if Vm.detail.launch-hint != "" : Text {
+            text: Vm.detail.launch-hint;
+            font-size: 19 * Look.px;
+            color: Tokens.color-text-muted;
+            wrap: word-wrap;
+            horizontal-alignment: root.align;
+        }
+        // A Catalog game on several consoles: its versions, the best for this PC first.
+        if Vm.detail.versions.length > 0 : VerticalLayout {
+            padding-top: 8 * Look.px;
+            spacing: 10 * Look.px;
+            Text {
+                text: "VERSIONS";
+                font-size: 15 * Look.px;
+                font-weight: 600;
+                letter-spacing: 1.5 * Look.px;
+                color: Look.text3;
                 horizontal-alignment: root.align;
             }
-            Rectangle { height: 22 * Look.px; }
             HorizontalLayout {
-                spacing: 10 * Look.px;
-                alignment: Look.rtl ? end : start;
-                // The chips: the plugin's badges, the rating, the age rating, the genres. Its size
-                // is a fact card below.
-                for badge in Vm.detail.badges : Chip {
-                    text: badge.text;
-                    dot: badge.tone == "neutral" ? transparent : Look.tone(badge.tone);
-                    accessible-role: text;
-                    accessible-label: badge.label;
-                    accessible-value: badge.text;
+                spacing: 12 * Look.px;
+                // The tiles share the row evenly.
+                for v[i] in Vm.detail.versions : VersionTile {
+                    horizontal-stretch: 1;
+                    preferred-width: 100 * Look.px;
+                    version: v;
+                    focused: Hub.version == i;
+                    reveal(y, h) => { root.reveal(y, h); }
+                    picked => { Hub.version = i; Hub.pick-version(i); }
                 }
-                if Vm.detail.rating > 0 : Chip { text: Vm.detail.rating-text; stars: Vm.detail.rating; }
-                if Vm.detail.age-rating != "" : Chip { text: Vm.detail.age-rating; }
-                if Vm.detail.age-rating == "" && Vm.detail.age != "" : Chip { text: "Ages " + Vm.detail.age; }
-                for genre in Vm.detail.genres : Chip { text: genre; }
             }
-            Rectangle { height: 30 * Look.px; }
-            HorizontalLayout {
-                spacing: 16 * Look.px;
-                alignment: Look.rtl ? end : start;
-                height: 76 * Look.px;
-                padding-top: 4 * Look.px;
-                padding-bottom: 4 * Look.px;
-                if Vm.detail.can.play : Pill {
-                    text: Vm.detail.running ? "Resume" : "Play";
-                    icon: "play";
-                    primary: true;
-                    focused: Hub.on-buttons && Hub.focus == 0;
-                    dim: Hub.focus != 0;
-                    clicked => {
-                        Hub.focus = 0;
-                        if (Vm.detail.running) { Commands.show-game(Vm.running.session); } else { Commands.launch(Vm.detail.key); }
+        }
+        // A game a catalog offers: its releases by version, highest first.
+        if Vm.detail.releases.length > 0 : VerticalLayout {
+            padding-top: 8 * Look.px;
+            spacing: 10 * Look.px;
+            Text {
+                text: "RELEASES · RUNS WITH " + Vm.detail.emulator.to-uppercase();
+                font-size: 15 * Look.px;
+                font-weight: 600;
+                letter-spacing: 1.5 * Look.px;
+                color: Look.text3;
+                horizontal-alignment: root.align;
+            }
+            for r[i] in Vm.detail.releases : ReleaseRow {
+                release: r;
+                focused: Hub.release == i;
+                reveal(y, h) => { root.reveal(y, h); }
+                picked => { Hub.release = i; Hub.pick-release(i); }
+            }
+        }
+        Rectangle { height: 22 * Look.px; }
+        // The fact cards: how it runs, how it runs on this PC, how long you
+        // played, how big it is, how it runs through a compatibility layer (ProtonDB's tier), and
+        // for a game a catalog offers, how easy its best release is to download. Three to a
+        // row; right to left mirrors each row.
+        facts := Rectangle {
+            property <int> pc: Vm.detail.has-this-pc ? 1 : 0;
+            property <int> proton: Vm.detail.layer-rating != "" ? 1 : 0;
+            property <int> count: 3 + self.pc + self.proton + (Vm.detail.availability != "" ? 1 : 0);
+            property <length> gap: 14 * Look.px;
+            property <length> cell: (self.width - 2 * self.gap) / 3;
+            property <length> pitch: 92 * Look.px + self.gap;
+            height: Math.ceil(self.count / 3) * self.pitch;
+            // The place of the fact at `index`, in reading order.
+            pure function at(index: int) -> length {
+                let x = Math.mod(index, 3) * (self.cell + self.gap);
+                Look.rtl ? self.width - x - self.cell : x
+            }
+            pure function line(index: int) -> length { Math.floor(index / 3) * self.pitch }
+            Fact {
+                x: facts.at(0);
+                y: facts.line(0);
+                width: facts.cell;
+                key: root.compat-key;
+                value: root.compat;
+                tint: root.compat-tint;
+            }
+            if Vm.detail.has-this-pc : ThisPcFact { x: facts.at(1); y: facts.line(1); width: facts.cell; height: 92 * Look.px; }
+            Rectangle {
+                x: facts.at(1 + facts.pc);
+                y: facts.line(1 + facts.pc);
+                width: facts.cell;
+                height: 92 * Look.px;
+                accessible-role: text;
+                accessible-label: "played";
+                accessible-value: Vm.detail.played != "" ? Vm.detail.played + " · " + Vm.detail.last-played : "";
+                Fact {
+                    key: Vm.detail.played != "" ? "PLAYED · " + Vm.detail.last-played.to-uppercase() : "PLAYED";
+                    value: Vm.detail.played != "" ? Vm.detail.played : "Not yet";
+                }
+            }
+            Fact {
+                x: facts.at(2 + facts.pc);
+                y: facts.line(2 + facts.pc);
+                width: facts.cell;
+                key: "SIZE";
+                value: Vm.detail.size != "" ? Vm.detail.size : "Unknown";
+            }
+            if Vm.detail.layer-rating != "" : Rectangle {
+                x: facts.at(3 + facts.pc);
+                y: facts.line(3 + facts.pc);
+                width: facts.cell;
+                height: 92 * Look.px;
+                accessible-role: text;
+                accessible-label: "layer-rating";
+                accessible-value: Look.rating-label(Vm.detail.layer-rating);
+                Fact {
+                    key: Vm.detail.layer-source.to-uppercase();
+                    value: Look.rating-label(Vm.detail.layer-rating);
+                    tint: Look.rating-color(Vm.detail.layer-rating);
+                }
+            }
+            // The seeder counts are in the technical details.
+            if Vm.detail.availability != "" : Rectangle {
+                x: facts.at(3 + facts.pc + facts.proton);
+                y: facts.line(3 + facts.pc + facts.proton);
+                width: facts.cell;
+                height: 92 * Look.px;
+                accessible-role: text;
+                accessible-label: "hub-availability";
+                accessible-value: Vm.detail.availability-text;
+                Fact {
+                    key: "AVAILABILITY";
+                    value: Vm.detail.availability-text;
+                    tint: Look.availability-color(Vm.detail.availability);
+                }
+            }
+        }
+        // "+ Technical details": every fact the plugin gives, opened with Down.
+        Rectangle {
+            height: 56 * Look.px;
+            border-radius: 14 * Look.px;
+            background: Hub.details ? Tokens.color-tint.with-alpha(0.078) : Tokens.color-panel.with-alpha(0.722);
+            border-width: 1px;
+            border-color: Look.line;
+            animate background { duration: Tokens.motion-fast; }
+            accessible-role: button;
+            accessible-label: "technical-details";
+            accessible-value: Hub.details ? "open" : "closed";
+            accessible-action-default => { Hub.details = !Hub.details; }
+            Text {
+                text: (Hub.details ? "−  " : "+  ") + "Technical details";
+                font-size: 18 * Look.px;
+                color: Tokens.color-text-muted;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { Hub.details = !Hub.details; } }
+        }
+        if Hub.details : VerticalLayout {
+            padding-top: 10 * Look.px;
+            padding-bottom: 14 * Look.px;
+            spacing: 2 * Look.px;
+            for f[i] in Vm.detail.facts : Rectangle {
+                // A row after another, after its first frame.
+                row-in := Reveal { order: i; }
+                height: 40 * Look.px;
+                opacity: row-in.fade;
+                // The name, then the value; right to left, the name is on the right.
+                HorizontalLayout {
+                    padding-left: 18 * Look.px;
+                    padding-right: 18 * Look.px;
+                    spacing: 12 * Look.px;
+                    if !Look.rtl : Text {
+                        text: f.label;
+                        width: 230 * Look.px;
+                        font-size: 17 * Look.px;
+                        color: Look.text3;
+                        vertical-alignment: center;
+                        accessible-role: text;
+                        accessible-label: "fact-name:" + f.id;
+                    }
+                    Text {
+                        text: f.value;
+                        font-size: 17 * Look.px;
+                        color: Tokens.color-text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-alignment: Look.rtl ? right : left;
+                        accessible-role: text;
+                        accessible-label: "fact:" + f.id;
+                        accessible-value: self.text;
+                    }
+                    if Look.rtl : Text {
+                        text: f.label;
+                        width: 230 * Look.px;
+                        font-size: 17 * Look.px;
+                        color: Look.text3;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        accessible-role: text;
+                        accessible-label: "fact-name:" + f.id;
                     }
                 }
-                if Vm.detail.can.play && Vm.detail.running : Pill {
-                    text: "Stop";
-                    icon: "stop";
-                    danger: true;
-                    focused: Hub.on-buttons && Hub.focus == 1;
-                    accessible-role: button;
-                    accessible-label: "hub-stop";
-                    accessible-value: self.text;
-                    clicked => { Hub.focus = 1; Commands.stop(Vm.running.session); }
+            }
+        }
+        if Vm.detail.has-compat && Vm.detail.compat.notes != "" : Text {
+            height: self.preferred-height + 18 * Look.px;
+            vertical-alignment: bottom;
+            text: Vm.detail.compat.notes;
+            font-size: 18 * Look.px;
+            color: Look.text3;
+            wrap: word-wrap;
+            horizontal-alignment: root.align;
+        }
+        // The store's screenshots, in a row.
+        if Vm.detail.screenshots.length > 0 : VerticalLayout {
+            padding-top: 30 * Look.px;
+            spacing: 16 * Look.px;
+            // Where the row is, for the column to scroll to it.
+            init => { root.shots-y = self.y; }
+            changed y => { root.shots-y = self.y; }
+            Text {
+                text: "SCREENSHOTS";
+                font-size: 18 * Look.px;
+                font-weight: 600;
+                letter-spacing: 2 * Look.px;
+                color: Look.text3;
+                horizontal-alignment: root.align;
+            }
+            // The row scrolls sideways to keep the focused shot in view: the keys never
+            // land on a shot out of sight.
+            strip := Rectangle {
+                // Room for the focused shot to grow.
+                property <length> inset: 8 * Look.px;
+                property <length> step: 336 * Look.px;
+                property <length> shift;
+                property <int> aim: Hub.shot;
+                changed aim => {
+                    let left = self.aim * self.step;
+                    let right = left + 320 * Look.px + 2 * self.inset;
+                    if (left < self.shift) { self.shift = left; }
+                    else if (right > self.shift + self.width) { self.shift = right - self.width; }
                 }
-                SlotActions {
-                    items: Vm.detail.actions;
-                    game: Vm.detail.key;
-                    focused: Hub.on-buttons ? Hub.focus - Hub.play : -1;
-                }
-                if Vm.detail.store-url != "" : Pill {
-                    text: "Store";
-                    icon: "web";
-                    round: true;
-                    focused: Hub.on-buttons && Hub.focus == Hub.buttons;
+                height: 180 * Look.px + 2 * self.inset;
+                clip: true;
+                for shot[i] in Vm.detail.screenshots : Rectangle {
+                    property <bool> focused: Hub.shots && Hub.shot == i;
+                    property <length> lx: strip.inset + i * strip.step - strip.shift;
+                    x: Look.rtl ? strip.width - self.lx - self.width : self.lx;
+                    y: strip.inset;
+                    width: 320 * Look.px;
+                    height: 180 * Look.px;
+                    animate x { duration: Tokens.motion-normal; easing: ease-out-quart; }
+                    border-radius: 12 * Look.px;
+                    clip: true;
+                    background: Tokens.color-surface;
+                    border-width: self.focused ? 3 * Look.px : 0;
+                    border-color: Tokens.color-tint;
+                    transform-scale: self.focused ? 1.04 : 1.0;
+                    animate transform-scale { duration: Look.timed(200ms); easing: ease-out-back; }
                     accessible-role: button;
-                    accessible-label: "hub-store";
-                    accessible-value: self.text;
-                    clicked => { Hub.focus = Hub.buttons; Host.open-url(Vm.detail.store-url); }
-                }
-                if Hub.trailer : Pill {
-                    text: "Trailer";
-                    icon: "film";
-                    round: true;
-                    focused: Hub.on-buttons && Hub.focus == Hub.trailer-button;
-                    accessible-role: button;
-                    accessible-label: "hub-trailer";
-                    accessible-value: self.text;
-                    accessible-action-default => { Trailers.watch(); }
-                    clicked => { Hub.focus = Hub.trailer-button; Trailers.watch(); }
-                }
-                // A Catalog game hides from the Catalog, or shows again. The pad's way is the
-                // game's menu (Options), so the eye is the pointer's, outside the key order. A
-                // game on several consoles opens the menu, to hide this version or every one.
-                if Vm.detail.releases.length > 0 : Pill {
-                    text: Vm.detail.hidden ? "Show" : "Hide";
-                    icon: Vm.detail.hidden ? "eye-off" : "eye";
-                    round: true;
-                    accessible-role: button;
-                    accessible-label: "hub-hide";
-                    accessible-value: self.text;
-                    accessible-action-default => { root.hide(); }
-                    clicked => { root.hide(); }
-                }
-                Pill {
-                    text: "Options";
-                    icon: "more";
-                    round: true;
-                    focused: Hub.on-buttons && Hub.focus == Hub.menu;
-                    accessible-role: button;
-                    accessible-label: "game-options";
-                accessible-value: self.text;
-                    clicked => { Hub.focus = Hub.menu; GameMenu.show(); }
+                    accessible-label: "screenshot";
+                    accessible-value: i + 1;
+                    accessible-action-default => { Viewer.show(i); }
+                    // A soft light sweeps across the shot while it loads.
+                    Shimmer { active: shot.width == 0; }
+                    Image { source: shot; width: parent.width; height: parent.height; image-fit: cover; }
+                    TouchArea { mouse-cursor: pointer; clicked => { Hub.shots = true; Hub.shot = i; Viewer.show(i); } }
                 }
             }
-            if Vm.detail.launch-hint != "" : Text {
-                text: Vm.detail.launch-hint;
-                font-size: 19 * Look.px;
+        }
+        if Vm.detail.sections.length > 0 : VerticalLayout {
+            // The reading starts here.
+            init => { root.read-y = self.y; }
+            changed y => { root.read-y = self.y; }
+            padding-top: 30 * Look.px;
+            SlotSections { items: Vm.detail.sections; }
+        }
+        if Vm.detail.description != "" : VerticalLayout {
+            // The reading starts here when there are no sections.
+            init => { if (Vm.detail.sections.length == 0) { root.read-y = self.y; } }
+            changed y => { if (Vm.detail.sections.length == 0) { root.read-y = self.y; } }
+            padding-top: 30 * Look.px;
+            spacing: 16 * Look.px;
+            Text {
+                text: "ABOUT";
+                font-size: 18 * Look.px;
+                font-weight: 600;
+                letter-spacing: 2 * Look.px;
+                color: Look.text3;
+                horizontal-alignment: root.align;
+            }
+            Text {
+                width: root.col-w;
+                text: Vm.detail.description;
+                font-size: 21 * Look.px;
                 color: Tokens.color-text-muted;
                 wrap: word-wrap;
                 horizontal-alignment: root.align;
-            }
-            // A Catalog game on several consoles: its versions, the best for this PC first.
-            if Vm.detail.versions.length > 0 : VerticalLayout {
-                padding-top: 8 * Look.px;
-                spacing: 10 * Look.px;
-                Text {
-                    text: "VERSIONS";
-                    font-size: 15 * Look.px;
-                    font-weight: 600;
-                    letter-spacing: 1.5 * Look.px;
-                    color: Look.text3;
-                    horizontal-alignment: root.align;
-                }
-                HorizontalLayout {
-                    spacing: 12 * Look.px;
-                    // The tiles share the row evenly.
-                    for v[i] in Vm.detail.versions : VersionTile {
-                        horizontal-stretch: 1;
-                        preferred-width: 100 * Look.px;
-                        version: v;
-                        focused: Hub.version == i;
-                        reveal(y, h) => { root.reveal(y, h); }
-                        picked => { Hub.version = i; Hub.pick-version(i); }
-                    }
-                }
-            }
-            // A game a catalog offers: its releases by version, highest first.
-            if Vm.detail.releases.length > 0 : VerticalLayout {
-                padding-top: 8 * Look.px;
-                spacing: 10 * Look.px;
-                Text {
-                    text: "RELEASES · RUNS WITH " + Vm.detail.emulator.to-uppercase();
-                    font-size: 15 * Look.px;
-                    font-weight: 600;
-                    letter-spacing: 1.5 * Look.px;
-                    color: Look.text3;
-                    horizontal-alignment: root.align;
-                }
-                for r[i] in Vm.detail.releases : ReleaseRow {
-                    release: r;
-                    focused: Hub.release == i;
-                    reveal(y, h) => { root.reveal(y, h); }
-                    picked => { Hub.release = i; Hub.pick-release(i); }
-                }
-            }
-            Rectangle { height: 22 * Look.px; }
-            // The fact cards: how it runs, how it runs on this PC, how long you
-            // played, how big it is, how it runs through a compatibility layer (ProtonDB's tier), and
-            // for a game a catalog offers, how easy its best release is to download. Three to a
-            // row; right to left mirrors each row.
-            facts := Rectangle {
-                property <int> pc: Vm.detail.has-this-pc ? 1 : 0;
-                property <int> proton: Vm.detail.layer-rating != "" ? 1 : 0;
-                property <int> count: 3 + self.pc + self.proton + (Vm.detail.availability != "" ? 1 : 0);
-                property <length> gap: 14 * Look.px;
-                property <length> cell: (self.width - 2 * self.gap) / 3;
-                property <length> pitch: 92 * Look.px + self.gap;
-                height: Math.ceil(self.count / 3) * self.pitch;
-                // The place of the fact at `index`, in reading order.
-                pure function at(index: int) -> length {
-                    let x = Math.mod(index, 3) * (self.cell + self.gap);
-                    Look.rtl ? self.width - x - self.cell : x
-                }
-                pure function line(index: int) -> length { Math.floor(index / 3) * self.pitch }
-                Fact {
-                    x: facts.at(0);
-                    y: facts.line(0);
-                    width: facts.cell;
-                    key: root.compat-key;
-                    value: root.compat;
-                    tint: root.compat-tint;
-                }
-                if Vm.detail.has-this-pc : ThisPcFact { x: facts.at(1); y: facts.line(1); width: facts.cell; height: 92 * Look.px; }
-                Rectangle {
-                    x: facts.at(1 + facts.pc);
-                    y: facts.line(1 + facts.pc);
-                    width: facts.cell;
-                    height: 92 * Look.px;
-                    accessible-role: text;
-                    accessible-label: "played";
-                    accessible-value: Vm.detail.played != "" ? Vm.detail.played + " · " + Vm.detail.last-played : "";
-                    Fact {
-                        key: Vm.detail.played != "" ? "PLAYED · " + Vm.detail.last-played.to-uppercase() : "PLAYED";
-                        value: Vm.detail.played != "" ? Vm.detail.played : "Not yet";
-                    }
-                }
-                Fact {
-                    x: facts.at(2 + facts.pc);
-                    y: facts.line(2 + facts.pc);
-                    width: facts.cell;
-                    key: "SIZE";
-                    value: Vm.detail.size != "" ? Vm.detail.size : "Unknown";
-                }
-                if Vm.detail.layer-rating != "" : Rectangle {
-                    x: facts.at(3 + facts.pc);
-                    y: facts.line(3 + facts.pc);
-                    width: facts.cell;
-                    height: 92 * Look.px;
-                    accessible-role: text;
-                    accessible-label: "layer-rating";
-                    accessible-value: Look.rating-label(Vm.detail.layer-rating);
-                    Fact {
-                        key: Vm.detail.layer-source.to-uppercase();
-                        value: Look.rating-label(Vm.detail.layer-rating);
-                        tint: Look.rating-color(Vm.detail.layer-rating);
-                    }
-                }
-                // The seeder counts are in the technical details.
-                if Vm.detail.availability != "" : Rectangle {
-                    x: facts.at(3 + facts.pc + facts.proton);
-                    y: facts.line(3 + facts.pc + facts.proton);
-                    width: facts.cell;
-                    height: 92 * Look.px;
-                    accessible-role: text;
-                    accessible-label: "hub-availability";
-                    accessible-value: Vm.detail.availability-text;
-                    Fact {
-                        key: "AVAILABILITY";
-                        value: Vm.detail.availability-text;
-                        tint: Look.availability-color(Vm.detail.availability);
-                    }
-                }
-            }
-            // "+ Technical details": every fact the plugin gives, opened with Down.
-            Rectangle {
-                height: 56 * Look.px;
-                border-radius: 14 * Look.px;
-                background: Hub.details ? Tokens.color-tint.with-alpha(0.078) : Tokens.color-panel.with-alpha(0.722);
-                border-width: 1px;
-                border-color: Look.line;
-                animate background { duration: Tokens.motion-fast; }
-                accessible-role: button;
-                accessible-label: "technical-details";
-                accessible-value: Hub.details ? "open" : "closed";
-                accessible-action-default => { Hub.details = !Hub.details; }
-                Text {
-                    text: (Hub.details ? "−  " : "+  ") + "Technical details";
-                    font-size: 18 * Look.px;
-                    color: Tokens.color-text-muted;
-                }
-                TouchArea { mouse-cursor: pointer; clicked => { Hub.details = !Hub.details; } }
-            }
-            if Hub.details : VerticalLayout {
-                padding-top: 10 * Look.px;
-                padding-bottom: 14 * Look.px;
-                spacing: 2 * Look.px;
-                for f[i] in Vm.detail.facts : Rectangle {
-                    // A row after another, after its first frame.
-                    row-in := Reveal { order: i; }
-                    height: 40 * Look.px;
-                    opacity: row-in.fade;
-                    // The name, then the value; right to left, the name is on the right.
-                    HorizontalLayout {
-                        padding-left: 18 * Look.px;
-                        padding-right: 18 * Look.px;
-                        spacing: 12 * Look.px;
-                        if !Look.rtl : Text {
-                            text: f.label;
-                            width: 230 * Look.px;
-                            font-size: 17 * Look.px;
-                            color: Look.text3;
-                            vertical-alignment: center;
-                            accessible-role: text;
-                            accessible-label: "fact-name:" + f.id;
-                        }
-                        Text {
-                            text: f.value;
-                            font-size: 17 * Look.px;
-                            color: Tokens.color-text;
-                            overflow: elide;
-                            vertical-alignment: center;
-                            horizontal-alignment: Look.rtl ? right : left;
-                            accessible-role: text;
-                            accessible-label: "fact:" + f.id;
-                            accessible-value: self.text;
-                        }
-                        if Look.rtl : Text {
-                            text: f.label;
-                            width: 230 * Look.px;
-                            font-size: 17 * Look.px;
-                            color: Look.text3;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            accessible-role: text;
-                            accessible-label: "fact-name:" + f.id;
-                        }
-                    }
-                }
-            }
-            if Vm.detail.has-compat && Vm.detail.compat.notes != "" : Text {
-                height: self.preferred-height + 18 * Look.px;
-                vertical-alignment: bottom;
-                text: Vm.detail.compat.notes;
-                font-size: 18 * Look.px;
-                color: Look.text3;
-                wrap: word-wrap;
-                horizontal-alignment: root.align;
-            }
-            // The store's screenshots, in a row.
-            if Vm.detail.screenshots.length > 0 : VerticalLayout {
-                padding-top: 30 * Look.px;
-                spacing: 16 * Look.px;
-                // Where the row is, for the column to scroll to it.
-                init => { root.shots-y = self.y; }
-                changed y => { root.shots-y = self.y; }
-                Text {
-                    text: "SCREENSHOTS";
-                    font-size: 18 * Look.px;
-                    font-weight: 600;
-                    letter-spacing: 2 * Look.px;
-                    color: Look.text3;
-                    horizontal-alignment: root.align;
-                }
-                // The row scrolls sideways to keep the focused shot in view: the keys never
-                // land on a shot out of sight.
-                strip := Rectangle {
-                    // Room for the focused shot to grow.
-                    property <length> inset: 8 * Look.px;
-                    property <length> step: 336 * Look.px;
-                    property <length> shift;
-                    property <int> aim: Hub.shot;
-                    changed aim => {
-                        let left = self.aim * self.step;
-                        let right = left + 320 * Look.px + 2 * self.inset;
-                        if (left < self.shift) { self.shift = left; }
-                        else if (right > self.shift + self.width) { self.shift = right - self.width; }
-                    }
-                    height: 180 * Look.px + 2 * self.inset;
-                    clip: true;
-                    for shot[i] in Vm.detail.screenshots : Rectangle {
-                        property <bool> focused: Hub.shots && Hub.shot == i;
-                        property <length> lx: strip.inset + i * strip.step - strip.shift;
-                        x: Look.rtl ? strip.width - self.lx - self.width : self.lx;
-                        y: strip.inset;
-                        width: 320 * Look.px;
-                        height: 180 * Look.px;
-                        animate x { duration: Tokens.motion-normal; easing: ease-out-quart; }
-                        border-radius: 12 * Look.px;
-                        clip: true;
-                        background: Tokens.color-surface;
-                        border-width: self.focused ? 3 * Look.px : 0;
-                        border-color: Tokens.color-tint;
-                        transform-scale: self.focused ? 1.04 : 1.0;
-                        animate transform-scale { duration: Look.timed(200ms); easing: ease-out-back; }
-                        accessible-role: button;
-                        accessible-label: "screenshot";
-                        accessible-value: i + 1;
-                        accessible-action-default => { Viewer.show(i); }
-                        // A soft light sweeps across the shot while it loads.
-                        Shimmer { active: shot.width == 0; }
-                        Image { source: shot; width: parent.width; height: parent.height; image-fit: cover; }
-                        TouchArea { mouse-cursor: pointer; clicked => { Hub.shots = true; Hub.shot = i; Viewer.show(i); } }
-                    }
-                }
-            }
-            if Vm.detail.sections.length > 0 : VerticalLayout {
-                // The reading starts here.
-                init => { root.read-y = self.y; }
-                changed y => { root.read-y = self.y; }
-                padding-top: 30 * Look.px;
-                SlotSections { items: Vm.detail.sections; }
-            }
-            if Vm.detail.description != "" : VerticalLayout {
-                // The reading starts here when there are no sections.
-                init => { if (Vm.detail.sections.length == 0) { root.read-y = self.y; } }
-                changed y => { if (Vm.detail.sections.length == 0) { root.read-y = self.y; } }
-                padding-top: 30 * Look.px;
-                spacing: 16 * Look.px;
-                Text {
-                    text: "ABOUT";
-                    font-size: 18 * Look.px;
-                    font-weight: 600;
-                    letter-spacing: 2 * Look.px;
-                    color: Look.text3;
-                    horizontal-alignment: root.align;
-                }
-                Text {
-                    width: root.col-w;
-                    text: Vm.detail.description;
-                    font-size: 21 * Look.px;
-                    color: Tokens.color-text-muted;
-                    wrap: word-wrap;
-                    horizontal-alignment: root.align;
-                    accessible-role: text;
-                    accessible-label: "hub-about";
-                    accessible-value: self.text;
-                }
+                accessible-role: text;
+                accessible-label: "hub-about";
+                accessible-value: self.text;
             }
         }
-    }
-
-    BackButton {
-        x: Look.rtl ? root.width - self.width - 96 * Look.px : 96 * Look.px;
-        y: 44 * Look.px;
-        pad: Vm.input-mode == "gamepad";
-        clicked => { Commands.back(); }
     }
 
     if Hub.consent >= 0 && Hub.consent < Vm.detail.releases.length : DownloadSheet {

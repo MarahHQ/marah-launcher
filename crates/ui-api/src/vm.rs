@@ -32,10 +32,16 @@ pub enum ScreenId {
     Plugin,
     /// One game's own settings, from its emulator.
     GameSettings,
+    /// Media mode: the videos the `videos` plugins list, to download.
+    MediaCatalog,
+    /// Media mode: the videos saved in the videos folders, and one group of them.
+    MediaLibrary,
+    /// Media mode: the Media Hub, the page of one video of the Media Library or the Media Catalog.
+    MediaHub,
 }
 
 impl ScreenId {
-    pub const ALL: [ScreenId; 10] = [
+    pub const ALL: [ScreenId; 13] = [
         Self::Home,
         Self::Library,
         Self::GameDetail,
@@ -46,6 +52,9 @@ impl ScreenId {
         Self::Themes,
         Self::Plugin,
         Self::GameSettings,
+        Self::MediaCatalog,
+        Self::MediaLibrary,
+        Self::MediaHub,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -60,6 +69,9 @@ impl ScreenId {
             Self::Themes => "themes",
             Self::Plugin => "plugin",
             Self::GameSettings => "game-settings",
+            Self::MediaCatalog => "media-catalog",
+            Self::MediaLibrary => "media-library",
+            Self::MediaHub => "media-hub",
         }
     }
 
@@ -78,6 +90,12 @@ pub enum ImageRef {
     PluginAsset { plugin: PluginId, path: RelPath },
     /// A file in a host folder, read with the plugin's folder grants.
     Folder { plugin: PluginId, path: launcher_api::HostPath },
+    /// The poster that a `videos` plugin hands out for its video `id` (`Video::poster`): a
+    /// picture the source posted with the video, not a frame of it.
+    VideoPoster { plugin: PluginId, id: String },
+    /// The poster a Media Catalog card's title found, as the core keeps it: a series' from
+    /// TVmaze or a film's from Wikipedia. `id` names it, such as `tvmaze-5429`.
+    TitleArt { id: String },
     /// The shown theme's own picture for a system (`[theme.systems.<SYSTEM>]`). The UI host
     /// decodes it with the theme and puts it in place of the emulator plugin's; the core has
     /// no bytes for it.
@@ -129,6 +147,8 @@ pub enum SlotKind {
     /// Only the plugin's page shows it, after the build: [`PluginPageVm::blocks`].
     Block,
     SettingsPanel,
+    /// Only the plugin's page shows it, as its popup: [`PluginPageVm::dialog`].
+    Dialog,
 }
 
 /// A row of a section or a block. A section's rows have a label and a value only.
@@ -184,7 +204,6 @@ pub struct GameCardVm {
     pub system: GameSystemVm,
     #[serde(serialize_with = "mark::cover")]
     pub cover: Option<ImageRef>,
-    pub selected: bool,
     pub badges: Vec<SlotVm>,
     pub release_year: Option<u16>,
     /// Out of 5, from a store's catalog.
@@ -324,14 +343,12 @@ pub struct HomeVm {
     pub library: LibraryVm,
 }
 
-/// The library's games on one platform.
+/// The library's games on one system: the system, and how many games it has. Not the cards:
+/// a theme has them in `HomeVm::games`, and a third copy of every card cost each render.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GroupVm {
     pub platform: String,
-    pub games: Vec<GameCardVm>,
-    /// Index into `games`, when the selected game is on this platform.
-    #[serde(serialize_with = "mark::index")]
-    pub selected: Option<usize>,
+    pub count: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -612,6 +629,20 @@ pub struct DownloadVm {
     pub can_pause: bool,
     pub can_resume: bool,
     pub can_cancel: bool,
+    /// Bytes a second while it downloads; 0 otherwise.
+    #[serde(skip)]
+    pub rate: u64,
+    /// Paused until the VPN is back.
+    #[serde(skip)]
+    pub waiting_vpn: bool,
+    /// Where it comes from: a video's channel, or the plugin's name.
+    pub from: String,
+    /// Its state in words, as a game download's: "Downloading", "Paused · waiting for your VPN".
+    pub state_text: String,
+    /// Its sizes, speed and time left: "670.6 MB of 756.3 MB · 3.1 MB/s · 1 min left".
+    pub detail: String,
+    /// Its card's buttons, in order: `resume`, `pause`, `cancel`, `remove`, `open-library`.
+    pub actions: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -752,6 +783,11 @@ pub struct FieldVm {
     /// What to call each choice, in the order of `choices`: "" when the plugin names none.
     #[serde(rename = "labels")]
     pub choice_labels: Vec<String>,
+    /// For `List`: the values in the list, in order. `value` is them joined by ", ".
+    pub items: Vec<String>,
+    /// A secret, such as a key (`writeOnly` in the schema): `value` is dots, or "" for none,
+    /// never the secret. Its editor starts empty.
+    pub secret: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -761,6 +797,9 @@ pub enum FieldKind {
     Number,
     Text,
     Choice,
+    /// A list of short texts, shown as chips: `AddConfigItem` adds one, `RemoveConfigItem` takes
+    /// one out.
+    List,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -858,6 +897,9 @@ pub struct SettingsVm {
     pub start_at_login: bool,
     /// Why the system refused the last change to it. Empty when it didn't.
     pub start_at_login_error: String,
+    /// The on-screen keyboard's letters as the player switched them last: en or ar. Empty until
+    /// the player switches: the keyboard is then Arabic in a right to left layout.
+    pub keyboard_language: String,
     /// "Download only through a VPN", and the VPNs.
     pub vpn: VpnSettingsVm,
     /// Settings → Backup.
@@ -901,7 +943,7 @@ pub struct BackupVm {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct FolderBrowserVm {
     pub open: bool,
-    /// `restore` or `pick`.
+    /// `restore`, `pick`, or `art` (a picture for a Media Library card).
     pub purpose: String,
     /// For a pick: the name of the folder the pick goes to (`games`), and its title ("Game
     /// folders"). Empty for a restore.
@@ -1150,6 +1192,45 @@ pub struct PluginPageVm {
     pub folders_after: i32,
     /// A theme that is the one shown.
     pub current: bool,
+    /// The plugin's popup, while it lists one ([`launcher_api::Dialog`]). With `has-dialog`.
+    #[serde(serialize_with = "mark::has")]
+    pub dialog: Option<DialogVm>,
+}
+
+/// A plugin's popup over its page: a title, a few lines, an optional QR code and line to
+/// type, and buttons.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DialogVm {
+    /// The slot item's id; its label is `<plugin>:<id>`.
+    pub id: String,
+    pub label: String,
+    pub title: String,
+    pub text: String,
+    /// The QR code's squares, row by row, `qr-size` to a row: `true` for a dark one. Empty for
+    /// no QR code.
+    pub qr: Vec<bool>,
+    pub qr_size: i32,
+    /// Whether the popup has a line to type.
+    pub input: bool,
+    pub input_label: String,
+    pub placeholder: String,
+    /// The line shows dots.
+    pub secret: bool,
+    /// A problem with the last step, in the danger tone. "" for none.
+    pub problem: String,
+    pub buttons: Vec<DialogButtonVm>,
+    /// The button Enter on the line presses: the first primary one, or the first.
+    pub main: i32,
+    /// The action Back runs.
+    pub close: String,
+}
+
+/// A button of a [`DialogVm`]. Its action gets the typed line as its args: `{"text": "…"}`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DialogButtonVm {
+    pub label: String,
+    pub action: String,
+    pub primary: bool,
 }
 
 ///
@@ -1243,6 +1324,9 @@ pub struct BootStepVm {
 /// whose fields are. An optional part comes with `has-` and its name, such as `has-detail`.
 pub struct AppView {
     pub screen: ScreenId,
+    /// The screen that fills the window: `screen`, or under side sheets (Settings, Emulators,
+    /// Themes, a plugin's page, a game's settings) the screen they opened from.
+    pub base: ScreenId,
     /// Which way the screens last moved: `forward` (a screen went on top), `back`, or empty
     /// for neither (the first screen, a plugin's page in place of another's).
     pub nav_direction: String,
@@ -1257,6 +1341,9 @@ pub struct AppView {
     pub catalog: CatalogVm,
     #[serde(flatten)]
     pub downloads: DownloadsVm,
+    /// Media mode's videos.
+    #[serde(flatten)]
+    pub media: MediaVm,
     #[serde(flatten)]
     pub settings: SettingsVm,
     #[serde(flatten)]
@@ -1310,12 +1397,237 @@ pub struct AppView {
     pub tray_rows: Vec<i32>,
 }
 
+/// Media mode's videos: the Media Catalog's sources, its chips' choice, and its cards.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaVm {
+    /// Media mode can open: a `videos` plugin lists a source. The tray's Media item shows then.
+    pub media_available: bool,
+    /// The `videos` plugins were read: before, the Media Catalog says it is loading.
+    pub video_loaded: bool,
+    /// Every source, as the chips show them.
+    pub video_sources: Vec<VideoSourceVm>,
+    /// The source the Media Catalog shows, by its id; "" for every source.
+    pub video_filter: String,
+    /// The chip of `video_filter`: 0 for All, else its source's place in `video_sources` + 1.
+    pub video_chip: i32,
+    /// The cards the Media Catalog shows, newest first.
+    pub video_cards: Vec<VideoCardVm>,
+    /// How many videos the filter shows in all; `video_cards` holds the first ones.
+    pub video_total: i32,
+    /// There are more than `video_cards`: `Videos(More)` shows the next ones.
+    pub video_more: bool,
+    /// The Media Catalog's search text.
+    pub video_query: String,
+    /// How the Media Catalog is sorted: `newest`, `title`, `length` or `size`.
+    pub video_sort: String,
+    /// The Media Catalog's quality chips: All, then each quality its videos have, best first.
+    /// Empty when no video's quality is known.
+    pub video_qualities: Vec<FilterVm>,
+    /// The titles of the best matches of `video_query`, best first, at most five; empty with
+    /// no search. Each is the card at the same index in `video_cards`.
+    pub video_matches: Vec<String>,
+    /// The `videos` plugins' buttons for the Media Catalog (`media.action`), such as a refresh
+    /// of the sources, and their badges, which say what the buttons did.
+    pub media_actions: Vec<SlotVm>,
+    pub media_status: Vec<SlotVm>,
+    /// The player's last searches of Media mode, newest first, at most eight. The same on both
+    /// pages, and apart from the games'.
+    pub media_recent: Vec<String>,
+    /// The videos folders were read: before, the Media Library says it is loading.
+    pub library_loaded: bool,
+    /// What the Media Library shows: "all", "continue", "favorites" or "groups".
+    pub library_filter: String,
+    /// The chips of what the Media Library shows, each with its cards: All, Continue watching
+    /// (only while a video is stopped part way), Favorites and Groups. Their ids are the
+    /// values of `library_filter`.
+    pub library_shows: Vec<FilterVm>,
+    /// The Media Library's search text, its quality chips and the best matches of its search,
+    /// as the Media Catalog's. A search at the top finds the videos in a group too.
+    pub library_query: String,
+    /// How the Media Library is sorted: `title`, `newest`, `watched`, `length` or `size`.
+    pub library_sort: String,
+    pub library_qualities: Vec<FilterVm>,
+    pub library_matches: Vec<String>,
+    /// The title of the group the Media Library shows; "" at its top.
+    pub library_group: String,
+    /// The id of that group; "" at the top.
+    pub library_group_id: String,
+    /// Every group, by title: where "Add to group" can move a video.
+    pub library_groups: Vec<LibraryGroupVm>,
+    /// The cards the Media Library shows: the groups first, then the videos, each by title.
+    pub library_cards: Vec<LibraryCardVm>,
+    /// The video the window plays; its `id` is "" when none plays.
+    pub video_playing: VideoPlayingVm,
+    /// The video the Media Hub shows; its `kind` is "" when no Media Hub shows. The Media
+    /// page under the Hub keeps its cards meanwhile.
+    pub media_hub: MediaHubVm,
+}
+
+/// The Media Hub: one video of the Media Library or of the Media Catalog, with its facts. Each
+/// text is "" when not known.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaHubVm {
+    /// Where the video is: library | catalog. "" when no Media Hub shows.
+    pub kind: String,
+    pub title: String,
+    /// The title runs right to left: it starts with an Arabic or a Hebrew letter. The kit's Hub
+    /// lines the title up by the UI's direction, as the Game Hub does.
+    pub title_rtl: bool,
+    /// The post's text, or the card's description.
+    pub caption: String,
+    /// The caption runs right to left, as `title_rtl`.
+    pub caption_rtl: bool,
+    /// Its source's title, as the Media Catalog's chip shows it, and where it is posted when
+    /// another source's post links to it: "Cats · from Dogs".
+    pub channel: String,
+    /// When it was posted, as a date: "May 14, 2026".
+    pub posted: String,
+    /// How long it plays: "12:34".
+    pub length: String,
+    /// Its file's size: "1.4 GB".
+    pub size: String,
+    /// Its quality as the player reads it, such as "Full HD" or "4K".
+    pub quality: String,
+    /// A Media Library video's cover, a Media Catalog video's thumbnail.
+    #[serde(serialize_with = "mark::picture")]
+    pub cover: Option<ImageRef>,
+    /// A Media Library video's background, a Media Catalog video's thumbnail.
+    #[serde(serialize_with = "mark::picture")]
+    pub background: Option<ImageRef>,
+    /// The post's own page, to open in a browser.
+    pub link: String,
+    /// The video's card in the Media Library: Play, Favorite and the card's menu name it. A
+    /// Media Catalog video's saved copy; its `id` is "" while it isn't saved.
+    pub card: LibraryCardVm,
+    /// A Media Catalog video's card: Download names it. Its `id` is "" for a Media Library video.
+    pub video: VideoCardVm,
+    /// The video's place among the cards of the Media page under the Hub, -1 when it isn't
+    /// one of them: Back comes to that card.
+    pub place: i32,
+}
+
+/// The video the window plays: the host opens `file` each time `serial` changes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VideoPlayingVm {
+    /// The Media Library's id of the video; "" when none plays.
+    pub id: String,
+    /// The video's file, a full path.
+    pub file: String,
+    pub title: String,
+    /// The second to start at.
+    pub start: f64,
+    /// One more for each play, so a play of the same video again is a new one.
+    pub serial: i32,
+    /// The title of the group's video that plays at the end; "" for none.
+    pub next: String,
+    /// A stream's plugin and video, as a Media Catalog card names them: the player's Download
+    /// downloads it. Both are "" for a video of the Media Library.
+    pub plugin: String,
+    pub video: String,
+    /// Where a stream's download is: download | saving | saved. "" for a video of the Media
+    /// Library.
+    pub save: String,
+    /// How far a stream's download is, 0 to 1, while it saves.
+    pub progress: f32,
+}
+
+/// One card of the Media Library: a video, or a group of videos.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LibraryCardVm {
+    /// Its folder's path, or a loose file's: what the commands name it by.
+    pub id: String,
+    /// "video" or "group".
+    pub kind: String,
+    pub title: String,
+    /// The title runs right to left: it starts with an Arabic or a Hebrew letter.
+    pub title_rtl: bool,
+    /// A video's channel; "" for a group.
+    pub detail: String,
+    /// A video's length, "1:35"; "" when unknown.
+    pub length: String,
+    /// A video's file's size, or all of a group's, "1.4 GB"; "" when unknown.
+    pub size: String,
+    /// A video's quality as the player reads it, such as "Full HD" or "4K"; "" when unknown.
+    pub quality: String,
+    #[serde(serialize_with = "mark::thumb")]
+    pub cover: Option<ImageRef>,
+    #[serde(serialize_with = "mark::picture")]
+    pub background: Option<ImageRef>,
+    pub favorite: bool,
+    /// The id of the group a video is in; "" for none. "Remove from group" can take it out.
+    pub group: String,
+    /// A group's videos.
+    pub count: i32,
+    /// How far the player got in a video, 0 to 1; 0 when it starts from the start.
+    pub progress: f32,
+    /// Where Play resumes, "12:05"; "" when it starts from the start.
+    pub resume: String,
+}
+
+/// One group, for the "Add to group" list.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LibraryGroupVm {
+    pub id: String,
+    pub title: String,
+}
+
+/// One source of videos, such as a channel: a chip of the Media Catalog.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VideoSourceVm {
+    pub id: String,
+    /// Its title, or its id when the plugin has none yet.
+    pub title: String,
+    /// How many videos it has.
+    pub count: i32,
+    /// Why its last read failed, in words; empty when it worked. Its videos are then the ones
+    /// read before.
+    pub problem: String,
+    /// It was never read yet.
+    pub loading: bool,
+}
+
+/// One video on the Media Catalog.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct VideoCardVm {
+    /// The video's id in its plugin.
+    pub id: String,
+    pub plugin: String,
+    pub title: String,
+    /// The title runs right to left: it starts with an Arabic or a Hebrew letter.
+    pub title_rtl: bool,
+    /// The post's whole text.
+    pub caption: String,
+    /// Its source's title.
+    pub source: String,
+    /// Where it is posted when another source's post links to it, such as a channel's name;
+    /// empty for the source's own.
+    pub via: String,
+    /// When it was posted, as a date: "May 14, 2026".
+    pub posted: String,
+    /// How long it plays: "0:06", "12:34", "1:02:03"; empty when not known.
+    pub length: String,
+    /// Its file's size, "1.4 GB"; empty when not known.
+    pub size: String,
+    /// Its quality as the player reads it, such as "Full HD" or "4K"; empty when not known.
+    pub quality: String,
+    #[serde(serialize_with = "mark::thumb")]
+    pub thumbnail: Option<ImageRef>,
+    /// The post's own page, to open in a browser.
+    pub link: String,
+    /// It has a file to download; else it can only be seen in the service's own app.
+    pub downloadable: bool,
+    /// It is saved in the player's videos folder.
+    pub saved: bool,
+    /// It is downloading now.
+    pub downloading: bool,
+}
+
 /// One item of the top bar's tray. It says once what it is, how it looks, what it opens and
 /// whether the bar shows it now.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TrayItemVm {
     /// Its stable name: network | audio | bluetooth | drives | vpn | os-updates | power |
-    /// downloads | emulators | themes. The player's choice is saved by it.
+    /// downloads | media | emulators | themes. The player's choice is saved by it.
     pub id: String,
     /// The kit's icon for it now, such as `wifi-3`, `volume-mute` or `download`. `battery` draws
     /// the battery with its level.

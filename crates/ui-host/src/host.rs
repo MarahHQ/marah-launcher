@@ -1,6 +1,7 @@
 //! The theme host: shows one theme at a time, and swaps themes without losing state.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -36,6 +37,8 @@ pub enum UiRequest {
     LogOut,
     /// The trailer player: play an `https://` video, pause or go on, seek, close.
     Trailer(TrailerRequest),
+    /// The player of the Media Library's video in the window. The core says which video plays.
+    Video(VideoRequest),
     /// Render again: the theme moved a grid, and other covers are near the screen now.
     Render,
 }
@@ -49,15 +52,43 @@ pub enum TrailerRequest {
     Close,
 }
 
-/// The trailer playing, as the app's player says.
+/// What the theme asks of the video playing in the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoRequest {
+    TogglePause,
+    /// Seconds, forward or back.
+    Seek(f64),
+    /// The sound, up or down by this much of 100.
+    Volume(f64),
+    /// The next audio track or subtitles.
+    Track(PlayerTrack),
+    Close,
+}
+
+/// A kind of track of a video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerTrack {
+    Audio,
+    Subtitles,
+}
+
+/// The trailer or the video playing, as the app's player says.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TrailerStatus {
+pub struct PlayerStatus {
     pub playing: bool,
     /// Still opening, or waiting for the network.
     pub loading: bool,
     /// Seconds.
     pub position: f64,
     pub duration: f64,
+    /// The sound, 0 to 100.
+    pub volume: f64,
+    /// The audio track's and the subtitles' names; "" for no subtitles.
+    pub audio: String,
+    pub subtitles: String,
+    /// How many audio tracks and subtitles the file has.
+    pub audio_tracks: u32,
+    pub subtitle_tracks: u32,
 }
 
 pub type Requests = Rc<dyn Fn(UiRequest)>;
@@ -104,9 +135,11 @@ pub struct ThemeHost {
     images: ImageCache,
     safe_mode: bool,
     input_mode: Option<String>,
-    /// The app can play trailers itself (libmpv is there).
-    trailers: bool,
-    trailer: Option<TrailerStatus>,
+    /// The app plays trailers and videos in the window (libmpv is there).
+    in_window: bool,
+    trailer: Option<PlayerStatus>,
+    /// The Media Library's video playing in the window.
+    video: Option<PlayerStatus>,
     pad_name: String,
     monitors: Vec<String>,
     /// A normal window for this run, whatever the setting says (`--windowed`).
@@ -130,6 +163,13 @@ pub struct ThemeHost {
     last_view: Option<launcher_ui_api::AppView>,
     /// The long lists of cards as last shown: a render changes only the cards that changed.
     cards: bind::CardModels,
+    /// The view's top-level fields as last bound: a render binds only those whose data changed.
+    seen: RefCell<crate::values::Seen>,
+    /// The images' revision and the grids' windows when `seen` was filled: when either moved,
+    /// every field binds again, as its images may show otherwise.
+    seen_with: RefCell<(u64, HashMap<String, crate::images::Window>)>,
+    /// The parts of the view to bind that the core kept from the last one bound.
+    standing: launcher_core::Standing,
 }
 
 /// The longest the boot screen waits for Home's art once the core is ready.
@@ -157,8 +197,9 @@ impl ThemeHost {
             images: ImageCache::default(),
             safe_mode,
             input_mode: None,
-            trailers: false,
+            in_window: false,
             trailer: None,
+            video: None,
             pad_name: String::new(),
             monitors: Vec::new(),
             windowed: false,
@@ -171,6 +212,9 @@ impl ThemeHost {
             power_asks: 0,
             last_view: None,
             cards: bind::CardModels::default(),
+            seen: RefCell::default(),
+            seen_with: RefCell::default(),
+            standing: launcher_core::Standing::default(),
         }
     }
 
@@ -273,6 +317,7 @@ impl ThemeHost {
         // A new theme: the view comes fresh from the core, and the lists start again.
         self.last_view = None;
         self.cards.clear();
+        self.seen.borrow_mut().clear();
         self.bind_view(&instance, &resolved, &art, &self.core.view()).map_err(binding)?;
         if save {
             self.core.theme_switched(id.clone()).map_err(|e| ThemeError::Platform(e.to_string()))?;
@@ -308,22 +353,14 @@ impl ThemeHost {
         let size = self.size.unwrap_or(view.settings.scale);
         let aspect = if height > 0.0 { width / height } else { 0.0 };
         let breakpoint = merged.breakpoint(width, height, scale);
-        let trailer = self.trailer.clone().unwrap_or_default();
         let host = bind::HostVm {
             viewport: Viewport { width, height, scale, size, aspect, breakpoint },
             input_mode: &input_mode,
             clock: &self.clock,
-            can_play_trailers: self.trailers,
+            can_play_trailers: self.in_window,
             pad_name: &self.pad_name,
             monitors: &self.monitors,
             monitor: self.core.prefs().monitor.unwrap_or_default(),
-            has_trailer: self.trailer.is_some(),
-            trailer: bind::TrailerVm {
-                playing: trailer.playing,
-                loading: trailer.loading,
-                position: trailer.position,
-                duration: trailer.duration,
-            },
         };
         // A theme with pictures of its own for some systems: they take the plugins' places.
         let themed;
@@ -334,9 +371,55 @@ impl ThemeHost {
             &themed
         };
         let images = bind::ThemedImages { images: &self.images, art };
-        let values = bind::vm_values(view, &images, &self.cards)?;
-        for (name, value) in values.into_iter().chain(bind::host_values(&host, &images)?) {
+        let with = (self.images.revision(), self.images.windows_now());
+        if *self.seen_with.borrow() != with {
+            self.seen.borrow_mut().clear();
+            *self.seen_with.borrow_mut() = with;
+        }
+        let same = bind::same_fields(self.standing);
+        let values = bind::vm_values(view, &images, &self.cards, Some(&self.seen), &same)?;
+        let players = bind::player_values(&self.player_vm(), &images)?;
+        for (name, value) in values.into_iter().chain(bind::host_values(&host, &images)?).chain(players) {
             bind::set(instance, "Vm", &name, value)?;
+        }
+        Ok(())
+    }
+
+    /// What the players show: the trailer's and the video's status.
+    fn player_vm(&self) -> bind::PlayerVm {
+        let trailer = self.trailer.clone().unwrap_or_default();
+        let video = self.video.clone().unwrap_or_default();
+        bind::PlayerVm {
+            has_trailer: self.trailer.is_some(),
+            trailer: bind::TrailerVm {
+                playing: trailer.playing,
+                loading: trailer.loading,
+                position: trailer.position,
+                duration: trailer.duration,
+            },
+            video_status: bind::VideoStatusVm {
+                playing: video.playing,
+                loading: video.loading,
+                position: video.position,
+                duration: video.duration,
+                volume: video.volume,
+                audio: video.audio,
+                subtitles: video.subtitles,
+                audio_tracks: video.audio_tracks as i32,
+                subtitle_tracks: video.subtitle_tracks as i32,
+            },
+        }
+    }
+
+    /// Shows the players' status as [`ThemeHost::set_trailer`] and [`ThemeHost::set_video`]
+    /// left it, and nothing else: no view is built or bound. A player's tick calls it.
+    pub fn show_player(&mut self) -> Result<(), ThemeError> {
+        let Some(live) = &self.live else { return Ok(()) };
+        let id = live.resolved.id().clone();
+        let binding = |message: String| ThemeError::Binding { theme: id.clone(), message };
+        let images = bind::ThemedImages { images: &self.images, art: &live.art };
+        for (name, value) in bind::player_values(&self.player_vm(), &images).map_err(binding)? {
+            bind::set(&live.instance, "Vm", &name, value).map_err(binding)?;
         }
         Ok(())
     }
@@ -352,10 +435,15 @@ impl ThemeHost {
     /// with no area named, as [`ThemeHost::render`].
     pub fn render_after(&mut self, areas: &[launcher_core::Area]) -> Result<(), ThemeError> {
         let view = match self.last_view.take() {
-            Some(previous) if !areas.is_empty() => self.core.view_after(previous, areas),
+            Some(previous) if !areas.is_empty() => {
+                self.standing = launcher_core::Standing::after(areas);
+                self.core.view_after(previous, areas)
+            }
             _ => self.core.view(),
         };
-        self.show(view)
+        let shown = self.show(view);
+        self.standing = launcher_core::Standing::default();
+        shown
     }
 
     /// Shows the images that came in since the last render, with the view it bound: nothing
@@ -424,9 +512,10 @@ impl ThemeHost {
         self.size = size.is_finite().then(|| size.clamp(launcher_core::MIN_SCALE, launcher_core::MAX_SCALE));
     }
 
-    /// The app can play trailers in the window; without it the theme opens them in the browser.
-    pub fn set_trailers_available(&mut self, available: bool) {
-        self.trailers = available;
+    /// The app plays trailers and videos in the window; without it the theme opens a trailer
+    /// in the browser and a video in the system's player.
+    pub fn set_can_play_in_window(&mut self, available: bool) {
+        self.in_window = available;
     }
 
     /// The monitors' names, for Settings to choose from.
@@ -458,7 +547,7 @@ impl ThemeHost {
     }
 
     /// The trailer playing, as the theme shows it, or `None` once it closed.
-    pub fn trailer(&self) -> Option<&TrailerStatus> {
+    pub fn trailer(&self) -> Option<&PlayerStatus> {
         self.trailer.as_ref()
     }
 
@@ -470,9 +559,41 @@ impl ThemeHost {
         Some(live.resolved.merged.breakpoint(width, height, scale))
     }
 
-    /// The trailer playing, or `None` once it closed.
-    pub fn set_trailer(&mut self, status: Option<TrailerStatus>) {
+    /// The trailer playing, or `None` once it closed: its last frame goes too.
+    pub fn set_trailer(&mut self, status: Option<PlayerStatus>) {
+        if status.is_none() && self.trailer.is_some() {
+            self.clear_frame("trailer-frame");
+        }
         self.trailer = status;
+    }
+
+    /// The Media Library's video playing in the window, as the theme shows it, or `None`.
+    pub fn video(&self) -> Option<&PlayerStatus> {
+        self.video.as_ref()
+    }
+
+    /// The Media Library's video playing in the window, or `None` once it closed: its last
+    /// frame goes too.
+    pub fn set_video(&mut self, status: Option<PlayerStatus>) {
+        if status.is_none() && self.video.is_some() {
+            self.clear_frame("video-frame");
+        }
+        self.video = status;
+    }
+
+    /// Lets go of the last frame of a player that closed, and of its texture.
+    fn clear_frame(&self, name: &str) {
+        if let Some(live) = &self.live {
+            let _ = live.instance.set_global_property("Vm", name, Value::Image(slint::Image::default()));
+        }
+    }
+
+    /// A new frame of the video, shown at once without binding the whole view.
+    pub fn show_video_frame(&mut self, pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>) {
+        if let Some(live) = &self.live {
+            let _ =
+                live.instance.set_global_property("Vm", "video-frame", Value::Image(slint::Image::from_rgba8(pixels)));
+        }
     }
 
     /// A new frame of the trailer, shown at once without binding the whole view.
@@ -680,6 +801,31 @@ impl ThemeHost {
             }),
         )?;
         callback("close-trailer", Box::new(move |_| trailer(TrailerRequest::Close)))?;
+        let video = |r: VideoRequest| Some(UiRequest::Video(r));
+        callback("pause-video", Box::new(move |_| video(VideoRequest::TogglePause)))?;
+        callback(
+            "seek-video",
+            Box::new(move |a| match a.first() {
+                Some(Value::Number(seconds)) => video(VideoRequest::Seek(*seconds)),
+                _ => None,
+            }),
+        )?;
+        callback(
+            "video-volume",
+            Box::new(move |a| match a.first() {
+                Some(Value::Number(step)) => video(VideoRequest::Volume(*step)),
+                _ => None,
+            }),
+        )?;
+        callback(
+            "video-track",
+            Box::new(move |a| match arg(a, 0).as_str() {
+                "audio" => video(VideoRequest::Track(PlayerTrack::Audio)),
+                "subtitles" => video(VideoRequest::Track(PlayerTrack::Subtitles)),
+                _ => None,
+            }),
+        )?;
+        callback("close-video", Box::new(move |_| video(VideoRequest::Close)))?;
         let folders = self.core.clone();
         callback(
             "open-game-folder",
@@ -822,8 +968,13 @@ mod tests {
                 (_, "id" | "plugin") => vec![text("emu")],
                 (_, "sort") => vec![text("played"), text("title")],
                 (_, "grid") => vec![text("library"), text("catalog")],
+                // Media mode's page, and its sorts.
+                (_, "page") => vec![text("Catalog"), text("Library")],
+                (_, "order") => ["title", "newest", "watched", "length", "size"].map(text).to_vec(),
                 // Where a tray item shows.
                 (_, "show") => vec![text("always"), text("needed"), text("tray")],
+                // What the Media Library shows.
+                (_, "shown") => vec![text("all"), text("favorites"), text("groups")],
                 // Empty is the kit's own default for these: no answer, the emulator's scope,
                 // no args.
                 (_, "answer" | "scope" | "args") => vec![text("")],

@@ -4,6 +4,10 @@ import { Look } from "look.slint";
 import { Games } from "games.slint";
 import { Hub } from "game-detail.slint";
 import { Dl } from "downloads.slint";
+import { Vids } from "media-catalog.slint";
+import { Lib, LibMenu, LibraryMenuSheet } from "media-library.slint";
+import { VideoHub } from "media-hub.slint";
+import { Finder } from "media-find.slint";
 import { Prefs } from "settings-rows.slint";
 import { PluginList } from "plugin-list.slint";
 import { Closing, ClosingScreen } from "closing.slint";
@@ -15,6 +19,7 @@ import { FolderList, FolderListSheet } from "folder-list.slint";
 import { Leaving, Motion } from "motion.slint";
 import { Viewer, ShotViewer } from "shot-viewer.slint";
 import { Trailers, TrailerPlayer } from "trailer-player.slint";
+import { Player, VideoPlayer } from "video-player.slint";
 import { Notices } from "notices.slint";
 import { Osk } from "keyboard.slint";
 import { Sys } from "system-panel.slint";
@@ -22,6 +27,7 @@ import { Tray, TraySheet } from "tray.slint";
 import { Setup, InstallOs } from "install-os.slint";
 import { Prompt, InstallPrompt } from "install-prompt.slint";
 import { Question } from "question-prompt.slint";
+import { PluginDialog, PluginDialogSheet } from "plugin-dialog.slint";
 import { Ask, ResultPrompt } from "result-prompt.slint";
 import { Sending, SendRatings } from "send-ratings.slint";
 import { AskKeys, Hint } from "ask.slint";
@@ -40,13 +46,21 @@ export global ShellHints {
     public pure function pick(sort-open: bool, grid-header: bool, home: [Hint], trailer-key: bool) -> [Hint] {
         PowerAsk.asking != "" ? AskKeys.hints
         : Tray.open ? Tray.hints
-        : Osk.open ? [
+        // L2 switches the keyboard's language; a physical keyboard has no key for it.
+        : Osk.open ? (Vm.input-mode == "gamepad" ? [
+            { pad: "✕", key: "Enter", label: "Type" },
+            { pad: "□", key: "⌫", label: "Delete" },
+            { pad: "△", key: "Space", label: "Space" },
+            { pad: "L2", key: "", label: "Language" },
+            { pad: "R2", key: "Enter", label: "Done" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ] : [
             { pad: "✕", key: "Enter", label: "Type" },
             { pad: "□", key: "⌫", label: "Delete" },
             { pad: "△", key: "Space", label: "Space" },
             { pad: "R2", key: "Enter", label: "Done" },
             { pad: "○", key: "Esc", label: "Close" },
-        ]
+        ])
         : Setup.shown && Setup.step == "installing" ? (Setup.can-cancel ? [
             { pad: "○", key: "Esc", label: "Cancel" },
         ] : [])
@@ -54,14 +68,55 @@ export global ShellHints {
             { pad: "✕", key: "Enter", label: Prompt.focus == 0 ? "Install and play" : "Not now" },
             { pad: "○", key: "Esc", label: "Not now" },
         ]
+        : PluginDialog.open ? (PluginDialog.focus < 0 ? [
+            { pad: "✕", key: "Enter", label: "Done" },
+            { pad: "⮟", key: "↓", label: "Buttons" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ] : [
+            { pad: "✕", key: "Enter", label: "Pick" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ])
         : GameMenu.open ? [
             { pad: "✕", key: "Enter", label: "Pick" },
             { pad: "○", key: "Esc", label: "Close" },
         ]
-        : sort-open ? [
+        : LibMenu.open ? [
+            { pad: "✕", key: "Enter", label: Prefs.editing ? "Done" : "Pick" },
+            { pad: "○", key: "Esc", label: LibMenu.mode == "actions" || LibMenu.mode == "resume" ? "Close" : "Back" },
+        ]
+        : sort-open || (Finder.list-open && (Vm.screen == "media-catalog" || Vm.screen == "media-library")) ? [
             { pad: "✕", key: "Enter", label: "Pick" },
             { pad: "○", key: "Esc", label: "Close" },
         ]
+        : Player.open ? (Vm.video-status.audio-tracks > 1 && Vm.video-status.subtitle-tracks > 0 ? [
+            { pad: "✕", key: "Enter", label: Vm.video-status.playing ? "Pause" : "Play" },
+            { pad: "⮜  ⮞", key: "← →", label: "10 s" },
+            { pad: "L1  R1", key: "Tab", label: "1 min" },
+            { pad: "⮝  ⮟", key: "↑ ↓", label: "Volume" },
+            { pad: "□", key: "A", label: "Audio" },
+            { pad: "△", key: "S", label: "Subtitles" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ] : Vm.video-status.audio-tracks > 1 ? [
+            { pad: "✕", key: "Enter", label: Vm.video-status.playing ? "Pause" : "Play" },
+            { pad: "⮜  ⮞", key: "← →", label: "10 s" },
+            { pad: "L1  R1", key: "Tab", label: "1 min" },
+            { pad: "⮝  ⮟", key: "↑ ↓", label: "Volume" },
+            { pad: "□", key: "A", label: "Audio" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ] : Vm.video-status.subtitle-tracks > 0 ? [
+            { pad: "✕", key: "Enter", label: Vm.video-status.playing ? "Pause" : "Play" },
+            { pad: "⮜  ⮞", key: "← →", label: "10 s" },
+            { pad: "L1  R1", key: "Tab", label: "1 min" },
+            { pad: "⮝  ⮟", key: "↑ ↓", label: "Volume" },
+            { pad: "△", key: "S", label: "Subtitles" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ] : [
+            { pad: "✕", key: "Enter", label: Vm.video-status.playing ? "Pause" : "Play" },
+            { pad: "⮜  ⮞", key: "← →", label: "10 s" },
+            { pad: "L1  R1", key: "Tab", label: "1 min" },
+            { pad: "⮝  ⮟", key: "↑ ↓", label: "Volume" },
+            { pad: "○", key: "Esc", label: "Close" },
+        ])
         : Vm.has-trailer ? [
             { pad: "✕", key: "Enter", label: Vm.trailer.playing ? "Pause" : "Play" },
             { pad: "⮜  ⮞", key: "← →", label: "10 s" },
@@ -92,6 +147,32 @@ export global ShellHints {
             { pad: "✕", key: "Enter", label: Hub.shots ? "View" : Vm.detail.can.play && Hub.on-buttons && Hub.focus == 0 ? "Play" : "Select" },
             { pad: "○", key: "Esc", label: "Back" },
             { pad: "☰", key: "Menu", label: "Options" },
+        ]
+        : Vm.screen == "media-catalog" ? [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: Vids.zone != "grid" ? "Choose" : "Open" },
+            { pad: "○", key: "Esc", label: "Back" },
+        ]
+        : Vm.screen == "media-library" ? (Lib.zone == "grid" && Lib.card < Lib.cards ? [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: "Open" },
+            { pad: "☰", key: "Menu", label: "Options" },
+            { pad: "○", key: "Esc", label: "Back" },
+        ] : [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: "Choose" },
+            { pad: "○", key: "Esc", label: "Back" },
+        ])
+        : Vm.screen == "media-hub" && VideoHub.library ? [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: "Select" },
+            { pad: "☰", key: "Menu", label: "Options" },
+            { pad: "○", key: "Esc", label: "Back" },
+        ]
+        : Vm.screen == "media-hub" ? [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: "Select" },
+            { pad: "○", key: "Esc", label: "Back" },
         ]
         : Vm.screen == "downloads" && Dl.removing ? [
             { pad: "⮝  ⮟", key: "↑ ↓", label: "Choose" },
@@ -124,14 +205,22 @@ export global ShellHints {
     }
 }
 
-// Which kind of screen is up, from `Vm.screen` alone.
+// Which kind of screen is up, from `Vm.screen` and `Vm.base`.
 export global Screens {
     // Home, or the Library over it.
     out property <bool> home: Vm.screen == "home" || Vm.screen == "library";
     // A list of plugins: Emulators or Themes.
     out property <bool> list: Vm.screen == "emulators" || Vm.screen == "themes";
-    // A side sheet: Settings, a list of plugins, a plugin's page or a game's settings.
-    out property <bool> sheet: Vm.screen == "settings" || root.list || Vm.screen == "plugin" || Vm.screen == "game-settings";
+    // A side sheet: Settings, a list of plugins, a plugin's page or a game's settings. It
+    // slides in over the screen it opened from.
+    out property <bool> sheet: Vm.screen != Vm.base;
+    // The screen that fills the window: `Vm.screen`, or under side sheets the screen they
+    // opened from. A theme draws its screens and its art from it, so a sheet shows over the
+    // screen it opened from; the keys still go to `Vm.screen`.
+    out property <string> base: Vm.base;
+    // A trailer or a video covers the whole window: hide the backdrop and the screens
+    // (`visible: !Screens.covered`), so each of its frames doesn't draw them again.
+    out property <bool> covered: Player.covers || Trailers.covers;
     // The side a screen moves on, from the way the screens move (`Vm.nav-direction`): 1 is the
     // far side (the right, left to right), -1 the near side. Forward, the new screen comes in
     // from the far side and the old one goes out to the near side; Back, the other way round.
@@ -172,10 +261,43 @@ export component ShellKeys inherits FocusScope {
 
     // A new screen starts afresh: the Game Hub on its first button, Downloads on its first
     // row, a sheet on its first row, the game menu and the screenshot viewer closed.
+    // A plugin's popup: the keys come back here when they leave its line, and when it closes.
+    property <int> dialog-keys: PluginDialog.to-shell;
+    changed dialog-keys => { root.focus(); }
+    // The folder browser's new folder dialog closed: the keys come back here.
+    property <bool> browser-naming: Browser.naming;
+    changed browser-naming => { if (!root.browser-naming) { root.focus(); } }
+    property <bool> dialog-open: PluginDialog.open;
+    // Closed, the popup's line forgets what was typed: it may be a password.
+    changed dialog-open => {
+        if (!root.dialog-open) {
+            PluginDialog.text = "";
+            root.focus();
+        }
+    }
+    // A Media page's search box closed: the keys come back here.
+    property <bool> media-typing: Finder.typing;
+    changed media-typing => { if (!self.media-typing) { root.focus(); } }
     property <string> screen: Vm.screen;
-    changed screen => {
+    // The base screen the pages were last set for: a sheet that opens or closes over it leaves
+    // its page as it is, on the same card.
+    property <string> base-shown: "home";
+    property <string> base: Vm.base;
+    function reset-pages() {
+        if (Vm.base == root.base-shown) { return; }
+        root.base-shown = Vm.base;
         Hub.reset();
         Dl.reset();
+        Finder.reset();
+        Vids.reset();
+        Lib.reset();
+        VideoHub.reset();
+    }
+    // The base can change under a sheet that stays.
+    changed base => { root.reset-pages(); }
+    changed screen => {
+        root.reset-pages();
+        LibMenu.close();
         Viewer.open = false;
         GameMenu.close();
         Prefs.reset();
@@ -232,6 +354,12 @@ export component ShellKeys inherits FocusScope {
             Osk.reopen();
             return accept;
         }
+        // A plugin's popup over its page, such as a sign-in: its line takes the typing. With a
+        // controller, ✕ on the line opened the keyboard just above.
+        if (PluginDialog.open && !PowerMenu.open && !Browser.open && !FolderList.open) {
+            if (event.repeat && event.text == Key.Return) { return accept; }
+            return PluginDialog.key(event.text) ? accept : reject;
+        }
         reject
     }
     // The keys are back here: no text field has the focus.
@@ -266,13 +394,15 @@ export component ShellKeys inherits FocusScope {
         }
         // Delete closes the newest notice: no other screen uses it.
         if (event.text == Key.Delete && Notices.count > 0) { Notices.close-newest(); return accept; }
+        if (Player.open) { Player.key(event.text); return accept; }
         if (Vm.has-trailer) { Trailers.key(event.text); return accept; }
         if (Vm.has-result-prompt) { Ask.key(event.text); return accept; }
         if (GameMenu.open) { GameMenu.key(event.text); return accept; }
+        if (LibMenu.open) { LibMenu.key(event.text); return accept; }
         if (Viewer.open) { Viewer.key(event.text); return accept; }
         if (root.sort-open) { root.sort-key(event.text); return accept; }
         // Options on a pad, or the Menu key: the shown game's menu.
-        if (event.text == Key.Menu && root.game-keys) {
+        if (event.text == Key.Menu && root.game-keys && !Screens.sheet) {
             GameMenu.show();
             return accept;
         }
@@ -280,7 +410,8 @@ export component ShellKeys inherits FocusScope {
         // Ctrl+Q quits; Ctrl+D opens Downloads.
         if (event.modifiers.control && (event.text == "q" || event.text == "Q")) { Host.quit(); return accept; }
         if (event.modifiers.control && (event.text == "d" || event.text == "D")) { Commands.navigate("downloads"); return accept; }
-        if (root.theme-key(event.text)) { return accept; }
+        // A side sheet has the keys: the theme's own wait, as the screen under it is only shown.
+        if (!Screens.sheet && root.theme-key(event.text)) { return accept; }
         // L1 and R1 jump to the section of a sheet that has a rail, round the ends. Back (○) leaves.
         if (!Screens.list && Screens.sheet && Prefs.rail && !Prefs.editing
             && (event.text == Key.Backtab || event.text == Key.Tab)) {
@@ -304,11 +435,14 @@ export component ShellKeys inherits FocusScope {
                 : "home");
             return accept;
         }
-        if (root.screen-key(event.text)) { return accept; }
+        if (!Screens.sheet && root.screen-key(event.text)) { return accept; }
         if (!Screens.list && Screens.sheet && Prefs.key(event.text)) { return accept; }
         if (Screens.list && PluginList.key(event.text)) { return accept; }
         if (Vm.screen == "game-detail" && Hub.key(event.text)) { return accept; }
         if (Vm.screen == "downloads" && Dl.key(event.text)) { return accept; }
+        if (Vm.screen == "media-catalog" && Vids.key(event.text)) { return accept; }
+        if (Vm.screen == "media-library" && Lib.key(event.text)) { return accept; }
+        if (Vm.screen == "media-hub" && VideoHub.key(event.text)) { return accept; }
         if (event.text == Key.Escape || event.text == Key.Backspace) {
             // Home is where back ends: no sound there.
             if (!Screens.home) { Host.play-sound("back"); }
@@ -321,7 +455,7 @@ export component ShellKeys inherits FocusScope {
 }
 
 // What opens over the screens, each while it is open, the later over the earlier: the top bar's
-// tray, the install prompt, the screenshot viewer, a trailer, the game menu, the result prompt, Send ratings, the
+// tray, the install prompt, the screenshot viewer, a trailer, a video of the Media Library, the game menu, the result prompt, Send ratings, the
 // folder browser, Install OS, the power menu, the dialog before Restart or Shut down on a desktop,
 // and the closing screen over everything. Put it over
 // your screens, the size of the window. `ShellKeys` sends each one its keys.
@@ -334,7 +468,10 @@ export component Overlays inherits Rectangle {
     if Vm.has-install-prompt : InstallPrompt { width: parent.width; height: parent.height; }
     if Viewer.open : ShotViewer { width: parent.width; height: parent.height; }
     if Vm.has-trailer : TrailerPlayer { width: parent.width; height: parent.height; }
+    if Player.open : VideoPlayer { width: parent.width; height: parent.height; }
     if GameMenu.open : GameMenuSheet { width: parent.width; height: parent.height; }
+    if LibMenu.open : LibraryMenuSheet { width: parent.width; height: parent.height; }
+    if PluginDialog.open : PluginDialogSheet { width: parent.width; height: parent.height; }
     if Vm.has-result-prompt : ResultPrompt { width: parent.width; height: parent.height; }
     if Vm.ratings.open : SendRatings { width: parent.width; height: parent.height; }
     // The folder sheets stay while they fade out (`Leaving`); they take no key then.

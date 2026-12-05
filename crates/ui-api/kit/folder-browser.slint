@@ -5,23 +5,27 @@ import { Look } from "look.slint";
 import { Reveal } from "reveal.slint";
 import { Sheet, Motion } from "motion.slint";
 import { Icon } from "icon.slint";
-import { Osk } from "keyboard.slint";
+import { Osk, TextField } from "keyboard.slint";
 import { Brand } from "../brand.slint";
 import { LoadingRow } from "loading.slint";
-import { Ask, AskKeys } from "ask.slint";
+import { Ask, AskKeys, Hint } from "ask.slint";
 
 // The folder browser: a sheet over everything while `Vm.browser.open`. The places on one side,
 // the folder's folders (and for a restore its backups) in the middle, and what the focused one
 // is on the other side. Each shell shows it and sends it the keys first (`Browser.key`). It is
 // open for one purpose (`Vm.browser.purpose`): to restore a backup ("Restore from another
-// folder"), or to pick a folder, with "Use this folder" for the folder shown.
+// folder"), or to pick a folder, with "Use this folder" for the folder shown and "New folder".
 //
 // Keys: Up and Down move in a pane; Left and Right, or L1 and R1, go between the places and the
-// files. ✕ (Enter) opens a place or a folder (a drive that isn't mounted mounts first), and asks
-// to restore a backup; △ (/) asks too, and for a pick uses the folder shown.
-// ○ (Escape) clears the typed text first, then goes up a folder (the places: closes; the top:
-// closes). □ (Insert) or Ctrl+H shows the hidden folders, or not. Letters type into the text
-// that filters the files, Backspace takes the last one back. A restore asks once, in a dialog.
+// files. Up from a pane's first row goes to the buttons at the top (`pane` 2), where Left and
+// Right move, ✕ presses, and Down or ○ goes back to the files. ✕ (Enter) opens a place or a
+// folder (a drive that isn't mounted mounts first), and asks to restore a backup; △ (/) asks
+// too, and for a pick uses the folder shown. For a pick, ☰ (Options, Menu) or Ctrl+N asks the
+// name of a new folder in a dialog, with the on-screen keyboard on a controller; Enter or the
+// keyboard's Done makes it, and the browser opens it. ○ (Escape) clears the typed text first,
+// then goes up a folder (the places: closes; the top: closes). □ (Insert) or Ctrl+H shows the
+// hidden folders, or not. Letters type into the text that filters the files, Backspace takes
+// the last one back. A restore asks once, in a dialog.
 // Mouse: a click opens a place or a folder, asks to restore a backup, and imports an archive
 // (a system files import); the wheel scrolls.
 // For a moment after a click opens a folder, clicks wait: the second click of a double click
@@ -29,10 +33,35 @@ import { Ask, AskKeys } from "ask.slint";
 export global Browser {
     out property <bool> open: Vm.browser.open;
     out property <bool> picking: Vm.browser.purpose == "pick";
-    // Picking the archive of a plugin's system files: an archive imports, with no dialog.
-    out property <bool> archives: Vm.browser.purpose == "system-files";
-    // 0: the places; 1: the files.
+    // A file's row acts at once, with no dialog: the archive of a plugin's system files
+    // imports, and a picture for a Media Library card is chosen.
+    out property <bool> archives: Vm.browser.purpose == "system-files" || root.art;
+    // Picking a picture for a Media Library card: a picture is chosen, with no dialog.
+    out property <bool> art: Vm.browser.purpose == "art";
+    // 0: the places; 1: the files; 2: the buttons at the top.
     in-out property <int> pane: 1;
+    // The buttons at the top, in order, and the one the keys are on in pane 2.
+    out property <[string]> buttons: root.picking ? ["hidden", "new-folder", "use", "close"] : ["hidden", "close"];
+    in-out property <int> at-button;
+    // The dialog that asks a new folder's name shows, and the name typed.
+    in-out property <bool> naming;
+    in-out property <string> name;
+    // The hints while the dialog asks the name: the on-screen keyboard's while it is open, and
+    // with a controller, ✕ to open it again.
+    out property <[Hint]> naming-hints: Osk.open ? [
+        { pad: "✕", key: "Enter", label: "Type" },
+        { pad: "□", key: "⌫", label: "Delete" },
+        { pad: "△", key: "Space", label: "Space" },
+        { pad: "R2", key: "Enter", label: "Create" },
+        { pad: "○", key: "Esc", label: "Close" },
+    ] : Osk.pad ? [
+        { pad: "✕", key: "Enter", label: "Keyboard" },
+        { pad: "☰", key: "Enter", label: "Create" },
+        { pad: "○", key: "Esc", label: "Cancel" },
+    ] : [
+        { pad: "☰", key: "Enter", label: "Create" },
+        { pad: "○", key: "Esc", label: "Cancel" },
+    ];
     in-out property <int> at-place;
     in-out property <int> at-entry;
     // The backup the dialog asks about, by its index in the files; -1 while no dialog shows.
@@ -54,7 +83,9 @@ export global Browser {
     public function arrived() {
         root.pane = 1;
         root.at-entry = 0;
+        root.at-button = root.picking ? 2 : 0;
         root.confirm = -1;
+        root.naming = false;
         root.typed = "";
         // The place the folder is, else the one the focus was on.
         root.at-place = Vm.browser.place >= 0 ? Vm.browser.place
@@ -62,6 +93,7 @@ export global Browser {
     }
     public function close() {
         root.confirm = -1;
+        root.naming = false;
         Commands.close-browser();
         Host.play-sound("back");
     }
@@ -80,6 +112,34 @@ export global Browser {
         if (!root.picking) { return; }
         Commands.use-folder();
         Host.play-sound("select");
+    }
+    // A pick: the dialog that asks the new folder's name.
+    public function new-folder() {
+        if (!root.picking) { return; }
+        root.name = "";
+        root.naming = true;
+        Host.play-sound("select");
+    }
+    // The name typed: the core makes the folder and opens it, and the dialog closes then
+    // (`arrived`). A name it refuses leaves the dialog up, and a notice says why.
+    public function create() {
+        Commands.new-folder(root.name);
+        Host.play-sound("select");
+    }
+    public function stop-naming() {
+        root.naming = false;
+        Host.play-sound("back");
+    }
+    // The button `id` of `buttons`, pressed.
+    public function press(id: string) {
+        if (id == "hidden") { root.toggle-hidden(); }
+        else if (id == "new-folder") { root.new-folder(); }
+        else if (id == "use") { root.use(); }
+        else { root.close(); }
+    }
+    public pure function button-label(id: string) -> string {
+        id == "hidden" ? (Vm.browser.hidden ? "Hide hidden" : "Show hidden")
+            : id == "new-folder" ? "New folder" : id == "use" ? "Use this folder" : "Close"
     }
     public function up() {
         if (Vm.browser.parent == "") { root.close(); return; }
@@ -100,10 +160,14 @@ export global Browser {
             root.ask(i);
         }
     }
-    // Imports the archive `i`, and the browser closes.
+    // Imports the archive `i`, or chooses the picture `i`, and the browser closes.
     public function import(i: int) {
         if (i < 0 || i >= root.entries || Vm.browser.entries[i].folder) { return; }
-        Commands.import-system-files(Vm.browser.folder, Vm.browser.entries[i].path);
+        if (root.art) {
+            Commands.browse-choose(Vm.browser.entries[i].path);
+        } else {
+            Commands.import-system-files(Vm.browser.folder, Vm.browser.entries[i].path);
+        }
         Host.play-sound("select");
     }
     // The dialog for the backup `i`. A backup a newer Marah Launcher made can't be restored.
@@ -157,6 +221,25 @@ export global Browser {
     // Control ones it has no use for, so nothing behind it moves. A held key repeats only the
     // moves and Backspace: a held ✕ must not answer the dialog it opened.
     public function key(text: string, repeat: bool, control: bool) -> bool {
+        // The dialog that asks a new folder's name: the on-screen keyboard takes the keys while
+        // it is open. A physical keyboard types into the field; Enter there makes the folder.
+        if (root.naming) {
+            if (Osk.open) { return Osk.key(text, repeat, control); }
+            if (text == Key.Escape) {
+                if (!repeat) { root.stop-naming(); }
+                return true;
+            }
+            if (text == Key.Menu) {
+                if (!repeat) { root.create(); }
+                return true;
+            }
+            // A controller's ✕ opens the keyboard again; its other buttons do nothing here.
+            if (Osk.pad) {
+                if (text == Key.Return && !repeat && Osk.owner != "") { Osk.reopen(); }
+                return true;
+            }
+            return text == Key.Return && repeat;
+        }
         if (repeat && !control && text != Key.UpArrow && text != Key.DownArrow && text != Key.PageUp
             && text != Key.PageDown && text != Key.Backspace) {
             return true;
@@ -175,12 +258,29 @@ export global Browser {
         }
         if (control) {
             if (text == "h" || text == "H") { root.toggle-hidden(); return true; }
+            if ((text == "n" || text == "N") && root.picking) { root.new-folder(); return true; }
             return false;
         }
         // The panes don't swap sides right to left: the keys go where the panes are.
         let toward-places = Key.LeftArrow;
         let toward-files = Key.RightArrow;
-        if (text == Key.UpArrow || text == Key.DownArrow) {
+        if (text == Key.Menu) {
+            root.new-folder();
+        } else if (root.pane == 2 && (text == Key.LeftArrow || text == Key.RightArrow)) {
+            let to = Math.clamp(root.at-button + (text == Key.RightArrow ? 1 : -1), 0, root.buttons.length - 1);
+            if (to != root.at-button) { root.at-button = to; Host.play-sound("move"); }
+        } else if (root.pane == 2 && (text == Key.DownArrow || text == Key.Escape)) {
+            root.pane = 1;
+            Host.play-sound("move");
+        } else if (root.pane == 2 && text == Key.Return) {
+            root.press(root.buttons[root.at-button]);
+        } else if (root.pane == 2 && text == Key.UpArrow) {
+            // The top: nothing is over the buttons.
+        } else if (text == Key.UpArrow && (root.pane == 0 ? root.at-place == 0 : root.at-entry == 0)) {
+            root.pane = 2;
+            root.at-button = Math.min(root.at-button, root.buttons.length - 1);
+            Host.play-sound("move");
+        } else if (text == Key.UpArrow || text == Key.DownArrow) {
             root.step(text == Key.DownArrow ? 1 : -1);
         } else if (text == Key.PageUp || text == Key.PageDown) {
             root.step(text == Key.PageDown ? 8 : -8);
@@ -327,6 +427,8 @@ component Fact inherits VerticalLayout {
 component SheetButton inherits Rectangle {
     in property <string> text;
     in property <bool> lit;
+    // The keys are on it: in the buttons at the top, only that one is lit.
+    in property <bool> focused;
     in property <string> name;
     callback clicked();
     height: 44 * Look.px;
@@ -338,7 +440,7 @@ component SheetButton inherits Rectangle {
     animate transform-scale { duration: Motion.press; }
     accessible-role: button;
     accessible-label: root.name;
-    accessible-item-selected: root.lit;
+    accessible-item-selected: root.focused;
     accessible-action-default => { root.clicked(); }
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
     label := Text {
@@ -373,6 +475,12 @@ export component FolderBrowser inherits Rectangle {
     property <string> here: Vm.browser.crumbs[Vm.browser.crumbs.length - 1].path;
     // The focused file; an empty one when there is none.
     property <BrowseEntry> entry: Vm.browser.entries[Browser.at-entry];
+    // The keys are on the button `id` at the top.
+    pure function on-button(id: string) -> bool {
+        Browser.pane == 2 && Browser.buttons[Browser.at-button] == id
+    }
+    // A dialog is up: the restore's, or the new folder's name.
+    property <bool> dialog: Browser.asking || Browser.naming;
 
     accessible-role: groupbox;
     accessible-label: "folder-browser";
@@ -451,26 +559,41 @@ export component FolderBrowser inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     SheetButton {
-                        text: Vm.browser.hidden ? "Hide hidden" : "Show hidden";
+                        text: Browser.button-label("hidden");
                         name: "browser-hidden";
-                        lit: Vm.browser.hidden;
+                        focused: root.on-button("hidden");
+                        lit: Browser.pane == 2 ? self.focused : Vm.browser.hidden;
                         clicked => { Browser.toggle-hidden(); }
                     }
                 }
                 if Browser.picking : VerticalLayout {
                     alignment: center;
                     SheetButton {
-                        text: "Use this folder";
+                        text: Browser.button-label("new-folder");
+                        name: "browser-new-folder";
+                        focused: root.on-button("new-folder");
+                        lit: self.focused;
+                        clicked => { Browser.new-folder(); }
+                    }
+                }
+                if Browser.picking : VerticalLayout {
+                    alignment: center;
+                    SheetButton {
+                        text: Browser.button-label("use");
                         name: "browser-use";
-                        lit: true;
+                        focused: root.on-button("use");
+                        // The main button, but while the keys are on another one.
+                        lit: Browser.pane != 2 || self.focused;
                         clicked => { Browser.use(); }
                     }
                 }
                 VerticalLayout {
                     alignment: center;
                     SheetButton {
-                        text: "Close";
+                        text: Browser.button-label("close");
                         name: "browser-close";
+                        focused: root.on-button("close");
+                        lit: self.focused;
                         clicked => { Browser.close(); }
                     }
                 }
@@ -538,14 +661,14 @@ export component FolderBrowser inherits Rectangle {
                                 // The rows come in a step after another, at most a few steps.
                                 r := Reveal { order: Math.min(i, Motion.stagger-cap); }
                                 opacity: r.fade;
-                                icon: entry.folder ? "folder" : "archive";
+                                icon: entry.folder ? "folder" : Browser.art ? "card" : "archive";
                                 name: entry.folder || Browser.archives ? entry.name : entry.date;
                                 detail: entry.folder ? entry.detail : Browser.archives ? entry.size : entry.newer ? "Newer " + Brand.name : entry.size;
                                 dim: entry.newer;
                                 lit: Browser.pane == 1 && Browser.at-entry == i;
                                 marked: Browser.pane != 1 && Browser.at-entry == i;
                                 accessible-role: list-item;
-                                accessible-label: entry.folder ? "browser-folder" : Browser.archives ? "browser-archive" : "browser-backup";
+                                accessible-label: entry.folder ? "browser-folder" : Browser.art ? "browser-picture" : Browser.archives ? "browser-archive" : "browser-backup";
                                 accessible-value: entry.name;
                                 accessible-description: entry.folder ? entry.detail : entry.newer ? "newer" : "";
                                 accessible-item-selected: Browser.pane == 1 && Browser.at-entry == i;
@@ -558,7 +681,7 @@ export component FolderBrowser inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         text: Vm.browser.filter != "" ? "Nothing here holds “" + Vm.browser.filter + "”"
-                            : Browser.picking ? "No folders here" : Browser.archives ? "No archives here" : "No backups here";
+                            : Browser.picking ? "No folders here" : Browser.art ? "No pictures here" : Browser.archives ? "No archives here" : "No backups here";
                         font-size: 19 * Look.tpx;
                         color: Look.text3;
                         horizontal-alignment: center;
@@ -600,7 +723,7 @@ export component FolderBrowser inherits Rectangle {
                             Fact { name: "File"; value: root.entry.name; }
                             Fact { name: "Size"; value: root.entry.size; }
                             SheetButton {
-                                text: "Import";
+                                text: Browser.art ? "Choose" : "Import";
                                 name: "browser-import";
                                 clicked => { Browser.import(Browser.at-entry); }
                             }
@@ -639,7 +762,7 @@ export component FolderBrowser inherits Rectangle {
                 padding-left: 24 * Look.px;
                 padding-right: 24 * Look.px;
                 spacing: 24 * Look.px;
-                if !Browser.picking && Vm.backup.failed && Vm.backup.status != "" : Text {
+                if !Browser.naming && !Browser.picking && Vm.backup.failed && Vm.backup.status != "" : Text {
                     text: Vm.backup.status;
                     font-size: 16 * Look.tpx;
                     color: Tokens.color-danger;
@@ -647,21 +770,23 @@ export component FolderBrowser inherits Rectangle {
                     overflow: elide;
                     horizontal-stretch: 1;
                 }
-                // While the dialog is up, its keys; the browser's come back when it closes.
-                for h in Browser.asking ? AskKeys.hints : [] : KeyHint { pad: h.pad; key: h.key; label: h.label; }
+                // While a dialog is up, its keys; the browser's come back when it closes.
+                for h in Browser.asking ? AskKeys.hints : Browser.naming ? Browser.naming-hints : [] : KeyHint { pad: h.pad; key: h.key; label: h.label; }
                 // ✕ does nothing in an empty folder: no hint for it there.
-                if !Browser.asking && (Browser.pane == 0 || Browser.entries > 0) : KeyHint {
+                if !root.dialog && (Browser.pane != 1 || Browser.entries > 0) : KeyHint {
                     pad: "✕";
                     key: "Enter";
-                    label: Browser.pane == 0 ? (Vm.browser.places[Browser.at-place].mounted ? "Go" : "Mount")
-                        : root.entry.folder ? "Open" : Browser.archives ? "Import" : root.entry.newer ? "Can't restore" : "Restore";
+                    label: Browser.pane == 2 ? Browser.button-label(Browser.buttons[Browser.at-button])
+                        : Browser.pane == 0 ? (Vm.browser.places[Browser.at-place].mounted ? "Go" : "Mount")
+                        : root.entry.folder ? "Open" : Browser.art ? "Choose" : Browser.archives ? "Import" : root.entry.newer ? "Can't restore" : "Restore";
                 }
-                if !Browser.asking && Browser.picking : KeyHint { pad: "△"; key: "/"; label: "Use this folder"; }
-                if !Browser.asking : KeyHint { pad: "○"; key: "Esc"; label: Browser.typed != "" ? "Clear" : Browser.pane == 0 || Vm.browser.parent == "" ? "Close" : "Up a folder"; }
-                if !Browser.asking : KeyHint { pad: "L1  R1"; key: "← →"; label: "Places / Files"; }
-                if !Browser.asking : KeyHint { pad: "□"; key: "Ctrl+H"; label: Vm.browser.hidden ? "Hide hidden" : "Show hidden"; }
+                if !root.dialog && Browser.picking : KeyHint { pad: "△"; key: "/"; label: "Use this folder"; }
+                if !root.dialog && Browser.picking : KeyHint { pad: "☰"; key: "Ctrl+N"; label: "New folder"; }
+                if !root.dialog : KeyHint { pad: "○"; key: "Esc"; label: Browser.pane == 2 ? "Back" : Browser.typed != "" ? "Clear" : Browser.pane == 0 || Vm.browser.parent == "" ? "Close" : "Up a folder"; }
+                if !root.dialog : KeyHint { pad: "L1  R1"; key: "← →"; label: "Places / Files"; }
+                if !root.dialog : KeyHint { pad: "□"; key: "Ctrl+H"; label: Vm.browser.hidden ? "Hide hidden" : "Show hidden"; }
                 Rectangle { horizontal-stretch: 1; }
-                if !Browser.asking && Vm.input-mode != "gamepad" : Text {
+                if !root.dialog && Vm.input-mode != "gamepad" : Text {
                     text: "Type to find";
                     font-size: 16 * Look.tpx;
                     color: Look.text3;
@@ -693,6 +818,89 @@ export component FolderBrowser inherits Rectangle {
                 cancel-name: "browser-confirm-cancel";
                 action-name: "browser-confirm-restore";
                 picked(choice) => { Browser.answer(choice == 1); }
+            }
+        }
+    }
+
+    // The dialog that asks a new folder's name: a click outside it gives up.
+    if Browser.naming : Rectangle {
+        accessible-role: groupbox;
+        accessible-label: "browser-new-folder-dialog";
+        accessible-value: Vm.browser.shown;
+        Sheet {
+            width: parent.width;
+            height: parent.height;
+            card-width: Math.min(root.width - 96 * Look.px, 640 * Look.px);
+            card-height: naming.preferred-height;
+            outside => { Browser.stop-naming(); }
+            naming := VerticalLayout {
+                padding: 24 * Look.px;
+                spacing: 8 * Look.px;
+                Text {
+                    text: "New folder";
+                    font-size: 24 * Look.tpx;
+                    font-weight: 700;
+                    color: Tokens.color-text;
+                    horizontal-alignment: Look.rtl ? right : left;
+                    accessible-role: text;
+                    accessible-label: "browser-new-folder-title";
+                    accessible-value: self.text;
+                }
+                Text {
+                    text: "In " + Vm.browser.shown + ". The browser opens it once it is made.";
+                    font-size: 17 * Look.tpx;
+                    color: Tokens.color-text-muted;
+                    wrap: word-wrap;
+                    horizontal-alignment: Look.rtl ? right : left;
+                }
+                Rectangle { height: 8 * Look.px; }
+                Rectangle {
+                    height: 50 * Look.tpx;
+                    border-radius: 10 * Look.px;
+                    background: Tokens.color-shade.with-alpha(0.251);
+                    border-width: 2 * Look.px;
+                    border-color: Tokens.color-focus;
+                    if Browser.name == "" : Text {
+                        x: 14 * Look.px;
+                        width: parent.width - 28 * Look.px;
+                        height: parent.height;
+                        text: "Folder name";
+                        font-size: 18 * Look.tpx;
+                        color: Look.text3;
+                        vertical-alignment: center;
+                        horizontal-alignment: Look.rtl ? right : left;
+                    }
+                    TextField {
+                        x: 14 * Look.px;
+                        width: parent.width - 28 * Look.px;
+                        height: parent.height;
+                        name: "browser-folder-name";
+                        title: "New folder";
+                        text <=> Browser.name;
+                        font-size: 18 * Look.tpx;
+                        font-family: Tokens.font-family;
+                        text-color: Tokens.color-text;
+                        horizontal-alignment: Look.rtl ? right : left;
+                        init => { self.focus(); }
+                        accepted => { Browser.create(); }
+                    }
+                }
+                Rectangle { height: 12 * Look.px; }
+                HorizontalLayout {
+                    spacing: 12 * Look.px;
+                    alignment: Look.rtl ? start : end;
+                    SheetButton {
+                        text: "Cancel";
+                        name: "browser-new-folder-cancel";
+                        clicked => { Browser.stop-naming(); }
+                    }
+                    SheetButton {
+                        text: "Create";
+                        name: "browser-new-folder-create";
+                        lit: true;
+                        clicked => { Browser.create(); }
+                    }
+                }
             }
         }
     }

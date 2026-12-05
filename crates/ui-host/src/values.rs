@@ -6,6 +6,12 @@
 //!   is its `serde` name.
 //! - The fields [`launcher_ui_api::mark`] names take a form of their own: an image, a color, an
 //!   optional part with its `has-` flag, or a long list of cards kept in place.
+//! - With a [`Seen`], a top-level field whose data is the same as at the last conversion is
+//!   left out: the theme already has its values.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::Hasher;
 
 use launcher_ui_api::{AppView, ImageRef, mark};
 use serde::Serialize;
@@ -24,11 +30,76 @@ pub(crate) struct Values<'a> {
     pub cards: Option<(&'a CardModels, &'a AppView)>,
     /// A card's cover loads only when this is true: a card far from the screen asks for none.
     pub want_covers: bool,
+    /// The top-level fields as last converted: a field with the same data is left out.
+    pub seen: Option<&'a RefCell<Seen>>,
+    /// The top-level fields known to have the data they had last time: the core kept them as
+    /// they were. With `seen`, they are left out without hashing their data.
+    pub same: &'a [&'static str],
+}
+
+/// What the last conversion of each top-level field gave: a hash of its data, and the images it
+/// asked for. While the images and the grids' windows stay as they were, a field whose data
+/// hashes the same converts to the same values: it is left out, and its images are asked for
+/// again, so they stay loaded and keep loading. Clear it when the images or the windows change,
+/// and for a new theme instance.
+#[derive(Default)]
+pub(crate) struct Seen {
+    fields: HashMap<String, (u64, Vec<Asked>)>,
+}
+
+impl Seen {
+    pub(crate) fn clear(&mut self) {
+        self.fields.clear();
+    }
+}
+
+/// One image a field asked for.
+struct Asked {
+    image: ImageRef,
+    size: ImageSize,
+    crop: Crop,
+    want: bool,
+}
+
+/// The images, writing down each one asked for.
+struct Recording<'a> {
+    images: &'a dyn ImageSource,
+    asked: RefCell<Vec<Asked>>,
+}
+
+impl ImageSource for Recording<'_> {
+    fn image(&self, image: &ImageRef, size: ImageSize, crop: Crop, want: bool) -> slint::Image {
+        self.asked.borrow_mut().push(Asked { image: image.clone(), size, crop, want });
+        self.images.image(image, size, crop, want)
+    }
+    fn failed(&self, image: &ImageRef, size: ImageSize, crop: Crop) -> bool {
+        self.images.failed(image, size, crop)
+    }
+    fn near(&self, grid: &str, index: usize) -> bool {
+        self.images.near(grid, index)
+    }
+}
+
+/// A hash of `value`'s data, from its JSON form. `None` when
+/// it has no JSON form: the field then always converts.
+fn hash_of<T: Serialize + ?Sized>(value: &T) -> Option<u64> {
+    // The text first, then one hash over it: the hasher fed token by token cost more than the
+    // text, on a list of thousands of cards.
+    thread_local! {
+        static TEXT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    }
+    TEXT.with_borrow_mut(|text| {
+        text.clear();
+        serde_json::to_writer(&mut *text, value).ok()?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        hasher.write(text);
+        Some(hasher.finish())
+    })
 }
 
 impl Values<'_> {
     pub(crate) fn new(images: &dyn ImageSource) -> Values<'_> {
-        Values { images, cards: None, want_covers: true }
+        Values { images, cards: None, want_covers: true, seen: None, same: &[] }
     }
 
     /// `value` as a Slint value.
@@ -334,7 +405,47 @@ impl<'s> Fields<'s> {
     }
 
     fn field<T: Serialize + ?Sized>(&mut self, name: &str, value: &T) -> Result<(), Error> {
-        let out = value.serialize(self.values.at(name, &self.owner, self.platform.as_deref()))?;
+        let Some(seen) = self.values.seen else {
+            let out = value.serialize(self.values.at(name, &self.owner, self.platform.as_deref()))?;
+            return self.push(name, out);
+        };
+        // A top-level field: left out when its data is as last time, with its images asked
+        // for again. A field known to be the same isn't even hashed.
+        if self.values.same.contains(&name)
+            && let Some((_, asked)) = seen.borrow().fields.get(name)
+        {
+            for a in asked {
+                self.values.images.image(&a.image, a.size, a.crop, a.want);
+            }
+            return Ok(());
+        }
+        let hash = hash_of(value);
+        if let Some(hash) = hash
+            && let Some((last, asked)) = seen.borrow().fields.get(name)
+            && *last == hash
+        {
+            for a in asked {
+                self.values.images.image(&a.image, a.size, a.crop, a.want);
+            }
+            return Ok(());
+        }
+        let recording = Recording { images: self.values.images, asked: RefCell::default() };
+        let values = Values {
+            images: &recording,
+            cards: self.values.cards,
+            want_covers: self.values.want_covers,
+            seen: None,
+            same: &[],
+        };
+        let out = value.serialize(values.at(name, &self.owner, self.platform.as_deref()))?;
+        self.push(name, out)?;
+        if let Some(hash) = hash {
+            seen.borrow_mut().fields.insert(name.to_owned(), (hash, recording.asked.into_inner()));
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, name: &str, out: Out) -> Result<(), Error> {
         let name = kebab(name);
         match out {
             Out::Fields(_) => self.fields.push((name, out.value())),
@@ -435,6 +546,73 @@ mod tests {
         missing: Option<String>,
     }
 
+    /// Images that are never in, counting the asks.
+    #[derive(Default)]
+    struct Counted(RefCell<usize>);
+
+    impl ImageSource for Counted {
+        fn image(&self, _: &ImageRef, _: ImageSize, _: Crop, _: bool) -> slint_interpreter::Image {
+            *self.0.borrow_mut() += 1;
+            slint_interpreter::Image::default()
+        }
+        fn failed(&self, _: &ImageRef, _: ImageSize, _: Crop) -> bool {
+            false
+        }
+        fn near(&self, _: &str, _: usize) -> bool {
+            true
+        }
+    }
+
+    /// A thumbnail, as a view model marks one.
+    struct Thumb(ImageRef);
+
+    impl Serialize for Thumb {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.serialize_newtype_struct(mark::THUMB, &self.0)
+        }
+    }
+
+    #[derive(Serialize)]
+    struct Top {
+        title: String,
+        art: Thumb,
+    }
+
+    fn top(title: &str) -> Top {
+        Top { title: title.into(), art: Thumb(ImageRef::TitleArt { id: "tvmaze-1".into() }) }
+    }
+
+    #[test]
+    fn a_top_level_field_with_the_same_data_is_left_out_and_asks_for_its_images_again() {
+        let (images, seen) = (Counted::default(), RefCell::new(Seen::default()));
+        let names = |value: &Top| -> Vec<String> {
+            let values = Values { images: &images, cards: None, want_covers: true, seen: Some(&seen), same: &[] };
+            values.fields(value).unwrap().into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(&top("a")), ["title", "art"], "the first time, all");
+        assert_eq!(*images.0.borrow(), 1);
+        assert_eq!(names(&top("a")), Vec::<String>::new(), "the same data: none");
+        assert_eq!(*images.0.borrow(), 2, "its image asked for again, so it stays loaded");
+        assert_eq!(names(&top("b")), ["title"], "only what changed");
+        seen.borrow_mut().clear();
+        assert_eq!(names(&top("b")), ["title", "art"], "cleared: all again");
+    }
+
+    #[test]
+    fn a_field_known_to_be_the_same_is_left_out_unhashed_once_seen() {
+        let (images, seen) = (Counted::default(), RefCell::new(Seen::default()));
+        let names = |value: &Top, same: &[&'static str]| -> Vec<String> {
+            let values = Values { images: &images, cards: None, want_covers: true, seen: Some(&seen), same };
+            values.fields(value).unwrap().into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names(&top("a"), &["art"]), ["title", "art"], "never seen: it converts");
+        // The art's data is the same, but a changed title shows `same` is trusted, not checked.
+        let other = Top { title: "b".into(), art: Thumb(ImageRef::TitleArt { id: "tvmaze-2".into() }) };
+        assert_eq!(names(&other, &["art"]), ["title"], "the art is left out as the core said");
+        assert_eq!(*images.0.borrow(), 2, "its image asked for again, so it stays loaded");
+        assert_eq!(names(&other, &[]), ["art"], "not said: its new data converts");
+    }
+
     #[test]
     fn a_nested_struct_becomes_structs_with_kebab_cased_fields() {
         let value = of(&Outer { inner: Inner { long_name: "a".into(), count: 3 }, on: true, missing: None });
@@ -501,7 +679,6 @@ mod tests {
             platform: "PS4".into(),
             system: launcher_ui_api::GameSystemVm { name: "PlayStation 4".into(), color: Some([0, 0x70, 0xd1]) },
             cover: None,
-            selected: false,
             badges: Vec::new(),
             release_year: None,
             rating: None,

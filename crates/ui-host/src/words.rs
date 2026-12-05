@@ -11,7 +11,7 @@
 //! empty text, which most fields can hold.
 
 use launcher_api::{ActionStyle, Tone};
-use launcher_core::{JobPhase, Sort, TorrentButton, TrayShow};
+use launcher_core::{JobPhase, MediaSort, Sort, TorrentButton, TrayShow};
 use launcher_ui_api::{FieldKind, NoticeKind, ScreenId, SlotKind, contract};
 use serde::Serialize;
 
@@ -88,6 +88,16 @@ impl Row {
 /// reads as a list. A list only in `types.slint`, or written as prose, needs its row by hand.
 fn rows() -> Vec<Row> {
     let sorts = every!(Sort: Title, Played, Size, Smallest, Rating, Release, Compat, Added);
+    let media_sorts = every!(MediaSort: Title, Newest, Watched, Length, Size);
+    // The Media Catalog's sorts start with its own, Newest, and have no Recently watched.
+    let media_words = |catalog: bool| -> Vec<String> {
+        let mut sorts: Vec<MediaSort> = media_sorts.to_vec();
+        if catalog {
+            sorts.retain(|s| *s != MediaSort::Watched);
+            sorts.sort_by_key(|s| *s != MediaSort::Newest);
+        }
+        sorts.iter().map(|s| s.as_str().to_owned()).collect()
+    };
     let phases = every!(JobPhase: Queued, Downloading, Verifying, Unpacking, Paused, Done, Failed, Cancelled);
     let buttons = every!(
         TorrentButton: Start,
@@ -104,7 +114,7 @@ fn rows() -> Vec<Row> {
     vec![
         of_enum(
             "SlotKind",
-            serde_words(every!(SlotKind: Badge, Action, Section, Block, SettingsPanel)),
+            serde_words(every!(SlotKind: Badge, Action, Section, Block, SettingsPanel, Dialog)),
             ("Slot", "kind"),
         ),
         of_enum("Tone", serde_words(every!(Tone: Neutral, Info, Success, Warning, Danger)), ("Slot", "tone")),
@@ -113,7 +123,7 @@ fn rows() -> Vec<Row> {
         doc(("GameCardVm", "availability"), ("GameCard", "availability")),
         doc(("LibraryVm", "sort"), ("Library", "sort")).core(sorts.iter().map(|s| s.as_str().to_owned()).collect()),
         doc(("BootStepVm", "state"), ("BootStep", "state")),
-        of_enum("FieldKind", serde_words(every!(FieldKind: Toggle, Number, Text, Choice)), ("Field", "kind")),
+        of_enum("FieldKind", serde_words(every!(FieldKind: Toggle, Number, Text, Choice, List)), ("Field", "kind")),
         doc(("ReleaseVm", "system"), ("Release", "system")),
         doc(("ReleaseVm", "availability"), ("Release", "availability")),
         doc(("VerdictVm", "level"), ("Verdict", "level")),
@@ -127,6 +137,7 @@ fn rows() -> Vec<Row> {
         doc(("GameDetailVm", "your_result"), ("GameDetail", "your-result")),
         doc(("DownloadVm", "state"), ("Download", "state"))
             .core(phases.iter().map(|p| p.as_str().to_owned()).collect()),
+        doc(("DownloadVm", "actions"), ("Download", "actions")),
         doc(("EmulatorVm", "status"), ("Emulator", "status")),
         doc(("PluginRowVm", "kind"), ("PluginRow", "kind")),
         doc(("RunningVm", "state"), ("Running", "state")),
@@ -148,6 +159,12 @@ fn rows() -> Vec<Row> {
         doc(("SystemJobVm", "kind"), ("SystemJobItem", "kind")),
         doc(("SystemJobVm", "state"), ("SystemJobItem", "state")),
         doc(("DriveItemVm", "kind"), ("DriveItem", "kind")),
+        doc(("MediaVm", "library_filter"), ("Vm", "library-filter")),
+        doc(("MediaVm", "video_sort"), ("Vm", "video-sort")).core(media_words(true)),
+        doc(("MediaVm", "library_sort"), ("Vm", "library-sort")).core(media_words(false)),
+        doc(("LibraryCardVm", "kind"), ("LibraryCard", "kind")),
+        doc(("MediaHubVm", "kind"), ("MediaHub", "kind")),
+        doc(("VideoPlayingVm", "save"), ("VideoPlaying", "save")),
         doc(("DriveItemVm", "actions"), ("DriveItem", "actions")),
         of_enum("NoticeKind", serde_words(every!(NoticeKind: Info, Success, Error)), ("Notice", "kind")),
         of_enum(
@@ -162,11 +179,15 @@ fn rows() -> Vec<Row> {
                 Emulators,
                 Themes,
                 Plugin,
-                GameSettings
+                GameSettings,
+                MediaCatalog,
+                MediaLibrary,
+                MediaHub
             )),
             ("Vm", "screen"),
         ),
         doc(("AppView", "nav_direction"), ("Vm", "nav-direction")),
+        doc(("SettingsVm", "keyboard_language"), ("Vm", "keyboard-language")),
     ]
 }
 

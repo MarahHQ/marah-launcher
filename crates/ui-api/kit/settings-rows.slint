@@ -65,13 +65,22 @@ export global Prefs {
     // The section the mouse wheel scrolled into view, which the rail lights; -1 when the rail
     // lights the focused section. A key puts it back to -1.
     in-out property <int> seen: -1;
-    // A text row is open for typing.
+    // A text row is open for typing, with what its text box holds. The text box keeps what is
+    // typed here, so a render that builds the row again doesn't lose it.
     in-out property <bool> editing;
     in-out property <string> edit-text;
+    // What the player typed last in the open text box: a text box built again with it goes on
+    // at its end, and doesn't select it to type over.
+    in-out property <string> edit-typed;
     // The last key for the focused row: left (-1), right (1) or Return (0). `serial` counts
     // the keys, so the focused row sees each one.
     in-out property <int> pending;
     in-out property <int> serial;
+    // On a list row, the chip the keys are on: the row (`chip-section`, `chip-row`) and the
+    // item's place, or -1 for "Add". Here, not in the row, so a redraw of the page keeps it.
+    in-out property <int> chip-section: -1;
+    in-out property <int> chip-row: -1;
+    in-out property <int> chip: -1;
     // A tab with no rows to focus (THIS PC) scrolls with Up and Down: `scroll-by` is the last
     // step (-1 or 1), and `scroll-serial` counts them, so the sheet sees each one.
     in-out property <int> scroll-by;
@@ -644,34 +653,149 @@ export component Editor inherits Rectangle {
         name: "editor";
         title: root.title;
         password: root.secret;
-        text: Prefs.edit-text;
+        text <=> Prefs.edit-text;
         font-size: 18 * Look.tpx;
         font-family: Tokens.font-family;
         text-color: Tokens.color-text;
-        init => { self.focus(); self.select-all(); }
-        accepted => { root.done(self.text); Prefs.editing = false; }
+        init => {
+            self.focus();
+            if (Prefs.edit-typed != "" && Prefs.edit-typed == self.text) { self.to-end(); } else { self.select-all(); }
+        }
+        edited => { Prefs.edit-typed = self.text; }
+        accepted => {
+            Prefs.edit-typed = "";
+            root.done(self.text);
+            Prefs.editing = false;
+        }
     }
 }
 
-// A plugin's settings field as a row: a switch, ‹ a choice ›, or a value to type.
+// One item of a list field: its text and ✕, which takes it out. `picked` is the item the keys are on.
+component ListChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> picked;
+    in property <string> icon: "close";
+    // What a screen reader and a test call it: "remove:<item>", "add:<field>".
+    in property <string> label;
+    callback clicked();
+    height: 38 * Look.px;
+    border-radius: 19 * Look.px;
+    background: root.picked ? Tokens.color-tint.with-alpha(0.2) : Tokens.color-tint.with-alpha(0.071);
+    border-width: root.picked ? 2 * Look.px : 1px;
+    border-color: root.picked ? Tokens.color-tint : Tokens.color-tint.with-alpha(0.161);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14 * Look.px;
+        padding-right: 10 * Look.px;
+        spacing: 8 * Look.px;
+        Text {
+            text: root.text;
+            font-size: 16 * Look.tpx;
+            font-weight: 600;
+            font-family: Tokens.font-family;
+            color: Tokens.color-text;
+            vertical-alignment: center;
+        }
+        Icon {
+            name: root.icon;
+            color: root.picked ? Tokens.color-text : Look.text3;
+            width: 18 * Look.px;
+            height: 18 * Look.px;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+}
+
+// A list field's items as chips, then "Add": at most `shown` chips, around the one the keys are
+// on. `pick` is the chip the keys are on: an item's place, or the items' count for "Add".
+component ListChips inherits HorizontalLayout {
+    // The field's key.
+    in property <string> key;
+    in property <[string]> items;
+    in property <int> pick;
+    in property <bool> focused;
+    in property <int> shown: 4;
+    callback remove(int);
+    callback add();
+    property <int> first: Math.max(0, Math.min(root.pick - root.shown + 1, root.items.length - root.shown));
+    alignment: Look.rtl ? start : end;
+    spacing: 0;
+    if root.first > 0 : Text {
+        text: "…";
+        color: Look.text3;
+        font-size: 17 * Look.tpx;
+        vertical-alignment: center;
+    }
+    for item[j] in root.items : HorizontalLayout {
+        property <bool> in-view: j >= root.first && j < root.first + root.shown;
+        visible: self.in-view;
+        max-width: self.in-view ? 100000px : 0px;
+        padding-left: self.in-view ? 8 * Look.px : 0;
+        ListChip {
+            text: item;
+            label: "remove:" + item;
+            picked: root.focused && root.pick == j;
+            clicked => { root.remove(j); }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8 * Look.px;
+        ListChip {
+            text: "Add";
+            icon: "plus";
+            label: "add:" + root.key;
+            picked: root.focused && root.pick >= root.items.length;
+            clicked => { root.add(); }
+        }
+    }
+}
+
+// A plugin's settings field as a row: a switch, ‹ a choice ›, a value to type, or a list of
+// chips. On a list, ←/→ move between its chips, and Enter takes the chip out, or on "Add" opens
+// the text box for a new one.
 export component FieldRow inherits Row {
     in property <Field> field;
     in property <int> section;
     in property <int> index;
     callback set(string);
+    // For a list field: add this text to its end, or take out the item at this place.
+    callback add(string);
+    callback remove(int);
+    // On a list field, the chip the keys are on: an item's place, or the items' count for "Add".
+    property <bool> picks-here: Prefs.chip-section == root.section && Prefs.chip-row == root.index;
+    property <int> pick: root.picks-here && Prefs.chip >= 0 ? Math.min(Prefs.chip, root.field.items.length) : root.field.items.length;
+    function pick-chip(at: int) {
+        Prefs.chip-section = root.section;
+        Prefs.chip-row = root.index;
+        Prefs.chip = at >= root.field.items.length ? -1 : at;
+    }
 
     label: root.field.label;
     hint: root.field.help;
     accessible-role: button;
     accessible-label: "setting:" + root.field.key;
     accessible-value: root.field.value;
-    accessible-action-default => { root.act(0); }
+    // The keys move to the row first, as a click does: its text box opens only on the focused row.
+    accessible-action-default => {
+        Prefs.tabs = false;
+        Prefs.section = root.section;
+        Prefs.row = root.index;
+        root.act(0);
+    }
     focused: Prefs.is(root.section, root.index);
     property <bool> typing: Prefs.editing && root.focused;
     // The current choice's place in `choices`.
     property <int> chosen;
     property <bool> on: root.field.value == "true";
-    clicked => { Prefs.section = root.section; Prefs.row = root.index; root.act(0); }
+    // On a list, a click on the row only moves the keys there: its chips take their own clicks.
+    clicked => {
+        Prefs.section = root.section;
+        Prefs.row = root.index;
+        if (root.field.kind != "list") { root.act(0); }
+    }
     property <int> seen: Prefs.serial;
     changed seen => { if (root.focused) { root.act(Prefs.pending); } }
 
@@ -682,8 +806,18 @@ export component FieldRow inherits Row {
             if (root.field.choices.length > 0) {
                 root.set(root.field.choices[Math.mod(root.chosen + (delta == 0 ? 1 : delta) + root.field.choices.length, root.field.choices.length)]);
             }
+        } else if (root.field.kind == "list") {
+            if (delta != 0) {
+                root.pick-chip(Math.max(0, Math.min(root.pick + delta, root.field.items.length)));
+            } else if (root.pick < root.field.items.length) {
+                root.remove(root.pick);
+            } else {
+                Prefs.edit-text = "";
+                Prefs.editing = true;
+            }
         } else if (delta == 0) {
-            Prefs.edit-text = root.field.value;
+            // A secret's editor starts empty: the field has only dots of it.
+            Prefs.edit-text = root.field.secret ? "" : root.field.value;
             Prefs.editing = true;
         }
     }
@@ -694,7 +828,21 @@ export component FieldRow inherits Row {
         init => { if (self.current) { root.chosen = j; } }
         changed current => { if (self.current) { root.chosen = j; } }
     }
-    if !root.typing : Value {
+    if !root.typing && root.field.kind == "list" : ListChips {
+        key: root.field.key;
+        items: root.field.items;
+        pick: root.pick;
+        focused: root.focused;
+        remove(j) => { Prefs.section = root.section; Prefs.row = root.index; root.remove(j); }
+        add => {
+            Prefs.section = root.section;
+            Prefs.row = root.index;
+            root.pick-chip(root.field.items.length);
+            Prefs.edit-text = "";
+            Prefs.editing = true;
+        }
+    }
+    if !root.typing && root.field.kind != "list" : Value {
         kind: root.field.kind == "toggle" ? "toggle" : root.field.kind == "choice" ? "choice" : "text";
         text: root.field.kind == "choice"
             ? (root.field.labels[root.chosen] != "" && root.field.choices[root.chosen] == root.field.value ? root.field.labels[root.chosen] : Look.choice(root.field.value))
@@ -704,8 +852,16 @@ export component FieldRow inherits Row {
     }
     if root.typing : Editor {
         horizontal-stretch: 2;
-        title: root.label;
-        done(text) => { root.set(text); }
+        title: root.field.kind == "list" ? "Add to " + root.label : root.label;
+        secret: root.field.secret;
+        done(text) => {
+            if (root.field.kind == "list") {
+                root.add(text);
+            } else if (!root.field.secret || text != "") {
+                // An empty line leaves a secret as it is.
+                root.set(text);
+            }
+        }
     }
 }
 

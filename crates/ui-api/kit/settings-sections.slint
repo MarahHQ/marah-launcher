@@ -750,13 +750,46 @@ export component AboutCard inherits VerticalLayout {
             }
         }
         // Made with Slint, which the launcher uses under its GPL option. Its logo for a dark
-        // background, as every theme's Settings is dark.
+        // background, as every theme's Settings is dark. Beside it, the credits for TVmaze, whose
+        // data under CC BY-SA gives the series' posters, and for Wikipedia and Wikidata, which
+        // give the films' posters. Like the logo, they take no focus; a click opens the site.
         Rectangle { height: 12 * Look.px; }
         HorizontalLayout {
             alignment: center;
+            spacing: 32 * Look.px;
             AboutSlint {
                 init => { Palette.color-scheme = ColorScheme.dark; }
                 height: 110 * Look.px;
+            }
+            Rectangle {
+                accessible-role: text;
+                accessible-label: "tvmaze-credit";
+                accessible-value: "Data from TVmaze, tvmaze.com";
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2 * Look.px;
+                    Text { text: "Data from TVmaze"; font-size: 15 * Look.tpx; color: Look.text3; }
+                    Text { text: "tvmaze.com"; font-size: 15 * Look.tpx; color: Tokens.color-accent; }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Host.open-url("https://www.tvmaze.com"); }
+                }
+            }
+            Rectangle {
+                accessible-role: text;
+                accessible-label: "wikipedia-credit";
+                accessible-value: "Film posters from Wikipedia, via Wikidata, wikipedia.org";
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2 * Look.px;
+                    Text { text: "Film posters from Wikipedia, via Wikidata"; font-size: 15 * Look.tpx; color: Look.text3; }
+                    Text { text: "wikipedia.org"; font-size: 15 * Look.tpx; color: Tokens.color-accent; }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { Host.open-url("https://en.wikipedia.org"); }
+                }
             }
         }
 }

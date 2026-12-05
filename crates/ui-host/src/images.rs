@@ -81,7 +81,7 @@ fn scale(size: ImageSize, width: u32, height: u32) -> f64 {
     scale.min(1.0)
 }
 
-/// Decodes PNG or JPEG, makes it no bigger than `size` needs ([`scale`]) and cuts `crop` off. Slow
+/// Decodes PNG, JPEG or WebP, makes it no bigger than `size` needs ([`scale`]) and cuts `crop` off. Slow
 /// for big art: call it on a worker thread. The copy to keep is already cut: load it again with
 /// [`Crop::None`].
 pub fn prepare(bytes: &[u8], size: ImageSize, crop: Crop) -> Result<Prepared, String> {
@@ -201,6 +201,8 @@ pub struct ImageCache {
     /// When each loaded image was last shown, by render.
     used: RefCell<HashMap<ImageKey, u64>>,
     frame: Cell<u64>,
+    /// Counts the images that came in or failed: the views converted before show them otherwise.
+    revision: u64,
     still: StillWanted,
     /// Each grid's cards on screen, by the grid's name (`library`, `catalog`). Shared with
     /// the theme's `Host.grid-window` callback.
@@ -286,6 +288,9 @@ impl ImageCache {
     /// left the screen first; it may be asked for again.
     pub fn insert_pixels(&mut self, key: ImageKey, pixels: Option<Result<SharedPixelBuffer<Rgba8Pixel>, String>>) {
         self.pending.remove(&key);
+        if pixels.is_some() {
+            self.revision += 1;
+        }
         match pixels {
             None => {}
             Some(Ok(pixels)) => {
@@ -303,6 +308,7 @@ impl ImageCache {
     pub fn insert(&mut self, key: ImageKey, bytes: Result<Vec<u8>, String>) {
         let (size, crop) = (key.1, key.2);
         self.pending.remove(&key);
+        self.revision += 1;
         match bytes.and_then(|b| decode(&b, size, crop)) {
             Ok(decoded) => {
                 self.loaded.insert(key, decoded);
@@ -312,6 +318,16 @@ impl ImageCache {
                 self.failed.insert(key);
             }
         }
+    }
+
+    /// Goes up each time an image comes in or fails.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Each grid's cards on screen, as the theme last said.
+    pub fn windows_now(&self) -> HashMap<String, Window> {
+        self.windows.borrow().clone()
     }
 
     /// The images asked for that it still keeps track of: in memory, failed or loading.
@@ -374,6 +390,16 @@ mod tests {
 
     fn art(n: usize) -> ImageRef {
         ImageRef::Url { plugin: "store".parse().unwrap(), url: format!("https://art.example/{n}.png") }
+    }
+
+    #[test]
+    fn webp_art_decodes() {
+        // Catalog plugins give WebP posters too.
+        let img = image::RgbaImage::from_pixel(40, 60, image::Rgba([30, 120, 200, 255]));
+        let mut webp = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut webp, image::ImageFormat::WebP).unwrap();
+        let prepared = prepare(webp.get_ref(), ImageSize::Full, Crop::None).unwrap();
+        assert_eq!((prepared.pixels.width(), prepared.pixels.height()), (40, 60));
     }
 
     #[test]
