@@ -53,12 +53,22 @@ pub(crate) async fn set_config(core: &Core, plugin: &PluginId, scope: ConfigScop
     if provided.releases.is_some() {
         crate::catalog_reads::refresh_releases(core).await;
     }
+    // New sources: the videos are read again.
+    if provided.videos.is_some() {
+        crate::media::refresh(core).await;
+    }
     // A game's own settings: its panel shows the new value.
     if let ConfigScope::Game(local) = &scope {
         let game = GameKey::new(plugin.clone(), local.clone());
         let provided = kernel.provided(plugin).await?;
         let panel = crate::library_reads::game_settings(core, plugin, &provided, &game).await;
         core.library().set_game_settings(&game, panel);
+    }
+    // Its panel can show what the settings say, such as Telegram's account block, which offers
+    // Sign in once the app is set.
+    let route = core.state().stack.route().clone();
+    if route == Route::Plugin(plugin.clone()) || route == Route::Emulators {
+        crate::emulator_builds::refresh_emulator(core, plugin).await;
     }
     core.changed(Area::Plugins);
     Ok(())
@@ -107,6 +117,9 @@ pub(crate) async fn run_action(
     if provided.releases.is_some() {
         crate::catalog_reads::refresh_releases(core).await;
     }
+    if provided.videos.is_some() {
+        crate::media::refresh_buttons(core).await;
+    }
     // Its panel shows on its page and in the Emulators screen.
     let route = core.state().stack.route().clone();
     if route == Route::Plugin(plugin.clone()) || route == Route::Emulators {
@@ -140,6 +153,61 @@ pub(crate) async fn set_config_field(
         current = Value::Object(serde_json::Map::new());
     }
     current.as_object_mut().expect("an object").insert(key, value);
+    set_config(core, plugin, scope, current).await
+}
+
+/// A change to a list field.
+pub(crate) enum ListChange {
+    /// Adds the text to the end.
+    Add(String),
+    /// Takes out the item at this place.
+    Remove(usize),
+}
+
+/// Changes the list field `key`: the list as set, else the plugin's default, with one item
+/// added or taken out. The plugin's settings check runs on the whole result.
+pub(crate) async fn change_list(
+    core: &Core,
+    plugin: &PluginId,
+    scope: ConfigScope,
+    key: String,
+    change: ListChange,
+) -> CoreResult<()> {
+    let kernel = core.kernel();
+    let provided = kernel.provided(plugin).await?;
+    let configurator =
+        provided.configurator.as_ref().ok_or_else(|| CoreError::Invalid(format!("{plugin} has no settings")))?;
+    let schema = kernel.guard(plugin, "configurator.schema", configurator.schema(&scope)).await?;
+    if !crate::settings_schema::is_list(&schema, &key) {
+        return Err(CoreError::Invalid(format!("{key} isn't a list")));
+    }
+    let mut current = core.config_value(plugin, &scope).await?;
+    if !current.is_object() {
+        current = Value::Object(serde_json::Map::new());
+    }
+    let mut items = match current.get(&key) {
+        Some(Value::Array(items)) => items.clone(),
+        _ => {
+            let defaults = kernel.guard(plugin, "configurator.defaults", configurator.defaults(&scope)).await?;
+            defaults.get(&key).and_then(Value::as_array).cloned().unwrap_or_default()
+        }
+    };
+    match change {
+        ListChange::Add(text) => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(CoreError::Invalid("type something to add".into()));
+            }
+            items.push(Value::String(text.to_owned()));
+        }
+        ListChange::Remove(index) => {
+            if index >= items.len() {
+                return Err(CoreError::Invalid(format!("{key} has no item {index}")));
+            }
+            items.remove(index);
+        }
+    }
+    current.as_object_mut().expect("an object").insert(key, Value::Array(items));
     set_config(core, plugin, scope, current).await
 }
 

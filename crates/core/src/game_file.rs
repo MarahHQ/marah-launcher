@@ -212,12 +212,12 @@ fn picture_extension(bytes: &[u8]) -> Option<&'static str> {
 }
 
 /// `launcher_art/<name>`: lowercase letters, digits and `_`, then a picture's extension.
-fn is_art_path(path: &str) -> bool {
+pub(crate) fn is_art_path(path: &str) -> bool {
     let Some(name) = path.strip_prefix(&format!("{ART_DIR}/")) else { return false };
     let Some((stem, extension)) = name.rsplit_once('.') else { return false };
     !stem.is_empty()
         && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && matches!(extension, "jpg" | "png" | "webp" | "gif")
+        && matches!(extension, "jpg" | "jpeg" | "png" | "webp" | "gif")
 }
 
 /// The game file in the folder `dir`. `None` when there is none, it doesn't read, or it is of a
@@ -234,17 +234,28 @@ pub(crate) fn read(dir: &Path) -> Option<GameFile> {
     (file.format >= 1 && file.format <= FORMAT).then(|| file.keep_own_art())
 }
 
-/// Writes the game file and its art into the folder `dir`. Each file goes through a temporary
-/// file, and the game file goes last: a game file on disk names only art that is there. The
-/// keys of the file on disk that the core doesn't own, such as a plugin's `starts`, stay.
-/// `art`: each piece's path, as [`art_path`] gives it, and its bytes. A folder that is gone
-/// stays gone: the game was uninstalled while its file was on its way.
+/// Writes the game file and its art into the folder `dir`: see [`write_card`]. The keys of the
+/// file on disk that the core doesn't own, such as a plugin's `starts`, stay.
 pub(crate) fn write(dir: &Path, file: &GameFile, art: &[(String, Vec<u8>)]) -> std::io::Result<()> {
+    write_card(dir, FILE, file, art)
+}
+
+/// Writes a card file named `name` (a game's or a video's) and its art into the folder `dir`.
+/// Each file goes through a temporary file, and the card file goes last: a card on disk names
+/// only art that is there. The keys of the card on disk that `card` doesn't have stay.
+/// `art`: each piece's path, as [`art_path`] gives it, and its bytes. A folder that is gone
+/// stays gone: the game was uninstalled, or the video moved, while its card was on its way.
+pub(crate) fn write_card(
+    dir: &Path,
+    name: &str,
+    card: &impl Serialize,
+    art: &[(String, Vec<u8>)],
+) -> std::io::Result<()> {
     if !dir.is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{} is gone", dir.display())));
     }
     if !art.is_empty() {
-        // Not `create_dir_all`: that would make the game's folder again if it went just now.
+        // Not `create_dir_all`: that would make the folder again if it went just now.
         match std::fs::create_dir(dir.join(ART_DIR)) {
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
             _ => {}
@@ -256,18 +267,18 @@ pub(crate) fn write(dir: &Path, file: &GameFile, art: &[(String, Vec<u8>)]) -> s
         }
         replace(&dir.join(path), bytes)?;
     }
-    let mut merged: serde_json::Map<String, serde_json::Value> = std::fs::read(dir.join(FILE))
+    let mut merged: serde_json::Map<String, serde_json::Value> = std::fs::read(dir.join(name))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
         .and_then(|value| value.as_object().cloned())
         .unwrap_or_default();
-    let ours = serde_json::to_value(file).map_err(std::io::Error::other)?;
+    let ours = serde_json::to_value(card).map_err(std::io::Error::other)?;
     if let serde_json::Value::Object(ours) = ours {
         merged.extend(ours);
     }
     let mut text = serde_json::to_vec_pretty(&serde_json::Value::Object(merged)).map_err(std::io::Error::other)?;
     text.push(b'\n');
-    replace(&dir.join(FILE), &text)
+    replace(&dir.join(name), &text)
 }
 
 /// Writes `bytes` to `path` through a temporary file beside it.

@@ -31,6 +31,9 @@ pub(crate) async fn navigate(core: &Core, route: Route) -> CoreResult<()> {
     if route == Route::Catalog && !catalog_available(core.kernel()) {
         return Err(CoreError::Invalid("no game catalog is turned on".into()));
     }
+    if crate::media::is_media(&route) && !core.media().snapshot().available() {
+        return Err(CoreError::Invalid("no video source is set: add a channel in a videos plugin's settings".into()));
+    }
     match &route {
         Route::GameDetail(game) => return open_game(core, game.clone()).await,
         Route::Emulators => crate::emulator_builds::refresh_emulators(core).await,
@@ -54,6 +57,14 @@ pub(crate) async fn navigate(core: &Core, route: Route) -> CoreResult<()> {
             open(core, route);
             crate::catalog_reads::refresh_releases(core).await;
             return Ok(());
+        }
+        Route::MediaLibrary => crate::media::rescan(core).await,
+        Route::MediaHub(video) => crate::media_hub::check(core, video).await?,
+        Route::MediaGroup(group) => {
+            crate::media::rescan(core).await;
+            if core.media().snapshot().shelf.group(group).is_none() {
+                return Err(CoreError::Invalid(format!("the Media Library has no group {group}")));
+            }
         }
         Route::GameSettings(game) if core.library().snapshot().detail(game).is_none() => {
             crate::library_reads::load_detail(core, game).await?
@@ -119,7 +130,7 @@ pub(crate) fn back(core: &Core) -> CoreResult<()> {
 /// rests, loads its details.
 pub(crate) async fn select_game(core: &Core, game: GameKey) -> CoreResult<()> {
     core.state().stack.select(game.clone());
-    core.changed(Area::Navigation);
+    core.changed(Area::Selection);
     crate::prefetch::prefetch_around(core, &game);
     // Themes show the selected game's details on the home screen, so load them once. Wait
     // first: a player who scrolls past a game doesn't need its details. A plugin that fails

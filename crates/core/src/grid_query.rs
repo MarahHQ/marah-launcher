@@ -316,7 +316,7 @@ fn games<'a>(query: &GridQuery, data: &GridData<'a>) -> GridGames<'a> {
     let library = data.library;
     let owned = data.ownership;
     let catalog = query.grid == Grid::Catalog;
-    let offers: HashMap<&GameKey, &Offer> = library.offers.iter().map(|o| (&o.entry.key, o)).collect();
+    let offers = &library.offers;
     let entries: Vec<&Entry> =
         if catalog { library.offers.iter().map(|o| &o.entry).collect() } else { library.library().collect() };
     // The Catalog's hidden games: out, but for the "Hidden" filter, which shows only them. With
@@ -329,7 +329,7 @@ fn games<'a>(query: &GridQuery, data: &GridData<'a>) -> GridGames<'a> {
     let in_view = |e: &&Entry| query.system.as_ref().is_none_or(|s| data.system_of.of(&e.summary.platform) == s);
     // A game's versions this view shows: in the Catalog, the hidden ones only under "Hidden".
     let versions_of = |key: &'a GameKey| -> Vec<&'a Offer> {
-        let versions = groups.versions(key).iter().filter_map(|k| offers.get(k).copied());
+        let versions = groups.versions(key).iter().filter_map(|k| offers.get(k));
         versions.filter(|o| !catalog || hidden_offer(library, o) == only_hidden).collect()
     };
     let cards =
@@ -415,7 +415,7 @@ fn games<'a>(query: &GridQuery, data: &GridData<'a>) -> GridGames<'a> {
     }
     // The chips after "All" go by their label, A to Z in any case, whatever game sorts first.
     systems[1..].sort_by_cached_key(|s| (s.label.to_lowercase(), s.id.clone()));
-    let level = |e: &Entry| reach(library, owned, offers.get(&e.key).copied(), &e.key);
+    let level = |e: &Entry| reach(library, owned, offers.get(&e.key), &e.key);
     let ingame = cards(searched.iter().copied().filter(in_view).filter(|e| level(e) >= CompatLevel::Ingame).collect());
     // The Catalog's only: the Library's games are the player's own. Shown once a game has a
     // result to filter by.
@@ -614,8 +614,8 @@ mod tests {
         library.set_library(games, HashMap::new(), Vec::new());
         let mut snapshot = library.snapshot();
         snapshot.groups = Arc::new(GameGroups::new(&offers));
-        snapshot.offers = Arc::new(offers);
-        snapshot.hidden = hidden.iter().map(|k| k.to_string()).collect();
+        snapshot.offers = Arc::new(offers.into());
+        snapshot.hidden = hidden.iter().map(|k| k.parse().unwrap()).collect();
         snapshot
     }
 
@@ -830,7 +830,7 @@ mod tests {
 
     #[test]
     fn the_system_chips_go_by_their_label_in_any_case_whatever_game_sorts_first() {
-        let mut offers = astro_on_two_consoles().offers.as_ref().clone();
+        let mut offers = astro_on_two_consoles().offers.to_vec();
         offers.push(version("cat:retro", "Retro", "SWITCH", "switch", "2026-10-04"));
         offers.push(version("cat:arcade", "Arcade", "Arcade", "mame", "2026-10-05"));
         offers.push(version("cat:shop", "Shop", "Steam", "steam", "2026-10-06"));
@@ -925,7 +925,7 @@ mod tests {
     #[test]
     fn the_version_the_player_has_installed_stands_for_its_game() {
         let mut library = astro_on_two_consoles();
-        let offers = (*library.offers).clone();
+        let offers = library.offers.to_vec();
         let installed = library_with(vec![entry("kyty:astro", "Astro Bot", "PS5")], offers);
         library = installed;
         let (keys, _) = shown_with(&library, &GridQuery::catalog(), this_pc());
@@ -948,13 +948,13 @@ mod tests {
     fn the_filters_pick_among_a_game_s_versions_first() {
         let mut library = astro_on_two_consoles();
         // The player hid the PC version alone (in an earlier run): All shows the PS5's.
-        library.hidden.insert("cat:astro-pc".into());
+        library.hidden.insert("cat:astro-pc".parse().unwrap());
         assert_eq!(shown_with(&library, &GridQuery::catalog(), this_pc()).0, ["astro-ps5", "quest"]);
         // A search that finds only one version's release shows that version.
         let mut library = astro_on_two_consoles();
-        let mut offers = (*library.offers).clone();
+        let mut offers = library.offers.to_vec();
         offers[0].releases[0].region = "JPN".into();
-        library.offers = Arc::new(offers);
+        library.offers = Arc::new(offers.into());
         let query = GridQuery { query: "jpn".into(), ..GridQuery::catalog() };
         assert_eq!(shown_with(&library, &query, this_pc()).0, ["astro-ps5"]);
     }
@@ -964,9 +964,9 @@ mod tests {
         let mut library = astro_on_two_consoles();
         // Both of Astro Bot's versions reach gameplay; the player hid both of Quest's one.
         for key in ["cat:astro-ps5", "cat:astro-pc"] {
-            library.results.insert(key.into(), CompatLevel::Playable);
+            library.results.insert(key.parse().unwrap(), CompatLevel::Playable);
         }
-        library.hidden.insert("cat:quest".into());
+        library.hidden.insert("cat:quest".parse().unwrap());
         let count_in = |library: &LibrarySnapshot, query: &GridQuery, id: &str| {
             let (_, chips) = shown_with(library, query, this_pc());
             chips.into_iter().find(|(chip, _)| chip == id).map(|(_, n)| n)
@@ -983,7 +983,7 @@ mod tests {
         let ps4 = GridQuery { system: Some("PS4".into()), ..GridQuery::catalog() };
         assert_eq!(count(&ps4, GridFilter::Hidden.as_str()), Some(1));
         // The player hid Astro Bot too: under Hidden, two cards, not three offers.
-        library.hidden.extend(["cat:astro-ps5".into(), "cat:astro-pc".into()]);
+        library.hidden.extend(["cat:astro-ps5", "cat:astro-pc"].map(|k| k.parse().unwrap()));
         assert_eq!(count_in(&library, &GridQuery::catalog(), GridFilter::Hidden.as_str()), Some(2));
         let hidden = GridQuery { hidden: true, ..GridQuery::catalog() };
         assert_eq!(shown_with(&library, &hidden, this_pc()).0.len(), 2);
@@ -994,7 +994,7 @@ mod tests {
 
     #[test]
     fn the_installed_chip_counts_a_game_installed_on_two_consoles_once() {
-        let offers = (*astro_on_two_consoles().offers).clone();
+        let offers = astro_on_two_consoles().offers.to_vec();
         let games = vec![entry("kyty:astro", "Astro Bot", "PS5"), entry("pc:astro", "Astro Bot", "PC")];
         let library = library_with(games, offers);
         let installed = |query: &GridQuery| {
@@ -1042,7 +1042,7 @@ mod tests {
         subsystem.set_detail(&game.key, detail, None);
         let offer = version("cat:astro-ps5", "Astro Bot", "PS5", "kyty", "2026-10-03");
         let mut library = subsystem.snapshot();
-        library.offers = Arc::new(vec![offer.clone()]);
+        library.offers = Arc::new(vec![offer.clone()].into());
         let (jobs, installs) = (Default::default(), InstallsSnapshot::default());
         let owned = Ownership::new(&library, &jobs, &installs);
         assert_eq!(owned.installed_game(&offer).map(|g| &g.key), Some(&game.key), "the offer is the installed game");
@@ -1060,7 +1060,7 @@ mod tests {
     fn a_version_hidden_alone_gives_its_card_no_newest_date() {
         let mut library = astro_on_two_consoles();
         // Astro Bot's PS5 version is the newest added of all; the player hid it alone.
-        library.hidden.insert("cat:astro-ps5".into());
+        library.hidden.insert("cat:astro-ps5".parse().unwrap());
         let (keys, _) = shown_with(&library, &GridQuery::catalog(), this_pc());
         assert_eq!(keys, ["quest", "astro-pc"], "the PC version's own date: older than Quest's");
     }
@@ -1071,11 +1071,11 @@ mod tests {
         let mut library = astro_on_two_consoles();
         // Astro Bot's card is the PC version, older than Quest; its PS5 version is the newest.
         assert_eq!(shown_with(&library, &added, this_pc()).0, ["astro-pc", "quest"], "the shown PS5 version moves it");
-        library.hidden.insert("cat:astro-ps5".into());
+        library.hidden.insert("cat:astro-ps5".parse().unwrap());
         assert_eq!(shown_with(&library, &added, this_pc()).0, ["quest", "astro-pc"], "the hidden one doesn't");
         // Under "Hidden", only the hidden versions count: Quest's own date is newer than Astro Bot's.
-        library.hidden.extend(["cat:quest".into(), "cat:astro-pc".into()]);
-        library.hidden.remove("cat:astro-ps5");
+        library.hidden.extend(["cat:quest", "cat:astro-pc"].map(|k| k.parse().unwrap()));
+        library.hidden.remove(&"cat:astro-ps5".parse().unwrap());
         let hidden = GridQuery { hidden: true, ..added };
         assert_eq!(shown_with(&library, &hidden, this_pc()).0, ["quest", "astro-pc"], "the shown PS5 version doesn't");
     }

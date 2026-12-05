@@ -30,13 +30,17 @@ pub(crate) struct Ownership<'a> {
     by_id: HashMap<(&'a PluginId, &'a str), &'a Entry>,
     /// By the emulator, and the console and the title as letters and digits (`ps5/astrobot`).
     by_name: HashMap<(&'a PluginId, String), &'a Entry>,
-    /// The games of [`MIN_PREFIX_WORDS`] words or more, with their console and their title's
-    /// words, for a name that starts an offer's.
-    by_words: Vec<(&'a Entry, String, Vec<String>)>,
+    /// The games of [`MIN_PREFIX_WORDS`] words or more, with their title's words, for a name
+    /// that starts an offer's: by the emulator, the console and the first word, so an offer's
+    /// name meets only the games that could start it.
+    by_words: HashMap<(&'a PluginId, String, String), Vec<Words<'a>>>,
     /// The games of [`MIN_PREFIX_WORDS`] words or more by the emulator, the console and their
     /// [`loose`] name, for a name that differs from an offer's by a plural or a bracket.
     by_loose: HashMap<(&'a PluginId, String, String), Vec<&'a Entry>>,
 }
+
+/// An installed game, and its title's words.
+type Words<'a> = (&'a Entry, Vec<String>);
 
 /// The fewest words a game's name has for it to link to an offer whose name it starts: one
 /// word ("Doom") starts too many names.
@@ -62,7 +66,7 @@ impl<'a> Ownership<'a> {
         let games: Vec<&Entry> = games.into_iter().collect();
         let mut by_id = HashMap::new();
         let mut by_name = HashMap::new();
-        let mut by_words = Vec::new();
+        let mut by_words: HashMap<_, Vec<_>> = HashMap::new();
         let mut by_loose: HashMap<_, Vec<&Entry>> = HashMap::new();
         let offer_names = offer_names(&library.offers);
         // A game named after its dashed folder: the offer name its folder gives, first, so the
@@ -77,7 +81,8 @@ impl<'a> Ownership<'a> {
         for e in &games {
             let title = words(&e.summary.title);
             if title.len() >= MIN_PREFIX_WORDS {
-                by_words.push((*e, e.summary.platform.to_ascii_lowercase(), title));
+                let first = (&e.key.plugin, e.summary.platform.to_ascii_lowercase(), title[0].clone());
+                by_words.entry(first).or_default().push((*e, title));
                 let key = (&e.key.plugin, e.summary.platform.to_ascii_lowercase(), loose(&e.summary.title));
                 by_loose.entry(key).or_default().push(*e);
             }
@@ -149,16 +154,16 @@ impl<'a> Ownership<'a> {
     /// fits.
     fn by_prefix(&self, offer: &Offer) -> Option<&'a Entry> {
         let console = offer.entry.summary.platform.to_ascii_lowercase();
-        let names: Vec<Vec<String>> = offer.releases.iter().map(|r| words(&r.title)).collect();
         let mut found: Option<&'a Entry> = None;
-        for (game, on, title) in &self.by_words {
-            if game.key.plugin != offer.emulator || *on != console {
-                continue;
-            }
-            if names.iter().any(|name| name.len() > title.len() && name.starts_with(title)) {
-                match found {
-                    Some(other) if other.key != game.key => return None,
-                    _ => found = Some(game),
+        for name in offer.releases.iter().map(|r| words(&r.title)) {
+            let Some(first) = name.first() else { continue };
+            let Some(games) = self.by_words.get(&(&offer.emulator, console.clone(), first.clone())) else { continue };
+            for (game, title) in games {
+                if name.len() > title.len() && name.starts_with(title) {
+                    match found {
+                        Some(other) if other.key != game.key => return None,
+                        _ => found = Some(game),
+                    }
                 }
             }
         }
@@ -284,9 +289,9 @@ fn folder_name(folder: &str, console: &str, offers: &std::collections::HashSet<S
 /// builds an [`Ownership`] at each render, and the catalogs' tens of thousands of releases
 /// change only when the catalogs are read. The list it kept them for stays until another comes,
 /// so its address can't be another list's.
-fn offer_names(offers: &Arc<Vec<Offer>>) -> Arc<HashSet<String>> {
+fn offer_names(offers: &Arc<crate::library::Offers>) -> Arc<HashSet<String>> {
     /// A list of offers, and its names.
-    type Kept = (Arc<Vec<Offer>>, Arc<HashSet<String>>);
+    type Kept = (Arc<crate::library::Offers>, Arc<HashSet<String>>);
     static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
     if let Some((kept, names)) = KEPT.lock().unwrap_or_else(|p| p.into_inner()).as_ref()
         && Arc::ptr_eq(kept, offers)
@@ -368,7 +373,7 @@ mod tests {
             library.set_detail(&key, detail, None);
         }
         let mut snapshot = library.snapshot();
-        snapshot.offers = Arc::new(offers);
+        snapshot.offers = Arc::new(offers.into());
         snapshot
     }
 

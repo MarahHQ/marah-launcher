@@ -71,6 +71,16 @@ pub enum Pref {
     /// The player's last searches of the Library and the Catalog, newest first, at most
     /// [`crate::RECENT_SEARCHES`]. The core sets it.
     RecentSearches,
+    /// The player's last searches of Media mode's pages, newest first, at most
+    /// [`crate::RECENT_SEARCHES`]: apart from the games'. The core sets it.
+    MediaSearches,
+    /// Media mode was open when the player left: the next start opens it again. The core sets
+    /// it ([`crate::videos`]).
+    MediaMode,
+    /// The on-screen keyboard's letters as the player switched them last: "en" for English,
+    /// "ar" for Arabic. Null until the player switches: the keyboard is then Arabic when the
+    /// theme's layout is right to left, else English.
+    KeyboardLanguage,
 }
 
 /// What values a [`Pref`] takes.
@@ -99,7 +109,7 @@ pub struct PrefSpec {
 
 impl Pref {
     /// Every preference.
-    pub const ALL: [Pref; 15] = [
+    pub const ALL: [Pref; 18] = [
         Pref::Sounds,
         Pref::Animations,
         Pref::Fullscreen,
@@ -115,6 +125,9 @@ impl Pref {
         Pref::BackupFolder,
         Pref::BackupRecent,
         Pref::RecentSearches,
+        Pref::MediaSearches,
+        Pref::MediaMode,
+        Pref::KeyboardLanguage,
     ];
 
     /// Its key under `app` in the config.
@@ -135,6 +148,9 @@ impl Pref {
             Pref::BackupFolder => "backup_folder",
             Pref::BackupRecent => "backup_recent",
             Pref::RecentSearches => "recent_searches",
+            Pref::MediaSearches => "media_searches",
+            Pref::MediaMode => "media_mode",
+            Pref::KeyboardLanguage => "keyboard_language",
         }
     }
 
@@ -147,11 +163,12 @@ impl Pref {
             | Pref::AutoUpdate
             | Pref::AutoInstall => (PrefKind::Flag, Value::Bool(true), true),
             Pref::StartAtLogin | Pref::Welcomed => (PrefKind::Flag, Value::Bool(false), true),
+            Pref::MediaMode => (PrefKind::Flag, Value::Bool(false), false),
             Pref::Scale => (PrefKind::Size { min: MIN_SCALE, max: MAX_SCALE }, Value::from(1.0), true),
-            Pref::Monitor | Pref::BackupFolder => (PrefKind::Name, Value::Null, true),
+            Pref::Monitor | Pref::BackupFolder | Pref::KeyboardLanguage => (PrefKind::Name, Value::Null, true),
             Pref::Theme | Pref::PcNoticed => (PrefKind::Name, Value::Null, false),
             Pref::BackupRecent => (PrefKind::Paths, Value::Array(Vec::new()), false),
-            Pref::RecentSearches => (PrefKind::Texts, Value::Array(Vec::new()), false),
+            Pref::RecentSearches | Pref::MediaSearches => (PrefKind::Texts, Value::Array(Vec::new()), false),
         };
         PrefSpec { kind, default, by_player }
     }
@@ -218,6 +235,10 @@ pub struct PreferencesSnapshot {
     pub theme: Option<PluginId>,
     /// The player's last searches, newest first.
     pub recent_searches: Vec<String>,
+    /// The player's last searches of Media mode, newest first.
+    pub media_searches: Vec<String>,
+    /// The on-screen keyboard's letters as the player switched them last: "en" or "ar".
+    pub keyboard_language: Option<String>,
 }
 
 /// The ports the subsystem uses, and nothing else.
@@ -265,31 +286,48 @@ impl Preferences {
             welcomed: flag(Pref::Welcomed),
             theme: name(Pref::Theme).and_then(|id| PluginId::new(id).ok()),
             recent_searches: self.recent_searches(),
+            media_searches: self.searches_in(Pref::MediaSearches),
+            keyboard_language: name(Pref::KeyboardLanguage),
         }
     }
 
-    /// The player's last searches, newest first.
+    /// The player's last searches of the games, newest first.
     pub fn recent_searches(&self) -> Vec<String> {
-        let saved = self.get(Pref::RecentSearches);
+        self.searches_in(Pref::RecentSearches)
+    }
+
+    /// Keeps `text` first among the last searches of the games: see [`Self::remember_in`].
+    pub fn remember_search(&self, text: &str) -> CoreResult<()> {
+        self.remember_in(Pref::RecentSearches, text)
+    }
+
+    /// Forgets the last searches of the games.
+    pub fn forget_searches(&self) -> CoreResult<()> {
+        self.forget_in(Pref::RecentSearches)
+    }
+
+    /// The last searches the list `pref` keeps, newest first.
+    pub fn searches_in(&self, pref: Pref) -> Vec<String> {
+        let saved = self.get(pref);
         saved.as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect()
     }
 
-    /// Keeps `text` first among the last searches: trimmed, once, at most
+    /// Keeps `text` first among the last searches of the list `pref`: trimmed, once, at most
     /// [`crate::RECENT_SEARCHES`] of them. Blank text is no search.
-    pub fn remember_search(&self, text: &str) -> CoreResult<()> {
+    pub fn remember_in(&self, pref: Pref, text: &str) -> CoreResult<()> {
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
         }
         let mut searches = vec![text.to_owned()];
-        searches.extend(self.recent_searches().into_iter().filter(|s| !s.eq_ignore_ascii_case(text)));
+        searches.extend(self.searches_in(pref).into_iter().filter(|s| !s.eq_ignore_ascii_case(text)));
         searches.truncate(crate::RECENT_SEARCHES);
-        self.save(Pref::RecentSearches, serde_json::json!(searches))
+        self.save(pref, serde_json::json!(searches))
     }
 
-    /// Forgets the last searches.
-    pub fn forget_searches(&self) -> CoreResult<()> {
-        self.save(Pref::RecentSearches, Value::Array(Vec::new()))
+    /// Forgets the last searches of the list `pref`.
+    pub fn forget_in(&self, pref: Pref) -> CoreResult<()> {
+        self.save(pref, Value::Array(Vec::new()))
     }
 
     /// Sets a preference the player sets. "Start at login" asks the system first.
@@ -364,6 +402,9 @@ mod tests {
             (Pref::BackupFolder, Value::Null),
             (Pref::BackupRecent, serde_json::json!([])),
             (Pref::RecentSearches, serde_json::json!([])),
+            (Pref::MediaSearches, serde_json::json!([])),
+            (Pref::MediaMode, Value::Bool(false)),
+            (Pref::KeyboardLanguage, Value::Null),
         ];
         assert_eq!(defaults.len(), Pref::ALL.len(), "every pref has a row");
         for (pref, default) in defaults {
@@ -417,7 +458,17 @@ mod tests {
     #[test]
     fn the_player_sets_only_their_own_prefs() {
         let by_core: Vec<Pref> = Pref::ALL.into_iter().filter(|p| !p.spec().by_player).collect();
-        assert_eq!(by_core, [Pref::Theme, Pref::PcNoticed, Pref::BackupRecent, Pref::RecentSearches]);
+        assert_eq!(
+            by_core,
+            [
+                Pref::Theme,
+                Pref::PcNoticed,
+                Pref::BackupRecent,
+                Pref::RecentSearches,
+                Pref::MediaSearches,
+                Pref::MediaMode
+            ]
+        );
     }
 
     fn preferences() -> Preferences {

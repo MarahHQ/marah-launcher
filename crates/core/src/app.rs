@@ -44,6 +44,14 @@ pub enum Route {
     Plugin(PluginId),
     /// One game's own settings.
     GameSettings(GameKey),
+    /// Media mode: the videos the `videos` plugins list, to download.
+    MediaCatalog,
+    /// Media mode: the videos saved in the player's videos folders, and their groups.
+    MediaLibrary,
+    /// Media mode: one group of the Media Library, by its id.
+    MediaGroup(String),
+    /// Media mode: the Media Hub, the page of one video.
+    MediaHub(crate::media_hub::HubVideo),
 }
 
 impl Route {
@@ -53,6 +61,11 @@ impl Route {
             Route::GameDetail(game) | Route::GameSettings(game) => Some(game),
             _ => None,
         }
+    }
+
+    /// A side sheet: it slides in over the screen it opened from, which stays drawn under it.
+    pub fn is_sheet(&self) -> bool {
+        matches!(self, Route::Settings | Route::Emulators | Route::Themes | Route::Plugin(_) | Route::GameSettings(_))
     }
 }
 
@@ -84,6 +97,8 @@ pub enum Command {
     ResumeDownload(JobId),
     /// Stops a download and deletes what it fetched.
     CancelDownload(JobId),
+    /// Takes a download that ended off Downloads.
+    RemoveDownload(JobId),
     /// `None` installs the newest available version.
     InstallEmulator {
         plugin: PluginId,
@@ -112,6 +127,21 @@ pub enum Command {
         scope: ConfigScope,
         key: String,
         value: String,
+    },
+    /// Adds `value` to the end of the list field `key` (a field of kind `List`). Text that is
+    /// empty is refused, and the plugin's settings check has the last word.
+    AddConfigItem {
+        plugin: PluginId,
+        scope: ConfigScope,
+        key: String,
+        value: String,
+    },
+    /// Takes the item at `index` out of the list field `key`.
+    RemoveConfigItem {
+        plugin: PluginId,
+        scope: ConfigScope,
+        key: String,
+        index: usize,
     },
     /// Sets one option of the current theme.
     SetThemeOption {
@@ -166,6 +196,8 @@ pub enum Command {
     ThemeSwitched(PluginId),
     /// The notices: close one or all, or open what one is about.
     Notice(crate::NoticeCmd),
+    /// The Media Catalog: show one source's videos or every source's, or more cards.
+    Media(crate::MediaCmd),
     /// Looks for emulator updates and, if automatic updates are on, installs them. An update
     /// for an emulator whose game is running waits until the game closes. The core runs this
     /// every few hours by itself.
@@ -273,6 +305,8 @@ pub(crate) struct Inner {
     /// The emulators' builds and their installs.
     pub builds: crate::builds::BuildsSubsystem,
     pub notices: crate::notices::NoticesSubsystem,
+    /// Media mode's videos.
+    pub media: crate::media::MediaSubsystem,
     pub launcher_update: crate::launcher_update::LauncherUpdateSubsystem,
     pub vpn: crate::vpn::VpnSubsystem,
     pub backup: crate::backup::BackupSubsystem,
@@ -286,6 +320,9 @@ pub(crate) struct Inner {
     pub scans: crate::library_reads::Scans,
     /// How long the reads for a render take, and the UI thread's waits for the state lock.
     pub timings: crate::timings::Timings,
+    /// For tests: each partial view is built whole too, and must be the same
+    /// ([`Core::check_partial_views`]).
+    pub check_views: std::sync::atomic::AtomicBool,
     /// How many reads of the files the view needs were started ([`crate::snapshot::refresh_files`]).
     pub files_reads: std::sync::atomic::AtomicU64,
     /// How many reads of every game's files were started: they alone read the host folders.
@@ -338,6 +375,7 @@ impl Core {
                 .collect(),
             config: kernel.config().clone(),
             bus: kernel.events().clone(),
+            vpn: ports.vpn.clone(),
         });
         let changes = Changes::new();
         let library = crate::library::LibrarySubsystem::new(
@@ -413,6 +451,7 @@ impl Core {
             );
             let notices =
                 crate::notices::NoticesSubsystem::new(Notifier::new(changes.clone(), kernel.events().clone()));
+            let media = crate::media::MediaSubsystem::new(Notifier::new(changes.clone(), kernel.events().clone()));
             let launcher_update = crate::launcher_update::LauncherUpdateSubsystem::new(
                 ports.launcher_update(),
                 crate::launcher_update::ThisLauncher {
@@ -460,11 +499,13 @@ impl Core {
                 sessions,
                 builds,
                 notices,
+                media,
                 launcher_update,
                 vpn,
                 reading_catalogs: tokio::sync::Mutex::new(()),
                 scans: Default::default(),
                 timings: Default::default(),
+                check_views: Default::default(),
                 files_reads: Default::default(),
                 folder_reads: Default::default(),
                 machine_read: Default::default(),
@@ -480,10 +521,15 @@ impl Core {
         crate::release_downloads::resume_installs_after(&core);
         crate::emulator_builds::resume_installs(&core).await;
         crate::plugin_downloads::resume_downloads(&core);
+        crate::video_downloads::resume(&core);
         crate::emulator_builds::schedule_update_checks(&core);
         crate::snapshot::watch_files(&core);
         crate::hardware::check_hardware(&core);
         crate::catalog_reads::watch_catalogs(&core);
+        crate::media::watch(&core);
+        crate::media::watch_library(&core);
+        let reader = core.clone();
+        tokio::spawn(async move { crate::media::refresh(&reader).await });
         crate::catalog_reads::watch_store_installs(&core);
         let lister = core.clone();
         tokio::spawn(async move {
@@ -557,6 +603,11 @@ impl Core {
         &self.inner.notices
     }
 
+    /// Media mode's videos.
+    pub(crate) fn media(&self) -> &crate::media::MediaSubsystem {
+        &self.inner.media
+    }
+
     /// Settings → Backup.
     pub(crate) fn backup(&self) -> &crate::backup::BackupSubsystem {
         &self.inner.backup
@@ -627,6 +678,11 @@ impl Core {
         self.notices().report(message);
     }
 
+    /// Tells the player a setting they changed wasn't saved, and why.
+    fn not_saved(&self, error: &CoreError) {
+        self.report(format!("Not saved: {error}"));
+    }
+
     /// The whole app, read for a render: every subsystem once, a copy of the state no
     /// subsystem owns, and what the view needs from the plugins, the config and the disk. The
     /// subsystems are read before that state, as the core never holds its lock while it takes a
@@ -650,6 +706,7 @@ impl Core {
             builds,
             prefs: self.prefs(),
             notices: self.notices().snapshot(),
+            media: self.media().snapshot(),
             launcher_update: self.launcher_update().snapshot(),
             backup: self.backup().snapshot(),
             browser: self.browsing().snapshot(),
@@ -681,14 +738,31 @@ impl Core {
     }
 
     /// The view models for the current state, after changes in `areas` only since `previous`
-    /// was built: its game lists stand when none of the areas moves them, and the rest is built
-    /// again. With a change in any other area, as [`Core::view`].
+    /// was built: its parts that none of the areas moves stand ([`view::Kept`]), and the rest is
+    /// built again. When every part moves, as [`Core::view`].
     pub fn view_after(&self, previous: AppView, areas: &[Area]) -> AppView {
-        if areas.iter().copied().any(view::moves_game_lists) {
+        let kept = view::Kept::after(previous, areas);
+        if kept.none() {
             return self.view();
         }
+        if kept.lists.is_none() {
+            self.inner.timings.game_lists.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         let _span = tracing::debug_span!("view_build", partial = true).entered();
-        self.inner.timings.views.time(|| view::build_with(&self.snapshot(), Some(view::GameLists::of(previous))))
+        let snapshot = self.snapshot();
+        let view = self.inner.timings.views.time(|| view::build_with(&snapshot, kept));
+        if self.inner.check_views.load(std::sync::atomic::Ordering::Relaxed) {
+            view::same_as_whole(&view, &view::build(&snapshot), areas);
+        }
+        view
+    }
+
+    /// For tests: while `on`, each view built after some areas changed ([`Core::view_after`])
+    /// is built whole too, from the same state, and a difference panics, naming the fields.
+    /// It finds a part kept from the last view that a change should have built again. Timings
+    /// turn it off: it builds each view twice.
+    pub fn check_partial_views(&self, on: bool) {
+        self.inner.check_views.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Keeps the Catalog's grid as it is built now, to stand on the other screens: the Catalog
@@ -721,6 +795,7 @@ impl Core {
         if left {
             self.keep_catalog_grid();
         }
+        crate::media::note_mode(self);
         // Downloads opened or closed: the player saw what finished.
         if downloads {
             crate::tray::seen_now(self);
@@ -756,7 +831,20 @@ impl Core {
 
     /// Runs a command: each goes to the subsystem or the flow that owns it.
     pub async fn dispatch(&self, command: Command) -> CoreResult<()> {
-        tracing::debug!(?command, "dispatch");
+        match &command {
+            // Its args can be a line the player typed in a plugin's popup, such as a password.
+            Command::RunAction { plugin, action, game, .. } => {
+                tracing::debug!(%plugin, action, ?game, "dispatch: a plugin's action, its args left out");
+            }
+            // A setting can be a secret, such as an app's key.
+            Command::SetConfig { plugin, scope, .. } => {
+                tracing::debug!(%plugin, ?scope, "dispatch: a plugin's settings, their values left out");
+            }
+            Command::SetConfigField { plugin, scope, key, .. } => {
+                tracing::debug!(%plugin, ?scope, key, "dispatch: a plugin's setting, its value left out");
+            }
+            command => tracing::debug!(?command, "dispatch"),
+        }
         let result = match command {
             Command::Navigate(route) => navigation::navigate(self, route).await,
             Command::Back => navigation::back(self),
@@ -783,6 +871,11 @@ impl Core {
             Command::ResumeDownload(job) => self.inner.downloads.resume(job).await,
             Command::CancelDownload(job) if self.installs().cancel(job) => Ok(()),
             Command::CancelDownload(job) => self.inner.downloads.cancel(job).await,
+            Command::RemoveDownload(job) => {
+                self.inner.downloads.remove(job).await?;
+                self.changed(Area::Downloads);
+                Ok(())
+            }
             Command::InstallEmulator { plugin, version } => {
                 emulator_builds::install(self, &plugin, version, None).await
             }
@@ -803,8 +896,22 @@ impl Core {
             Command::SetConfig { plugin, scope, value } => {
                 plugin_settings::set_config(self, &plugin, scope, value).await
             }
+            // The player changes these on a settings page: one refused says why there, as the
+            // text typed is gone once the editor closes.
             Command::SetConfigField { plugin, scope, key, value } => {
-                plugin_settings::set_config_field(self, &plugin, scope, key, value).await
+                plugin_settings::set_config_field(self, &plugin, scope, key, value)
+                    .await
+                    .inspect_err(|e| self.not_saved(e))
+            }
+            Command::AddConfigItem { plugin, scope, key, value } => {
+                plugin_settings::change_list(self, &plugin, scope, key, plugin_settings::ListChange::Add(value))
+                    .await
+                    .inspect_err(|e| self.not_saved(e))
+            }
+            Command::RemoveConfigItem { plugin, scope, key, index } => {
+                plugin_settings::change_list(self, &plugin, scope, key, plugin_settings::ListChange::Remove(index))
+                    .await
+                    .inspect_err(|e| self.not_saved(e))
             }
             Command::SetThemeOption { key, value } => plugin_settings::set_theme_option(self, key, value),
             Command::RunAction { plugin, action, game, args } => {
@@ -836,6 +943,7 @@ impl Core {
             Command::Drive(command) => crate::drives::handle(self, command).await,
             Command::Notice(crate::NoticeCmd::Open(id)) => navigation::open_notice(self, id).await,
             Command::Notice(command) => self.notices().handle(command),
+            Command::Media(command) => crate::media::handle(self, command).await,
             Command::LauncherUpdate(crate::LauncherUpdateCmd::Check) => {
                 crate::system::check_launcher_update(self).await
             }
@@ -930,6 +1038,11 @@ impl Core {
         self.sessions().running()
     }
 
+    /// The video the window plays, for the host to open: see [`crate::MediaCmd::Play`].
+    pub fn video_playing(&self) -> Option<crate::VideoPlaying> {
+        self.media().playing()
+    }
+
     /// The running games' sessions, to stop them.
     pub fn running_sessions(&self) -> Vec<SessionId> {
         self.sessions().session_ids()
@@ -954,7 +1067,7 @@ impl Core {
     }
 
     /// The bytes of an image a view model refers to. URLs are fetched within the plugin's
-    /// network allowlist.
+    /// network allowlist. A video's poster comes from its plugin ([`crate::media_cover`]).
     pub async fn image_bytes(&self, image: &launcher_ui_api::ImageRef) -> CoreResult<Vec<u8>> {
         let kernel = &self.inner.kernel;
         match image {
@@ -977,6 +1090,8 @@ impl Core {
                     .await
                     .map_err(|error| CoreError::Plugin { plugin: plugin.clone(), error })
             }
+            launcher_ui_api::ImageRef::VideoPoster { plugin, id } => crate::media_cover::served(self, plugin, id).await,
+            launcher_ui_api::ImageRef::TitleArt { id } => crate::media_cover::title_poster(self, id).await,
             launcher_ui_api::ImageRef::Url { plugin, url } => {
                 // Kept as it came, in the image cache: a warm start doesn't touch the network.
                 use sha2::Digest;

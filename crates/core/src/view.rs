@@ -94,8 +94,61 @@ fn slot_vm(plugin: &PluginId, slot: SlotId, item: SlotItem) -> SlotVm {
             vm.text = title;
             vm.scope = Some(scope);
         }
+        // The page shows it as its popup, from the item itself: [`dialog_vm`].
+        SlotContent::Dialog(dialog) => {
+            vm.kind = SlotKind::Dialog;
+            vm.text = dialog.title;
+        }
     }
     vm
+}
+
+/// The first popup among a plugin's `items`, if it lists one.
+fn dialog_vm(plugin: &PluginId, items: &[SlotItem]) -> Option<DialogVm> {
+    items.iter().find_map(|item| {
+        let SlotContent::Dialog(dialog) = &item.content else { return None };
+        let (qr, qr_size) = dialog.qr.as_deref().map(qr_squares).unwrap_or_default();
+        let input = dialog.input.clone().unwrap_or_default();
+        Some(DialogVm {
+            id: item.id.clone(),
+            label: format!("{plugin}:{}", item.id),
+            title: dialog.title.clone(),
+            text: dialog.text.clone(),
+            qr,
+            qr_size,
+            input: dialog.input.is_some(),
+            input_label: input.label,
+            placeholder: input.placeholder,
+            secret: input.secret,
+            problem: dialog.problem.clone(),
+            buttons: dialog
+                .buttons
+                .iter()
+                .map(|b| DialogButtonVm {
+                    label: b.label.clone(),
+                    action: b.action.clone(),
+                    primary: b.style == ActionStyle::Primary,
+                })
+                .collect(),
+            main: dialog.buttons.iter().position(|b| b.style == ActionStyle::Primary).unwrap_or(0) as i32,
+            close: dialog.close.clone(),
+        })
+    })
+}
+
+/// `text` as a QR code's squares, row by row, and the size of a row. No squares when the text
+/// is too long for a QR code.
+fn qr_squares(text: &str) -> (Vec<bool>, i32) {
+    match qrcode::QrCode::new(text.as_bytes()) {
+        Ok(code) => {
+            let size = code.width() as i32;
+            (code.to_colors().into_iter().map(|c| c == qrcode::Color::Dark).collect(), size)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "a popup's QR code can't be drawn");
+            (Vec::new(), 0)
+        }
+    }
 }
 
 /// A compatibility level's words.
@@ -147,8 +200,8 @@ fn last_played_days(s: &Snapshot, key: &GameKey) -> Option<u64> {
     (stats.count > 0).then(|| crate::sessions::days_between(stats.last, s.now_secs))
 }
 
-/// A game's card. `selected`: the game selected on the card's screen.
-fn card(s: &Snapshot, entry: &Entry, selected: Option<&GameKey>) -> GameCardVm {
+/// A game's card.
+fn card(s: &Snapshot, entry: &Entry) -> GameCardVm {
     let library = &s.library;
     GameCardVm {
         key: entry.key.to_string(),
@@ -156,7 +209,6 @@ fn card(s: &Snapshot, entry: &Entry, selected: Option<&GameKey>) -> GameCardVm {
         platform: entry.summary.platform.clone(),
         system: s.plugins.system(&entry.summary.platform),
         cover: cover_of(library, entry),
-        selected: selected == Some(&entry.key),
         badges: badges_of(library, &entry.key),
         release_year: entry.summary.release_year,
         rating: library.meta(&entry.key).and_then(|(_, m)| m.rating).map(|r| r.score),
@@ -230,27 +282,36 @@ fn game_actions(
     actions
 }
 
+/// Where the game `selected` is in `games`: its own card, or in the Catalog's "All" the card of
+/// its game, which stands for each of its versions. `None` when no card shows it.
+fn position_of(library: &LibrarySnapshot, games: &[GameCardVm], selected: Option<&GameKey>) -> Option<usize> {
+    let selected = selected?;
+    let key = selected.to_string();
+    let stands_for = |card: &GameCardVm| {
+        !card.consoles.is_empty()
+            && card.key.parse::<GameKey>().is_ok_and(|own| library.groups.versions(&own).contains(selected))
+    };
+    games.iter().position(|card| card.key == key || stands_for(card))
+}
+
 /// A grid's cards. `selected`: the game selected on the grid's screen.
 fn grid_vm(s: &Snapshot, data: &GridData, query: &GridQuery, selected: Option<&GameKey>) -> LibraryVm {
     let GridGames { shown, versions, all, systems, genres } = query.games(data);
     let library = data.library;
-    let offers: std::collections::HashMap<&GameKey, &crate::releases::Offer> =
-        library.offers.iter().map(|o| (&o.entry.key, o)).collect();
     let total = shown.len();
     let games: Vec<GameCardVm> = shown
         .into_iter()
         .take(query.shown)
-        .map(|e| match offers.get(&e.key) {
+        .map(|e| match library.offers.get(&e.key) {
             Some(offer) if query.grid == Grid::Catalog => {
-                let card =
-                    GameCardVm { hidden: library.hidden(&e.key), ..offer_card(s, data.ownership, offer, selected) };
+                let card = GameCardVm { hidden: library.hidden(&e.key), ..offer_card(s, data.ownership, offer) };
                 // "All" shows one card per game: the card stands for each of its versions.
                 match versions.get(&e.key) {
-                    Some(versions) => game_card(s, library, card, offer, versions, selected),
+                    Some(versions) => game_card(s, card, offer, versions),
                     None => card,
                 }
             }
-            _ => card(s, e, selected),
+            _ => card(s, e),
         })
         .collect();
     let matches = if crate::search::fold(&query.query).trim().is_empty() {
@@ -259,7 +320,7 @@ fn grid_vm(s: &Snapshot, data: &GridData, query: &GridQuery, selected: Option<&G
         games.iter().take(crate::BEST_MATCHES).map(|g| g.title.clone()).collect()
     };
     LibraryVm {
-        selected: games.iter().position(|g| g.selected),
+        selected: position_of(library, &games, selected),
         matches,
         recent: s.prefs.recent_searches.clone(),
         games,
@@ -274,14 +335,13 @@ fn grid_vm(s: &Snapshot, data: &GridData, query: &GridQuery, selected: Option<&G
 
 /// An offer's card in the Catalog's "All", for the `versions` of its game that the grid gave it
 /// (see [`crate::grid_query::GridGames::versions`]): the consoles they are on, the card's own
-/// first; selected when a version of the game is; new when a version is.
+/// first; new when a version is. It is the selected card when a version of the game is
+/// selected ([`position_of`]).
 fn game_card(
     s: &Snapshot,
-    library: &LibrarySnapshot,
     mut card: GameCardVm,
     offer: &crate::releases::Offer,
     versions: &[&crate::releases::Offer],
-    selected: Option<&GameKey>,
 ) -> GameCardVm {
     let own = std::iter::once(offer);
     let others = versions.iter().copied().filter(|o| o.entry.key != offer.entry.key);
@@ -292,7 +352,6 @@ fn game_card(
             system: s.plugins.system(&o.entry.summary.platform),
         })
         .collect();
-    card.selected = selected.is_some_and(|k| library.groups.versions(&offer.entry.key).contains(k));
     let new = |o: &&crate::releases::Offer| o.releases.iter().any(|r| crate::releases::is_new(&r.added, s.today()));
     let has = |id: &str| card.badges.iter().any(|b| b.id == id);
     if !has("installed") && !has("new") && versions.iter().any(new) {
@@ -401,37 +460,123 @@ impl GameLists {
     }
 }
 
+/// The parts of the last view a partial build keeps, each only when no change since moves it:
+/// the game lists ([`moves_game_lists`]), Media mode's view ([`moves_media`]), and the Catalog
+/// alone when the selection moved the lists ([`moves_catalog`]).
+#[derive(Default)]
+pub(crate) struct Kept {
+    pub lists: Option<GameLists>,
+    pub media: Option<launcher_ui_api::MediaVm>,
+    pub catalog: Option<CatalogVm>,
+}
+
+/// The parts of the view that a build after changes in some areas keeps as the last view had
+/// them ([`Kept`]): the UI host binds them again only when it didn't bind that last view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    /// Home, the Game Hub, the Catalog and the downloads ([`moves_game_lists`]).
+    pub game_lists: bool,
+    /// Media mode's view ([`moves_media`]).
+    pub media: bool,
+}
+
+impl Standing {
+    /// What stands after changes in `areas`.
+    pub fn after(areas: &[Area]) -> Self {
+        let moved = |moves: fn(Area) -> bool| areas.iter().copied().any(moves);
+        Standing { game_lists: !moved(moves_game_lists), media: !moved(moves_media) }
+    }
+}
+
+impl Kept {
+    /// What of `previous` stands after changes in `areas`.
+    pub fn after(mut previous: AppView, areas: &[Area]) -> Self {
+        let standing = Standing::after(areas);
+        let media = standing.media.then(|| std::mem::take(&mut previous.media));
+        if standing.game_lists {
+            return Kept { lists: Some(GameLists::of(previous)), media, catalog: None };
+        }
+        let moved = |moves: fn(Area) -> bool| areas.iter().copied().any(moves);
+        let catalog = (!moved(moves_catalog)).then_some(previous.catalog);
+        Kept { lists: None, media, catalog }
+    }
+
+    /// Nothing kept: the whole view builds.
+    pub fn none(&self) -> bool {
+        self.lists.is_none() && self.media.is_none() && self.catalog.is_none()
+    }
+}
+
+/// Whether a change in `area` can change the Catalog's view but its selected card. A move in
+/// a grid changes no card: the cards don't say which one is selected.
+pub(crate) fn moves_catalog(area: Area) -> bool {
+    area != Area::Selection && moves_game_lists(area)
+}
+
+/// Whether a change in `area` can change Media mode's view: its videos, the screen it is on,
+/// the downloads its streams show, the searches kept in the settings, and the plugins that list
+/// videos.
+pub(crate) fn moves_media(area: Area) -> bool {
+    matches!(area, Area::Media | Area::Navigation | Area::Downloads | Area::Settings | Area::Plugins)
+}
+
 /// Whether a change in `area` can change the game lists ([`GameLists`]). The other areas reach
 /// only the machine's settings, the notices, the launcher's update, the backups and the folder
 /// browser, so a change there builds the rest of the view and keeps the lists as they were.
 pub(crate) fn moves_game_lists(area: Area) -> bool {
-    !matches!(area, Area::System | Area::Notices | Area::LauncherUpdate | Area::Backup | Area::Browser | Area::Tray)
+    !matches!(
+        area,
+        Area::System | Area::Notices | Area::LauncherUpdate | Area::Backup | Area::Browser | Area::Tray | Area::Media
+    )
+}
+
+/// Panics when `partial`, built after changes in `areas` with parts of the last view, isn't
+/// `whole`, built from the same state: it names the top-level fields that differ.
+pub(crate) fn same_as_whole(partial: &AppView, whole: &AppView, areas: &[Area]) {
+    if partial == whole {
+        return;
+    }
+    let (Ok(serde_json::Value::Object(a)), Ok(serde_json::Value::Object(b))) =
+        (serde_json::to_value(partial), serde_json::to_value(whole))
+    else {
+        panic!("a view built after {areas:?} isn't the whole view");
+    };
+    let fields: Vec<&String> = a.keys().filter(|k| a.get(*k) != b.get(*k)).collect();
+    panic!("a view built after {areas:?} keeps an old {fields:?}: a change in these areas moves them");
 }
 
 /// The view models for the snapshot `s`.
 pub(crate) fn build(s: &Snapshot) -> AppView {
-    build_with(s, None)
+    build_with(s, Kept::default())
 }
 
-/// The view models for the snapshot `s`, with `lists` as its game lists when given: they stand
-/// for the snapshot's own when no change since they were built moves them
-/// ([`moves_game_lists`]).
-pub(crate) fn build_with(s: &Snapshot, lists: Option<GameLists>) -> AppView {
+/// The screen `route` shows.
+fn screen_of(route: &Route) -> ScreenId {
+    match route {
+        Route::Home => ScreenId::Home,
+        Route::Library => ScreenId::Library,
+        Route::GameDetail(_) => ScreenId::GameDetail,
+        Route::Catalog => ScreenId::Catalog,
+        Route::Downloads => ScreenId::Downloads,
+        Route::Settings => ScreenId::Settings,
+        Route::Emulators => ScreenId::Emulators,
+        Route::Themes => ScreenId::Themes,
+        Route::Plugin(_) => ScreenId::Plugin,
+        Route::GameSettings(_) => ScreenId::GameSettings,
+        Route::MediaCatalog => ScreenId::MediaCatalog,
+        Route::MediaLibrary | Route::MediaGroup(_) => ScreenId::MediaLibrary,
+        Route::MediaHub(_) => ScreenId::MediaHub,
+    }
+}
+
+/// The view models for the snapshot `s`, with the parts in `kept` standing for the snapshot's
+/// own: no change since they were built moves them ([`Kept::after`]).
+pub(crate) fn build_with(s: &Snapshot, kept: Kept) -> AppView {
     let state = &s.state;
     let route = state.stack.route().clone();
-    let (screen, game) = match &route {
-        Route::Home => (ScreenId::Home, None),
-        Route::Library => (ScreenId::Library, None),
-        Route::GameDetail(g) => (ScreenId::GameDetail, Some(g.clone())),
-        Route::Catalog => (ScreenId::Catalog, None),
-        Route::Downloads => (ScreenId::Downloads, None),
-        Route::Settings => (ScreenId::Settings, None),
-        Route::Emulators => (ScreenId::Emulators, None),
-        Route::Themes => (ScreenId::Themes, None),
-        Route::Plugin(_) => (ScreenId::Plugin, None),
-        Route::GameSettings(g) => (ScreenId::GameSettings, Some(g.clone())),
-    };
-    let lists = lists.unwrap_or_else(|| {
+    let (screen, game) = (screen_of(&route), route.game().cloned());
+    let base = screen_of(state.stack.base());
+    let lists = kept.lists.unwrap_or_else(|| {
         let owned = s.ownership();
         let data = s.grid_data(&owned);
         GameLists {
@@ -439,7 +584,10 @@ pub(crate) fn build_with(s: &Snapshot, lists: Option<GameLists>) -> AppView {
             // The detail page of the game the player last opened stays available under
             // overlays. With no detail page open, the selected game's details, once loaded.
             detail: s.detail_game.as_ref().and_then(|key| detail_vm(s, &owned, key)),
-            catalog: catalog_vm(s, &data, route == Route::Catalog),
+            catalog: match kept.catalog {
+                Some(catalog) => reselect(s, catalog),
+                None => catalog_vm(s, &data, state.stack.base() == &Route::Catalog),
+            },
             downloads: downloads_vm(s, &owned),
         }
     });
@@ -447,6 +595,7 @@ pub(crate) fn build_with(s: &Snapshot, lists: Option<GameLists>) -> AppView {
     let (tray, tray_bar, tray_rows) = crate::tray::view(s);
     let mut view = AppView {
         screen,
+        base,
         game: game.map(|g| g.to_string()),
         can_go_back: state.stack.can_go_back(),
         nav_direction: match state.stack.moved() {
@@ -483,6 +632,9 @@ pub(crate) fn build_with(s: &Snapshot, lists: Option<GameLists>) -> AppView {
             size_bytes: p.size_bytes,
         }),
         boot: boot_vm(s),
+        media: kept.media.unwrap_or_else(|| {
+            crate::media_hub::vm(&s.media, &state.stack, s.prefs.media_searches.clone(), &s.downloads)
+        }),
         task: s.library.task.clone(),
         system: system_vm(s),
         tray,
@@ -518,13 +670,8 @@ fn badge(plugin: &PluginId, id: &str, text: &str, tone: Tone) -> SlotVm {
     )
 }
 
-fn offer_card(
-    s: &Snapshot,
-    owned: &Ownership,
-    offer: &crate::releases::Offer,
-    selected: Option<&GameKey>,
-) -> GameCardVm {
-    let mut card = card(s, &offer.entry, selected);
+fn offer_card(s: &Snapshot, owned: &Ownership, offer: &crate::releases::Offer) -> GameCardVm {
+    let mut card = card(s, &offer.entry);
     let best = owned.best_release(offer);
     card.size_bytes = best.size_bytes;
     card.availability = crate::releases::availability(best.seeders).into();
@@ -550,6 +697,16 @@ fn offer_card(
         card.badges.push(badge(plugin, "not-here", "Can't run here", Tone::Warning));
     }
     card
+}
+
+/// The Catalog of the last view, kept over a move in its grid: only its selected card changes.
+/// Off screen, its grid is the one kept to stand (see [`crate::grid_query::ShownGrid`]), selection and all.
+fn reselect(s: &Snapshot, mut catalog: CatalogVm) -> CatalogVm {
+    if s.state.stack.base() == &Route::Catalog {
+        let grid = &mut catalog.games;
+        grid.selected = position_of(&s.library, &grid.games, s.state.stack.selected_on(&Route::Catalog));
+    }
+    catalog
 }
 
 /// The Catalog. Only the Catalog shows its grid: `on_screen` off, the last one stands.
@@ -626,19 +783,16 @@ fn catalog_vm(s: &Snapshot, data: &GridData, on_screen: bool) -> CatalogVm {
 fn home_vm(s: &Snapshot, data: &GridData) -> HomeVm {
     let stack = &s.state.stack;
     let home = stack.selected_on(&Route::Home);
-    let games: Vec<GameCardVm> = s.library.library().map(|e| card(s, e, home)).collect();
-    let selected = games.iter().position(|g| g.selected);
+    let games: Vec<GameCardVm> = s.library.library().map(|e| card(s, e)).collect();
+    let selected = position_of(&s.library, &games, home);
     let mut groups: Vec<GroupVm> = Vec::new();
     // By the system each game shows under on Home: a group of consoles is one row.
     for game in &games {
         let system = data.system_of.of(&game.platform);
         match groups.iter_mut().find(|g| g.platform == system) {
-            Some(group) => group.games.push(game.clone()),
-            None => groups.push(GroupVm { platform: system.to_owned(), games: vec![game.clone()], selected: None }),
+            Some(group) => group.count += 1,
+            None => groups.push(GroupVm { platform: system.to_owned(), count: 1 }),
         }
-    }
-    for group in &mut groups {
-        group.selected = group.games.iter().position(|g| g.selected);
     }
     let grid = grid_vm(s, data, &s.state.library_view, stack.selected_on(&Route::Library).or(home));
     HomeVm { games, selected, loading: s.library.loading, groups, library: grid }
@@ -918,9 +1072,29 @@ fn downloads_vm(s: &Snapshot, owned: &Ownership) -> DownloadsVm {
         can_pause: false,
         can_resume: false,
         can_cancel: j.phase == crate::game_installs::GamePhase::Installing,
+        rate: 0,
+        waiting_vpn: false,
+        from: s.plugins.manifest(&j.plugin).map(|m| m.name.clone()).unwrap_or_default(),
+        state_text: String::new(),
+        detail: String::new(),
+        actions: if j.phase == crate::game_installs::GamePhase::Installing {
+            vec!["cancel".into()]
+        } else {
+            Vec::new()
+        },
     });
     let downloads = s.downloads.iter().rev().cloned().map(|j| DownloadVm {
         id: j.id.0,
+        actions: job_actions(&j),
+        rate: j.rate,
+        waiting_vpn: j.waiting_vpn,
+        from: if j.from.is_empty() {
+            s.plugins.manifest(&j.plugin).map(|m| m.name.clone()).unwrap_or_default()
+        } else {
+            j.from.clone()
+        },
+        state_text: String::new(),
+        detail: String::new(),
         progress: match j.total {
             Some(t) if t > 0 => (j.received as f32 / t as f32).min(1.0),
             _ => 0.0,
@@ -978,9 +1152,31 @@ fn downloads_vm(s: &Snapshot, owned: &Ownership) -> DownloadsVm {
     // The installs stores do (Steam's), after the downloads: the same cards, with the store's
     // own page as their one action.
     cards.extend(s.state.store_installs.iter().map(|(plugin, install)| store_install_vm(&s.plugins, plugin, install)));
-    let downloading = torrents.jobs.values().filter(|j| j.state.active()).count();
+    let downloading = torrents.jobs.values().filter(|j| j.state.active()).count()
+        + s.downloads.iter().filter(|j| j.phase == JobPhase::Downloading).count();
     let sharing = torrents.jobs.values().filter(|j| j.seeding).count();
     DownloadsVm { jobs, torrents: cards, seeding: torrents.sharing, downloading, sharing }
+}
+
+/// The buttons of a file download's card, in order: as a game download's.
+fn job_actions(j: &crate::downloads::Job) -> Vec<String> {
+    let mut actions = Vec::new();
+    if j.phase == JobPhase::Paused {
+        actions.push("resume");
+    }
+    if matches!(j.phase, JobPhase::Queued | JobPhase::Downloading) {
+        actions.push("pause");
+    }
+    if !j.phase.is_over() {
+        actions.push("cancel");
+    }
+    if j.file && j.phase == JobPhase::Done {
+        actions.push("open-library");
+    }
+    if j.phase.is_over() {
+        actions.push("remove");
+    }
+    actions.into_iter().map(String::from).collect()
 }
 
 /// A button on a Downloads card (`TorrentVm::actions`). Its order here is the order the card
@@ -1514,6 +1710,7 @@ fn settings_vm(s: &Snapshot) -> SettingsVm {
         can_start_at_login: s.can_start_at_login,
         start_at_login: prefs.start_at_login,
         start_at_login_error: prefs.start_at_login_error.clone().unwrap_or_default(),
+        keyboard_language: prefs.keyboard_language.clone().unwrap_or_default(),
         vpn: vpn_vm(&s.vpn),
         backup: backup_vm(s),
     }
@@ -1578,6 +1775,7 @@ fn browser_vm(s: &Snapshot) -> launcher_ui_api::FolderBrowserVm {
         crate::browser::Purpose::Pick(name) => ("pick", name.clone()),
         crate::browser::Purpose::BackupFolder => ("pick", "backup".to_owned()),
         crate::browser::Purpose::SystemFiles(plugin, _) => ("system-files", plugin.to_string()),
+        crate::browser::Purpose::Art { .. } => ("art", String::new()),
     };
     let folder_title = match &browser.purpose {
         crate::browser::Purpose::BackupFolder => "Backup folder".to_owned(),
@@ -1587,6 +1785,8 @@ fn browser_vm(s: &Snapshot) -> launcher_ui_api::FolderBrowserVm {
         crate::browser::Purpose::Restore => "Restore a backup".to_owned(),
         crate::browser::Purpose::Pick(_) => format!("Add to {folder_title}"),
         crate::browser::Purpose::BackupFolder => "Choose the backup folder".to_owned(),
+        crate::browser::Purpose::Art { background: false, .. } => "Choose a cover".to_owned(),
+        crate::browser::Purpose::Art { background: true, .. } => "Choose a background".to_owned(),
         crate::browser::Purpose::SystemFiles(plugin, console) => {
             let files = s.plugins.manifest(plugin).and_then(|m| match console {
                 None => m.system_files.as_ref(),
@@ -1911,6 +2111,7 @@ fn plugin_page_vm(s: &Snapshot, plugin: &PluginId) -> Option<PluginPageVm> {
             folders: Vec::new(),
             folders_after: 0,
             current: false,
+            dialog: None,
         });
     }
     let asks: Vec<&str> = s
@@ -1959,6 +2160,7 @@ fn plugin_page_vm(s: &Snapshot, plugin: &PluginId) -> Option<PluginPageVm> {
         block_buttons: 0,
         folders_after,
         current: false,
+        dialog: s.builds.emulators.get(plugin).and_then(|e| dialog_vm(plugin, &e.panels)),
         plugin: row,
     })
 }

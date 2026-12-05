@@ -43,6 +43,8 @@ pub(crate) struct Snapshot<'a> {
     pub builds: crate::builds::BuildsSnapshot,
     pub prefs: PreferencesSnapshot,
     pub notices: Arc<Vec<Notice>>,
+    /// Media mode's videos.
+    pub media: crate::media::MediaSnapshot,
     pub launcher_update: LauncherUpdateSnapshot,
     pub backup: crate::backup::BackupSnapshot,
     /// The folder browser, while it is open.

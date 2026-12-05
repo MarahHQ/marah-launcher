@@ -141,6 +141,38 @@ pub(crate) struct GameArt {
     pub screenshots: Vec<PluginImage>,
 }
 
+/// The catalogs' offers, with their index by key: the view looks up an offer for each card.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Offers {
+    list: Vec<Offer>,
+    at: HashMap<GameKey, usize>,
+}
+
+impl Offers {
+    /// The offer of `key`; the first, if two have it.
+    pub fn get(&self, key: &GameKey) -> Option<&Offer> {
+        self.at.get(key).map(|&at| &self.list[at])
+    }
+}
+
+impl From<Vec<Offer>> for Offers {
+    fn from(list: Vec<Offer>) -> Self {
+        let mut at = HashMap::with_capacity(list.len());
+        for (i, offer) in list.iter().enumerate() {
+            at.entry(offer.entry.key.clone()).or_insert(i);
+        }
+        Offers { list, at }
+    }
+}
+
+impl std::ops::Deref for Offers {
+    type Target = [Offer];
+
+    fn deref(&self) -> &[Offer] {
+        &self.list
+    }
+}
+
 /// The library's state, read whole.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct LibrarySnapshot {
@@ -150,7 +182,7 @@ pub(crate) struct LibrarySnapshot {
     /// Each emulator's catalog, from each catalog plugin.
     pub catalogs: Arc<Vec<CatalogCopy>>,
     /// The games the catalogs offer, newest first.
-    pub offers: Arc<Vec<Offer>>,
+    pub offers: Arc<Offers>,
     /// The offers that are versions of one game on several consoles.
     pub groups: Arc<GameGroups>,
     /// The emulators' community lists' results for the offers, by the offer's key: looked up
@@ -170,10 +202,10 @@ pub(crate) struct LibrarySnapshot {
     pub described: bool,
     /// Work in the background, for the status pill: "Downloading game art 3/40".
     pub task: Option<String>,
-    /// The games the player hid from the Catalog, by their key as text.
-    pub hidden: HashSet<String>,
-    /// The player's own results, by the game's key as text.
-    pub results: HashMap<String, CompatLevel>,
+    /// The games the player hid from the Catalog. Keys, not text: the view asks for each card.
+    pub hidden: HashSet<GameKey>,
+    /// The player's own results.
+    pub results: HashMap<GameKey, CompatLevel>,
 }
 
 impl LibrarySnapshot {
@@ -290,17 +322,17 @@ impl LibrarySnapshot {
 
     /// The offer `key` names, if it is one.
     pub fn offer(&self, key: &GameKey) -> Option<&Offer> {
-        self.offers.iter().find(|o| &o.entry.key == key)
+        self.offers.get(key)
     }
 
     /// The player hid `key` from the Catalog.
     pub fn hidden(&self, key: &GameKey) -> bool {
-        self.hidden.contains(&key.to_string())
+        self.hidden.contains(key)
     }
 
     /// The player's own result for `key`: one of [`CompatLevel::RESULTS`].
     pub fn result(&self, key: &GameKey) -> Option<CompatLevel> {
-        self.results.get(&key.to_string()).copied()
+        self.results.get(key).copied()
     }
 }
 
@@ -309,7 +341,7 @@ struct State {
     games: Arc<HashMap<GameKey, GameRecord>>,
     order: Arc<Vec<GameKey>>,
     catalogs: Arc<Vec<CatalogCopy>>,
-    offers: Arc<Vec<Offer>>,
+    offers: Arc<Offers>,
     groups: Arc<GameGroups>,
     community: Arc<HashMap<GameKey, CompatInfo>>,
     catalog_buttons: Arc<Vec<(PluginId, Vec<SlotItem>)>>,
@@ -398,7 +430,10 @@ impl LibrarySubsystem {
 
     /// The games, the offers and the saved choices, as they are now.
     pub fn snapshot(&self) -> LibrarySnapshot {
-        let (hidden, results) = (self.inner.records.hidden(), self.inner.records.results());
+        // Parsed once here: a key that doesn't parse names no game.
+        let records = &self.inner.records;
+        let hidden = records.hidden().iter().filter_map(|k| k.parse().ok()).collect();
+        let results = records.results().into_iter().filter_map(|(k, level)| Some((k.parse().ok()?, level))).collect();
         let state = self.state();
         LibrarySnapshot {
             games: state.games.clone(),
@@ -634,7 +669,7 @@ impl LibrarySubsystem {
             s.catalogs_read = true;
             s.catalog_buttons = Arc::new(buttons);
             s.groups = Arc::new(GameGroups::new(&offers));
-            s.offers = Arc::new(offers);
+            s.offers = Arc::new(offers.into());
             let keep = s.set_installed(installed).then(|| Self::kept(s));
             (added, keep)
         });

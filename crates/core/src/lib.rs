@@ -38,6 +38,13 @@ mod launch;
 pub mod launcher_update;
 mod library;
 mod library_reads;
+mod media;
+mod media_art;
+mod media_cover;
+mod media_file;
+mod media_hub;
+mod media_library;
+mod media_match;
 mod navigation;
 mod notices;
 mod order;
@@ -74,6 +81,8 @@ mod tray;
 mod typed_text;
 mod uninstall;
 mod unpack;
+mod video_downloads;
+mod video_stream;
 mod view;
 mod vpn;
 mod zsync;
@@ -94,6 +103,8 @@ pub use grid_query::{BEST_MATCHES, GRID_PAGE, GridFilter, RECENT_SEARCHES, Sort,
 pub use kernel::{BootReport, HostConfig, Kernel, KernelBuilder, Loader, Origin, PluginInfo, PluginStatus, Rejection};
 pub use launcher_update::LauncherUpdateCmd;
 pub use library::LibraryCmd;
+pub use media::{LibraryShow, MediaCmd, MediaPage, MediaSort, VIDEO_PAGE, VideoPlaying};
+pub use media_hub::HubVideo;
 pub use notices::NoticeCmd;
 pub use ports::{ArchiveError, Escape};
 pub use ports::{
@@ -114,5 +125,6 @@ pub use torrents::{TorrentAction, TorrentCmd};
 pub use tray::{IDS as TRAY_IDS, Show as TrayShow};
 /// The path checks every unpacker runs before it writes.
 pub use unpack::{inside, link_stays_inside, stays_inside};
+pub use view::Standing;
 pub use view::TorrentButton;
 pub use vpn::VpnCmd;

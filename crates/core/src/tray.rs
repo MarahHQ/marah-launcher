@@ -49,8 +49,19 @@ pub(crate) type Choices = BTreeMap<String, Show>;
 const KEY: [&str; 2] = ["app", "tray"];
 
 /// Every item id the core lists, in the tray's order.
-pub const IDS: [&str; 10] =
-    ["network", "audio", "bluetooth", "drives", "vpn", "os-updates", "power", "downloads", "emulators", "themes"];
+pub const IDS: [&str; 11] = [
+    "network",
+    "audio",
+    "bluetooth",
+    "drives",
+    "vpn",
+    "os-updates",
+    "power",
+    "downloads",
+    "media",
+    "emulators",
+    "themes",
+];
 
 /// The saved choices. A value that isn't a choice is ignored, so the item keeps its default.
 pub(crate) fn load(config: &ConfigService) -> Choices {
@@ -170,6 +181,10 @@ pub(crate) struct Facts<'a> {
     pub theme: String,
     /// The VPN the player picked for the downloads; "" for none.
     pub vpn_chosen: String,
+    /// Media mode can open: a `videos` plugin lists a source.
+    pub media: bool,
+    /// The player is in Media mode now: Media's item goes back to the games.
+    pub in_media: bool,
 }
 
 /// The sources of items, in the tray's order within a group.
@@ -277,6 +292,8 @@ pub(crate) fn view(s: &crate::snapshot::Snapshot) -> (Vec<launcher_ui_api::TrayI
         emulators: s.plugins.of_kind(launcher_api::PluginKind::Emulator).len(),
         theme,
         vpn_chosen: s.vpn.chosen.clone(),
+        media: s.media.available(),
+        in_media: crate::media::is_media(s.state.stack.route()),
     };
     vm(&facts, &s.tray)
 }
@@ -504,12 +521,27 @@ fn downloads(facts: &Facts) -> Vec<Item> {
 
 /// Pages, not status: the emulators and the themes.
 fn shortcuts(facts: &Facts) -> Vec<Item> {
+    // Media mode, in the bar by default once a videos plugin lists a source. With none, it isn't
+    // listed: nothing would open. In Media mode the same item, in the same place, goes back to the
+    // games: the top bar is one bar for both modes.
+    let media = facts.media.then(|| {
+        if facts.in_media {
+            let mut games =
+                Item::new("media", Group::Shortcuts, Show::Always, "Games", "gamepad").opens("screen", "home");
+            games.text = "Back to your games".into();
+            return games;
+        }
+        let mut media =
+            Item::new("media", Group::Shortcuts, Show::Always, "Media", "film").opens("screen", "media-library");
+        media.text = "Videos from your channels".into();
+        media
+    });
     let mut emulators =
         Item::new("emulators", Group::Shortcuts, Show::Tray, "Emulators", "gamepad").opens("screen", "emulators");
     emulators.text = format!("{} turned on", facts.emulators);
     let mut themes = Item::new("themes", Group::Shortcuts, Show::Tray, "Themes", "palette").opens("screen", "themes");
     themes.text = facts.theme.clone();
-    vec![emulators, themes]
+    media.into_iter().chain([emulators, themes]).collect()
 }
 
 #[cfg(test)]

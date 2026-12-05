@@ -104,7 +104,7 @@ pub(crate) enum Kind {
 
 /// The app's settings that a backup holds, under `app`: none names a folder of this computer.
 /// Every plugin's settings come along whole.
-pub(crate) const APP_KEYS: [&str; 17] = [
+pub(crate) const APP_KEYS: [&str; 20] = [
     "playtime",
     "hidden_games",
     "results",
@@ -122,13 +122,16 @@ pub(crate) const APP_KEYS: [&str; 17] = [
     "theme",
     "theme-options",
     "tray",
+    "media_mode",
+    "keyboard_language",
+    "stream_places",
 ];
 
 /// The app's settings a backup leaves out: they name this computer's folders, screens or
 /// downloads, or they say what happened on it. A new key under `app` goes in one list or the
 /// other; a test fails until it does.
 #[cfg(test)]
-const MACHINE_KEYS: [&str; 21] = [
+const MACHINE_KEYS: [&str; 23] = [
     "folders",
     "download_folder",
     "install_folder",
@@ -137,6 +140,7 @@ const MACHINE_KEYS: [&str; 21] = [
     "installs",
     "game_installs",
     "downloads",
+    "video_downloads",
     "torrents",
     "seed_downloads",
     "update_repo",
@@ -150,6 +154,7 @@ const MACHINE_KEYS: [&str; 21] = [
     "backup_folder",
     "backup_recent",
     "recent_searches",
+    "media_searches",
 ];
 
 /// The part of the config a backup holds: `{ "app": { …APP_KEYS }, "plugins": … }`.

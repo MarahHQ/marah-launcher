@@ -30,7 +30,8 @@ fn consoles(kernel: &crate::Kernel) -> Vec<(PluginId, Console)> {
 
 /// Reads the catalogs again each time a catalog plugin says they changed
 /// ([`launcher_api::RELEASES_CHANGED`]), and a plugin's emulator panel each time it says that
-/// changed ([`launcher_api::SLOTS_CHANGED`]): for example after work in the background.
+/// changed ([`launcher_api::SLOTS_CHANGED`]), with a videos plugin's Media Catalog buttons:
+/// for example after work in the background.
 pub(crate) fn watch_catalogs(core: &Core) {
     use futures::StreamExt;
     let weak = std::sync::Arc::downgrade(&core.inner);
@@ -44,8 +45,14 @@ pub(crate) fn watch_catalogs(core: &Core) {
             let Some(inner) = weak.upgrade() else { return };
             let core = Core { inner };
             if topic == launcher_api::SLOTS_CHANGED {
+                let videos =
+                    core.kernel().manifest(&plugin).is_ok_and(|m| m.capabilities.contains(&Capability::Videos));
                 tokio::spawn(async move {
                     crate::emulator_builds::refresh_emulator(&core, &plugin).await;
+                    // A videos plugin's Media Catalog buttons, such as what its refresh does.
+                    if videos {
+                        crate::media::refresh_buttons(&core).await;
+                    }
                     core.changed(Area::Plugins);
                 });
                 continue;
