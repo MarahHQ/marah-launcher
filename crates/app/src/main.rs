@@ -8,6 +8,7 @@
 mod archives;
 mod args;
 mod audio;
+mod awake;
 mod clock;
 mod controller_probe;
 mod desktop;
@@ -18,12 +19,12 @@ mod hardware;
 mod http;
 mod libarchive;
 mod platform;
+mod player;
 mod processes;
 #[cfg(test)]
 mod real_releases;
 mod torrent_storage;
 mod torrents;
-mod trailer;
 mod update;
 
 use std::cell::RefCell;
@@ -48,13 +49,18 @@ use emu_steam as _;
 use playstation_store as _;
 use release_catalog as _;
 use system_host as _;
+use telegram_channels as _;
 use theme_classic as _;
 use theme_default as _;
 
 fn main() {
     let launched = Instant::now();
+    // calloop, under the window's event loop, warns when an event comes for a source it has just
+    // removed, and then drops the event: no problem, so only its errors show.
     tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,calloop=error".into()),
+        )
         .init();
     // The graphics probe the "This PC" check runs in a child process: print the cards, exit.
     let raw: Vec<String> = std::env::args().collect();
@@ -168,7 +174,7 @@ fn run(args: args::Args, launched: Instant) -> Result<(), String> {
     let thumbs = args.data_dir.join("cache/thumbs");
     let options = ShellOptions { dev: args.dev, monitor: args.monitor.clone(), thumbs: thumbs.clone() };
     let mut shell = runtime.block_on(AppShell::new(core.clone(), Rc::new(system), Arc::new(TokioClock), options));
-    shell.ui.set_trailers_available(trailer::available());
+    shell.ui.set_can_play_in_window(player::available());
     shell.ui.set_windowed(args.windowed);
     if let Some(size) = args::size_override(std::env::var(launcher_api::brand::env("SCALE")).ok().as_deref()) {
         shell.ui.set_size(size);
@@ -201,22 +207,36 @@ fn run(args: args::Args, launched: Instant) -> Result<(), String> {
 
     // Core events: at most one call waiting on the UI thread; the shell coalesces the renders,
     // and reads which areas changed itself. An event other than a change makes the next render
-    // a whole one, so it isn't lost while a call waits.
+    // a whole one, so it isn't lost while a call waits. A download's progress waits for the
+    // tick: it comes many times a second.
     let pending = Arc::new(AtomicBool::new(false));
+    let changed = Arc::new(AtomicBool::new(false));
     let unnamed = Arc::new(AtomicBool::new(false));
+    let progressed = Arc::new(AtomicBool::new(false));
     let mut events = core.events();
     handle.spawn(async move {
         while let Some(event) = events.next().await {
-            if event != launcher_api::Event::StateChanged {
-                unnamed.store(true, Ordering::SeqCst);
+            match event {
+                launcher_api::Event::StateChanged => changed.store(true, Ordering::SeqCst),
+                launcher_api::Event::DownloadProgress { .. } => progressed.store(true, Ordering::SeqCst),
+                _ => unnamed.store(true, Ordering::SeqCst),
             }
             if !pending.swap(true, Ordering::SeqCst) {
-                let (pending, unnamed) = (pending.clone(), unnamed.clone());
+                let (pending, changed, unnamed, progressed) =
+                    (pending.clone(), changed.clone(), unnamed.clone(), progressed.clone());
                 // Refused only once the app closes: no render is due then.
                 let _ = slint_interpreter::invoke_from_event_loop(move || {
                     pending.store(false, Ordering::SeqCst);
-                    let only_changes = !unnamed.swap(false, Ordering::SeqCst);
-                    with_app(|app| app.shell.on_core_events(only_changes));
+                    let changed = changed.swap(false, Ordering::SeqCst);
+                    let unnamed = unnamed.swap(false, Ordering::SeqCst);
+                    with_app(|app| {
+                        if progressed.swap(false, Ordering::SeqCst) {
+                            app.shell.on_download_progress();
+                        }
+                        if changed || unnamed {
+                            app.shell.on_core_events(!unnamed);
+                        }
+                    });
                 });
             }
         }

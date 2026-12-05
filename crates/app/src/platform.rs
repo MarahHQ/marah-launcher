@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use launcher_core::Opener;
-use launcher_ui_host::{Platform, TrailerPoll, TrailerStatus};
+use launcher_ui_host::{Platform, PlayerPoll, PlayerStatus, PlayerTrack};
 use slint::winit_030::WinitWindowAccessor;
 use slint_interpreter::ComponentHandle;
 
 use crate::desktop::SystemOpener;
-use crate::{audio, clock, desktop, trailer, with_app};
+use crate::{audio, clock, desktop, player, with_app};
 
 pub struct SystemPlatform {
     pub runtime: tokio::runtime::Handle,
@@ -134,37 +134,84 @@ impl Platform for SystemPlatform {
         std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_none() || desktop::claim_gamescope()
     }
 
-    /// Frames come from the player's thread to the window.
+    /// Frames come from the player's thread to the window; one that comes after its trailer
+    /// closed is dropped.
     fn play_trailer(&self, url: &str) -> Result<(), String> {
-        let frame = |pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+        let frame = |session, pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
             let _ = slint_interpreter::invoke_from_event_loop(move || {
-                with_app(|app| app.shell.ui.show_trailer_frame(pixels))
+                if player::is_current(session) {
+                    with_app(|app| app.shell.ui.show_trailer_frame(pixels));
+                }
             });
         };
-        trailer::open(url, frame)
+        player::open(url, 0.0, frame)
     }
 
-    fn pause_trailer(&self) {
-        trailer::toggle_pause();
+    /// Frames come from the player's thread to the window.
+    fn play_video(&self, path: &std::path::Path, start: f64) -> Result<(), String> {
+        let frame = |session, pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+            let _ = slint_interpreter::invoke_from_event_loop(move || {
+                if player::is_current(session) {
+                    with_app(|app| app.shell.ui.show_video_frame(pixels));
+                }
+            });
+        };
+        let path = path.to_str().ok_or("the video's path isn't text the player reads")?;
+        player::open(path, start, frame)
     }
 
-    fn seek_trailer(&self, seconds: f64) {
-        trailer::seek(seconds, false);
+    /// Frames come from the player's thread to the window. mpv reads the address with Range
+    /// requests, as it reads a file.
+    fn stream_video(&self, url: &str, start: f64) -> Result<(), String> {
+        let frame = |session, pixels: slint::SharedPixelBuffer<slint::Rgba8Pixel>| {
+            let _ = slint_interpreter::invoke_from_event_loop(move || {
+                if player::is_current(session) {
+                    with_app(|app| app.shell.ui.show_video_frame(pixels));
+                }
+            });
+        };
+        player::open(url, start, frame)
     }
 
-    fn close_trailer(&self) {
-        trailer::close();
+    fn pause_player(&self) {
+        player::toggle_pause();
     }
 
-    fn poll_trailer(&self) -> Option<TrailerPoll> {
-        let status = trailer::poll()?;
+    fn add_volume(&self, step: f64) {
+        player::add_volume(step);
+    }
+
+    fn next_track(&self, kind: PlayerTrack) {
+        player::next_track(kind);
+    }
+
+    fn seek_player(&self, seconds: f64) {
+        player::seek(seconds, false);
+    }
+
+    fn keep_awake(&self, on: bool) {
+        crate::awake::keep(on);
+    }
+
+    fn close_player(&self) {
+        player::close();
+    }
+
+    fn poll_player(&self) -> Option<PlayerPoll> {
+        let status = player::poll()?;
         Some(match status.ended {
-            Some(_) => TrailerPoll::Ended,
-            None => TrailerPoll::Playing(TrailerStatus {
+            Some(Ok(())) => PlayerPoll::Ended,
+            Some(Err(error)) => PlayerPoll::Failed(error),
+            None => PlayerPoll::Playing(PlayerStatus {
                 playing: !status.paused,
                 loading: status.loading,
                 position: status.position,
                 duration: status.duration,
+                volume: status.volume,
+                audio: status.audio.unwrap_or_default(),
+                subtitles: status.subtitles.unwrap_or_default(),
+                audio_tracks: status.audio_tracks,
+                subtitle_tracks: status.subtitle_tracks,
             }),
         })
     }

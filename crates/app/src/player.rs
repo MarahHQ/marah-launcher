@@ -1,14 +1,18 @@
-//! Trailers, played inside the launcher window. libmpv, shipped beside the app (or the
-//! system's), decodes the video and plays the sound. Its software render API draws each frame
-//! into memory on a render thread, and the theme shows the frame as an image. Nothing shares
-//! OpenGL state with the UI renderer. Without libmpv the theme opens trailers in the browser.
+//! The player inside the launcher window: a game's trailer, or a video of the Media Library or one
+//! the core streams from the Media Catalog (an address on this computer).
+//! libmpv, shipped beside the app (or the system's), decodes the video and plays the sound. Its
+//! software render API draws each frame into memory on a render thread, and the theme shows the
+//! frame as an image. Nothing shares OpenGL state with the UI renderer. Without libmpv the
+//! theme opens trailers in the browser, and videos in the system's player. One plays at a time.
 //!
-//! Called only from the UI thread; frames come back through `frame`, from the render thread.
+//! Called only from the UI thread; frames come back through `frame`, from the render thread,
+//! each with the number of the session it belongs to. A frame that reaches the UI after its
+//! session closed is late: [`is_current`] says so, and the UI drops it.
 #![allow(unsafe_code)] // libmpv's C API, loaded at run time: each call follows mpv/client.h and mpv/render.h.
 
 use std::cell::RefCell;
 use std::ffi::{CString, c_char, c_int, c_void};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread::JoinHandle;
 
@@ -43,6 +47,7 @@ const FORMAT_DOUBLE: c_int = 5;
 const EVENT_NONE: c_int = 0;
 const EVENT_END_FILE: c_int = 7;
 const EVENT_FILE_LOADED: c_int = 8;
+const END_FILE_EOF: c_int = 0;
 const END_FILE_ERROR: c_int = 4;
 /// Frames are drawn at the video's own size, at most this big; the GPU scales them to the screen.
 const MAX_SIZE: (i64, i64) = (1920, 1080);
@@ -55,6 +60,8 @@ struct Lib {
     command: unsafe extern "C" fn(Handle, *mut *const c_char) -> c_int,
     set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
+    get_property_string: unsafe extern "C" fn(Handle, *const c_char) -> *mut c_char,
+    free: unsafe extern "C" fn(*mut c_void),
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut Event,
     terminate_destroy: unsafe extern "C" fn(Handle),
     render_create: unsafe extern "C" fn(*mut RenderCtx, Handle, *mut RenderParam) -> c_int,
@@ -103,6 +110,8 @@ fn lib() -> Option<&'static Lib> {
                 command: sym!("mpv_command"),
                 set_property_string: sym!("mpv_set_property_string"),
                 get_property: sym!("mpv_get_property"),
+                get_property_string: sym!("mpv_get_property_string"),
+                free: sym!("mpv_free"),
                 wait_event: sym!("mpv_wait_event"),
                 terminate_destroy: sym!("mpv_terminate_destroy"),
                 render_create: sym!("mpv_render_context_create"),
@@ -117,7 +126,7 @@ fn lib() -> Option<&'static Lib> {
     .as_ref()
 }
 
-/// Whether trailers can play (libmpv is installed).
+/// Whether the window can play videos (libmpv is installed).
 pub fn available() -> bool {
     lib().is_some()
 }
@@ -151,6 +160,8 @@ struct Ptrs(Handle, RenderCtx);
 unsafe impl Send for Ptrs {}
 
 struct Player {
+    /// The session's number: each `open` starts a new one.
+    session: u64,
     mpv: Handle,
     signal: Arc<Signal>,
     stop: Arc<AtomicBool>,
@@ -159,16 +170,21 @@ struct Player {
     ended: Option<Result<(), String>>,
 }
 
+/// The last session's number.
+static SESSIONS: AtomicU64 = AtomicU64::new(0);
+
 thread_local! {
     static PLAYER: RefCell<Option<Player>> = const { RefCell::new(None) };
 }
 
-/// Start playing `url`. `frame` receives each new frame (from the render thread).
+/// Start playing `target`, an address or a file's full path, at `start` seconds. `frame`
+/// receives each new frame (from the render thread), with the session's number.
 pub fn open(
-    url: &str,
-    frame: impl Fn(slint::SharedPixelBuffer<slint::Rgba8Pixel>) + Send + 'static,
+    target: &str,
+    start: f64,
+    frame: impl Fn(u64, slint::SharedPixelBuffer<slint::Rgba8Pixel>) + Send + 'static,
 ) -> Result<(), String> {
-    let lib = lib().ok_or("Trailers need libmpv")?;
+    let lib = lib().ok_or("Playing in the window needs libmpv")?;
     close();
     unsafe {
         let mpv = (lib.create)();
@@ -177,7 +193,9 @@ pub fn open(
         }
         for (k, v) in [
             ("vo", "libmpv"),
-            ("hwdec", "no"),
+            // The GPU decodes when it can, and mpv copies each frame back to memory for the
+            // software renderer; else the CPU decodes.
+            ("hwdec", "auto-copy"),
             ("terminal", "no"),
             ("osc", "no"),
             ("ytdl", "no"),
@@ -187,9 +205,14 @@ pub fn open(
             ("audio-client-name", launcher_api::brand::PRODUCT_NAME),
             ("cache", "yes"),
             ("idle", "yes"),
+            // The player's language first, then the file's default track.
+            ("alang", "auto"),
+            ("slang", "auto"),
         ] {
             (lib.set_option_string)(mpv, cstr(k).as_ptr(), cstr(v).as_ptr());
         }
+        // An option, not loadfile's options argument: that argument moved in mpv 0.38.
+        (lib.set_option_string)(mpv, cstr("start").as_ptr(), cstr(&format!("{:.3}", start.max(0.0))).as_ptr());
         if (lib.initialize)(mpv) < 0 {
             (lib.terminate_destroy)(mpv);
             return Err("Could not start the video player".into());
@@ -207,10 +230,12 @@ pub fn open(
         let signal = Arc::new(Signal::default());
         (lib.render_set_update_callback)(ctx, Some(on_update), Arc::as_ptr(&signal) as *mut c_void);
         // Only now load the file: mpv drops the video track if it starts before a renderer exists.
-        let (load, target) = (cstr("loadfile"), cstr(url));
+        let (load, target) = (cstr("loadfile"), cstr(target));
         let mut args = [load.as_ptr(), target.as_ptr(), std::ptr::null()];
         (lib.command)(mpv, args.as_mut_ptr());
         let stop = Arc::new(AtomicBool::new(false));
+        let session = SESSIONS.fetch_add(1, Ordering::Relaxed) + 1;
+        let frame = move |pixels| frame(session, pixels);
         let ptrs = Ptrs(mpv, ctx);
         let (thread_signal, thread_stop) = (signal.clone(), stop.clone());
         let thread = std::thread::Builder::new()
@@ -223,13 +248,20 @@ pub fn open(
             })
             .map_err(|e| e.to_string())?;
         PLAYER.with(|p| {
-            *p.borrow_mut() = Some(Player { mpv, signal, stop, thread: Some(thread), loaded: false, ended: None })
+            *p.borrow_mut() =
+                Some(Player { session, mpv, signal, stop, thread: Some(thread), loaded: false, ended: None })
         });
     }
     Ok(())
 }
 
-/// Draw each new frame into a fresh buffer and hand it to the UI.
+/// 64 bytes, aligned to 64: mpv converts fast only into memory and rows aligned so.
+#[derive(Clone, Copy)]
+#[repr(C, align(64))]
+struct Line([u8; 64]);
+
+/// Draw each new frame into one reused, aligned buffer, then copy it into a fresh buffer for
+/// the UI, with every pixel opaque.
 fn render_loop(
     lib: &Lib,
     mpv: Handle,
@@ -238,6 +270,7 @@ fn render_loop(
     stop: &AtomicBool,
     frame: &dyn Fn(slint::SharedPixelBuffer<slint::Rgba8Pixel>),
 ) {
+    let mut drawn: Vec<Line> = Vec::new();
     loop {
         {
             let mut pending = signal.pending.lock().unwrap();
@@ -259,27 +292,46 @@ fn render_loop(
             }
             let scale = (MAX_SIZE.0 as f64 / w as f64).min(MAX_SIZE.1 as f64 / h as f64).min(1.0);
             let (w, h) = (((w as f64 * scale) as u32).max(2), ((h as f64 * scale) as u32).max(2));
-            let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+            let mut stride = (w as usize * 4).next_multiple_of(64);
+            let lines = stride / 64 * h as usize;
+            if drawn.len() != lines {
+                drawn = vec![Line([0; 64]); lines];
+            }
             let mut size = [w as c_int, h as c_int];
             let format = cstr("rgb0");
-            let mut stride = w as usize * 4;
             let mut params = [
                 RenderParam { kind: PARAM_SW_SIZE, data: size.as_mut_ptr() as *mut c_void },
                 RenderParam { kind: PARAM_SW_FORMAT, data: format.as_ptr() as *mut c_void },
                 RenderParam { kind: PARAM_SW_STRIDE, data: &mut stride as *mut usize as *mut c_void },
-                RenderParam { kind: PARAM_SW_POINTER, data: buffer.make_mut_bytes().as_mut_ptr() as *mut c_void },
+                RenderParam { kind: PARAM_SW_POINTER, data: drawn.as_mut_ptr() as *mut c_void },
                 RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
             ];
             if (lib.render)(ctx, params.as_mut_ptr()) < 0 {
                 continue;
             }
-            // "rgb0" leaves the fourth byte undefined: make every pixel opaque.
-            for px in buffer.make_mut_slice() {
-                px.a = 255;
-            }
-            frame(buffer);
+            // SAFETY: `drawn` is `lines` lines of 64 bytes, `stride * h` bytes, all set.
+            let bytes = std::slice::from_raw_parts(drawn.as_ptr() as *const u8, stride * h as usize);
+            frame(opaque(bytes, stride, w, h));
         }
     }
+}
+
+/// The `w` by `h` picture in `bytes`, rows `stride` apart, as a buffer for the UI. "rgb0"
+/// leaves each pixel's fourth byte undefined: every pixel becomes opaque.
+fn opaque(bytes: &[u8], stride: usize, w: u32, h: u32) -> slint::SharedPixelBuffer<slint::Rgba8Pixel> {
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w, h);
+    let row = w as usize * 4;
+    for (to, from) in buffer.make_mut_bytes().chunks_exact_mut(row).zip(bytes.chunks(stride)) {
+        for (to, from) in to.as_chunks_mut::<4>().0.iter_mut().zip(from[..row].as_chunks::<4>().0) {
+            *to = [from[0], from[1], from[2], 255];
+        }
+    }
+    buffer
+}
+
+/// Whether `session` is the one playing: a frame of an earlier one is late.
+pub fn is_current(session: u64) -> bool {
+    PLAYER.with(|p| p.borrow().as_ref().is_some_and(|p| p.session == session))
 }
 
 /// Stop playback and free the player.
@@ -315,6 +367,58 @@ pub fn seek(seconds: f64, absolute: bool) {
     });
 }
 
+/// Turns the sound `step` up, or down when negative.
+pub fn add_volume(step: f64) {
+    run(&["add", "volume", &format!("{step:.0}")]);
+}
+
+/// Plays the next audio track, or shows the next subtitles (then none, then the first again).
+pub fn next_track(kind: launcher_ui_host::PlayerTrack) {
+    run(&["cycle", if kind == launcher_ui_host::PlayerTrack::Audio { "aid" } else { "sid" }]);
+}
+
+/// Runs the mpv command `args` on the open player.
+fn run(args: &[&str]) {
+    with_player(|lib, p| unsafe {
+        let args: Vec<CString> = args.iter().map(|a| cstr(a)).collect();
+        let mut ptrs: Vec<*const c_char> = args.iter().map(|a| a.as_ptr()).chain([std::ptr::null()]).collect();
+        (lib.command)(p.mpv, ptrs.as_mut_ptr());
+    });
+}
+
+/// The text of the property `name`, or `None` when it has none.
+unsafe fn get_text(lib: &Lib, mpv: Handle, name: &str) -> Option<String> {
+    unsafe {
+        let text = (lib.get_property_string)(mpv, cstr(name).as_ptr());
+        if text.is_null() {
+            return None;
+        }
+        let owned = std::ffi::CStr::from_ptr(text).to_string_lossy().into_owned();
+        (lib.free)(text as *mut c_void);
+        Some(owned).filter(|t| !t.is_empty())
+    }
+}
+
+/// The name of the audio track or the subtitles that play: their title, else their language,
+/// else their number. `None` for no subtitles.
+unsafe fn track_name(lib: &Lib, mpv: Handle, kind: &str) -> Option<String> {
+    unsafe {
+        let id = get_text(lib, mpv, &format!("current-tracks/{kind}/id"))?;
+        get_text(lib, mpv, &format!("current-tracks/{kind}/title"))
+            .or_else(|| get_text(lib, mpv, &format!("current-tracks/{kind}/lang")))
+            .or(Some(format!("Track {id}")))
+    }
+}
+
+/// How many tracks of `kind` ("audio", "sub") the file has.
+unsafe fn track_count(lib: &Lib, mpv: Handle, kind: &str) -> u32 {
+    unsafe {
+        let count = get_int(lib, mpv, "track-list/count");
+        (0..count).filter(|at| get_text(lib, mpv, &format!("track-list/{at}/type")).as_deref() == Some(kind)).count()
+            as u32
+    }
+}
+
 unsafe fn get_flag(lib: &Lib, mpv: Handle, name: &str) -> bool {
     let mut v: c_int = 0;
     unsafe { (lib.get_property)(mpv, cstr(name).as_ptr(), FORMAT_FLAG, &mut v as *mut c_int as *mut c_void) };
@@ -339,6 +443,14 @@ pub struct Status {
     pub paused: bool,
     /// Still opening or buffering.
     pub loading: bool,
+    /// The sound's volume, 0 to 100.
+    pub volume: f64,
+    /// The audio track and the subtitles that play; `None` for no subtitles.
+    pub audio: Option<String>,
+    pub subtitles: Option<String>,
+    /// How many audio tracks and subtitles the file has.
+    pub audio_tracks: u32,
+    pub subtitle_tracks: u32,
     /// Playback finished (Ok) or failed (Err), and the player should close.
     pub ended: Option<Result<(), String>>,
 }
@@ -353,10 +465,11 @@ pub fn poll() -> Option<Status> {
                 EVENT_FILE_LOADED => p.loaded = true,
                 EVENT_END_FILE => {
                     let reason = if e.data.is_null() { 0 } else { *(e.data as *const c_int) };
-                    p.ended = Some(if reason == END_FILE_ERROR {
-                        Err("The trailer couldn't be played".into())
-                    } else {
-                        Ok(())
+                    // Only the end of the file is an end: an error, or mpv stopping, isn't.
+                    p.ended = Some(match reason {
+                        END_FILE_EOF => Ok(()),
+                        END_FILE_ERROR => Err("The video couldn't be played".into()),
+                        _ => Err("The player stopped".into()),
                     });
                 }
                 _ => {}
@@ -367,6 +480,11 @@ pub fn poll() -> Option<Status> {
             duration: get_double(lib, p.mpv, "duration"),
             paused: get_flag(lib, p.mpv, "pause"),
             loading: !p.loaded || get_flag(lib, p.mpv, "paused-for-cache"),
+            volume: get_double(lib, p.mpv, "volume"),
+            audio: track_name(lib, p.mpv, "audio"),
+            subtitles: track_name(lib, p.mpv, "sub"),
+            audio_tracks: track_count(lib, p.mpv, "audio"),
+            subtitle_tracks: track_count(lib, p.mpv, "sub"),
             ended: p.ended.clone(),
         }
     })
@@ -378,16 +496,36 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
+    /// mpv's rows are wider than the picture, with an undefined fourth byte: the UI's buffer
+    /// has only the picture's pixels, each opaque.
+    #[test]
+    fn a_drawn_frame_becomes_an_opaque_picture_without_the_rows_padding() {
+        let (w, h, stride) = (3, 2, 16);
+        let mut bytes = vec![9u8; stride * h];
+        for y in 0..h {
+            for x in 0..w {
+                let at = y * stride + x * 4;
+                bytes[at..at + 4].copy_from_slice(&[(10 * y + x) as u8, 1, 2, 0]);
+            }
+        }
+        let picture = super::opaque(&bytes, stride, w as u32, h as u32);
+        let pixels: Vec<[u8; 4]> = picture.as_slice().iter().map(|p| [p.r, p.g, p.b, p.a]).collect();
+        assert_eq!(
+            pixels,
+            [[0, 1, 2, 255], [1, 1, 2, 255], [2, 1, 2, 255], [10, 1, 2, 255], [11, 1, 2, 255], [12, 1, 2, 255]]
+        );
+    }
+
     /// Plays a short made-up video through the real libmpv and checks frames come. Opt in with
-    /// MARAH_TRAILER_TESTS=1; it needs libmpv and ffmpeg on the machine.
+    /// MARAH_PLAYER_TESTS=1; it needs libmpv and ffmpeg on the machine.
     #[test]
     fn libmpv_plays_a_video_into_frames() {
-        if std::env::var_os("MARAH_TRAILER_TESTS").is_none() {
-            eprintln!("SKIPPED: set MARAH_TRAILER_TESTS=1 to play a video through libmpv");
+        if std::env::var_os("MARAH_PLAYER_TESTS").is_none() {
+            eprintln!("SKIPPED: set MARAH_PLAYER_TESTS=1 to play a video through libmpv");
             return;
         }
         assert!(super::available(), "libmpv: none found");
-        let video = std::env::temp_dir().join(format!("marah-launcher-trailer-test-{}.mp4", std::process::id()));
+        let video = std::env::temp_dir().join(format!("marah-launcher-player-test-{}.mp4", std::process::id()));
         let made = std::process::Command::new("ffmpeg")
             .args([
                 "-y",
@@ -409,7 +547,7 @@ mod tests {
         let seen = frames.clone();
         let size = Arc::new(std::sync::Mutex::new((0, 0)));
         let sized = size.clone();
-        super::open(video.to_str().unwrap(), move |pixels| {
+        super::open(video.to_str().unwrap(), 0.0, move |_, pixels| {
             *sized.lock().unwrap() = (pixels.width(), pixels.height());
             seen.fetch_add(1, Ordering::SeqCst);
         })
@@ -430,5 +568,59 @@ mod tests {
         assert_eq!(*size.lock().unwrap(), (320, 240));
         assert!((status.duration - 2.0).abs() < 0.2, "duration {}", status.duration);
         assert!(status.position > 0.0);
+    }
+
+    /// Plays a file of the Media Library through the real libmpv: a path with spaces and
+    /// Arabic, from a start second, with two audio tracks and a volume step. Opt in as above.
+    #[test]
+    fn libmpv_plays_a_library_file_from_its_place_and_changes_tracks() {
+        if std::env::var_os("MARAH_PLAYER_TESTS").is_none() {
+            eprintln!("SKIPPED: set MARAH_PLAYER_TESTS=1 to play a video through libmpv");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("marah-launcher-player-test-{}", std::process::id()));
+        let folder = dir.join("كرتون قديم");
+        std::fs::create_dir_all(&folder).unwrap();
+        let video = folder.join("توم و جيري 1.mkv");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-y", "-loglevel", "error"])
+            .args(["-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=30"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=6"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=880:duration=6"])
+            .args(["-map", "0", "-map", "1", "-map", "2", "-c:v", "mpeg4", "-c:a", "aac"])
+            .args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=ara"])
+            .arg(&video)
+            .status()
+            .expect("ffmpeg");
+        assert!(made.success());
+
+        super::open(video.to_str().unwrap(), 3.0, |_, _| {}).unwrap();
+        let wait = |done: &dyn Fn(&super::Status) -> bool| {
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(5) {
+                if let Some(status) = super::poll().filter(|s| done(s)) {
+                    return status;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            panic!("the player didn't get there")
+        };
+        let first = wait(&|s| !s.loading && s.position > 0.0);
+        assert!(first.position >= 2.9, "it starts at its place: {}", first.position);
+        assert_eq!(first.audio_tracks, 2);
+        let audio = first.audio.clone();
+
+        super::next_track(launcher_ui_host::PlayerTrack::Audio);
+        super::add_volume(-10.0);
+        let changed = wait(&|s| s.audio != audio);
+        super::close();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            (changed.volume - (first.volume - 10.0)).abs() < 0.5,
+            "volume {} then {}",
+            first.volume,
+            changed.volume
+        );
+        assert!(changed.audio.is_some_and(|a| ["eng", "ara"].contains(&a.as_str())));
     }
 }

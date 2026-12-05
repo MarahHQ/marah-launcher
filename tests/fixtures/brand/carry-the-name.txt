@@ -35,7 +35,7 @@ crates/app/src/hardware.rs
 crates/app/src/main.rs
 crates/app/src/real_releases.rs
 crates/app/src/torrents.rs
-crates/app/src/trailer.rs
+crates/app/src/player.rs
 crates/app/src/update.rs
 crates/app/tests/desktop.rs
 crates/core/src/app.rs
