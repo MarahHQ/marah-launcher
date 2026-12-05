@@ -76,7 +76,7 @@ petgraph = "0.8"
 # A plugin popup's QR code, such as Telegram's sign-in: the squares only, the theme draws them.
 qrcode = { version = "0.14", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis"] }
-rsa = { version = "0.9", default-features = false, features = ["std"] }
+rsa = { version = "0.10", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 schemars = "1.2"
 semver = { version = "1", features = ["serde"] }
