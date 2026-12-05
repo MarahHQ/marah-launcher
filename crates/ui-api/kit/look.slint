@@ -10,6 +10,12 @@ export global Look {
     // `Vm.viewport` comes with the first render, so the first frame would be drawn at the
     // smallest scale without it.
     in-out property <length> window-height;
+    // The covers a game, a video and a group of videos show when they have none of their own:
+    // the theme's pictures, which its shell sets. With none, a card shows its title on its
+    // colors.
+    in-out property <image> game-cover;
+    in-out property <image> media-cover;
+    in-out property <image> media-group-cover;
     // The player's "Size of everything" multiplies it. It is 0 until the first render.
     out property <float> size: Vm.viewport.size > 0 ? Vm.viewport.size : 1;
     out property <float> k: Math.max(root.window-height > 0 ? root.window-height : Vm.viewport.height, 360px) / 1080px * root.size;
@@ -145,6 +151,18 @@ export global Look {
     }
     public pure function result-color(level: string) -> color {
         level == "ingame" ? Tokens.color-success : level == "menus" ? Tokens.color-caution : level == "boots" ? Tokens.color-warning : Tokens.color-danger
+    }
+    // `text`, such as a title or a channel name, as a part of a longer line: it keeps its own
+    // direction, so an Arabic part in an English line, or the other way, keeps its words in
+    // order. The marks (Unicode isolates) show nothing.
+    public pure function part(text: string) -> string {
+        text == "" ? "" : "\u{2068}" + text + "\u{2069}"
+    }
+    // A sentence built from `part`s: it runs as the layout does, left to right or right to left,
+    // whatever its parts are. A line that starts with an Arabic part is cut on the wrong side
+    // without it.
+    public pure function sentence(text: string) -> string {
+        (root.rtl ? "\u{200F}" : "\u{200E}") + text
     }
     // "Shooter · Arcade": the first two, for the genre chip.
     public pure function join(items: [string]) -> string {

@@ -207,6 +207,8 @@ export component PluginPage inherits SettingsFrame {
                 last: i == panel.fields.length - 1 && panelrows.held == 0;
                 reveal(y, h) => { root.reveal(y, h); }
                 set(value) => { Commands.set-setting(panel.slot.plugin, panel.slot.scope, field.key, value); }
+                add(value) => { Commands.add-setting-item(panel.slot.plugin, panel.slot.scope, field.key, value); }
+                remove(j) => { Commands.remove-setting-item(panel.slot.plugin, panel.slot.scope, field.key, j); }
             }
         }
         for folder[k] in (p == 0 ? Vm.plugin-page.folders : []) : FolderRow {
@@ -228,6 +230,8 @@ export component PluginPage inherits SettingsFrame {
                 last: i == panel.fields.length - 1;
                 reveal(y, h) => { root.reveal(y, h); }
                 set(value) => { Commands.set-setting(panel.slot.plugin, panel.slot.scope, field.key, value); }
+                add(value) => { Commands.add-setting-item(panel.slot.plugin, panel.slot.scope, field.key, value); }
+                remove(j) => { Commands.remove-setting-item(panel.slot.plugin, panel.slot.scope, field.key, j); }
             }
         }
     }

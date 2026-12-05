@@ -161,6 +161,10 @@ export component Pill inherits Rectangle {
     in property <bool> enabled: true;
     in property <length> h: 68 * Look.px;
     callback clicked();
+    // The pointer came onto the pill. A row that moves its focus here keeps a round pill open
+    // while its label shows: opening moves the pill's edge, and the hover alone would flip as
+    // it does, so the pill would open and close under a pointer at its edge.
+    callback pointed();
 
     property <bool> solid: root.focused || (root.primary && !root.dim);
     property <bool> open: !root.round || root.focused || ta.has-hover;
@@ -212,6 +216,78 @@ export component Pill inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        changed has-hover => {
+            if (self.has-hover) { root.pointed(); }
+        }
+    }
+}
+
+// A card's main action, as a small pill at its cover's foot: Play, Resume, Download. It shows
+// on the focused or pointed card (`shown`), and turns light under the pointer. The pad's way to
+// it is the card's Hub; the pill is the pointer's short way.
+export component CardAction inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> shown;
+    in property <bool> small;
+    // What tests and screen readers find it by, and its value: the action and the card's title.
+    in property <string> label;
+    in property <string> value;
+    callback clicked();
+    width: row.preferred-width;
+    height: (root.small ? 32 : 38) * Look.px;
+    border-radius: self.height / 2;
+    // How much it shows, from 0 to 1. Its colors fade, not its `opacity`: an opacity under 1
+    // draws it into a layer on every frame, faded out too.
+    property <float> fade: root.shown || ta.has-hover ? 1 : 0;
+    animate fade { duration: Tokens.motion-fast; }
+    background: (ta.has-hover ? Tokens.color-tint : Tokens.color-shade.with-alpha(0.75)).transparentize(1 - root.fade);
+    border-width: 1px;
+    border-color: Tokens.color-tint.with-alpha(0.25).transparentize(1 - root.fade);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: 12 * Look.px;
+        padding-right: 14 * Look.px;
+        spacing: 6 * Look.px;
+        alignment: center;
+        if root.icon != "" : Icon {
+            width: 16 * Look.px;
+            height: 16 * Look.px;
+            y: (parent.height - self.height) / 2;
+            name: root.icon;
+            color: (ta.has-hover ? Look.ink : Tokens.color-tint).transparentize(1 - root.fade);
+        }
+        Text {
+            text: root.text;
+            font-size: (root.small ? 14 : 16) * Look.px;
+            font-weight: 600;
+            vertical-alignment: center;
+            color: (ta.has-hover ? Look.ink : Tokens.color-tint).transparentize(1 - root.fade);
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// A fact on a Hub, of a game or a video: a small-caps key over its value.
+export component Fact inherits Rectangle {
+    in property <string> key;
+    in property <string> value;
+    in property <color> tint: Tokens.color-text;
+    height: 92 * Look.px;
+    border-radius: 16 * Look.px;
+    background: Tokens.color-panel.with-alpha(0.722);
+    border-width: 1px;
+    border-color: Look.line;
+    VerticalLayout {
+        padding-left: 22 * Look.px;
+        padding-right: 16 * Look.px;
+        alignment: center;
+        spacing: 6 * Look.px;
+        Text { text: root.key; font-size: 15 * Look.px; font-weight: 600; letter-spacing: 1.5 * Look.px; color: Look.text3; overflow: elide; horizontal-alignment: Look.rtl ? right : left; }
+        Text { text: root.value; font-size: 21 * Look.px; font-weight: 500; color: root.tint; overflow: elide; horizontal-alignment: Look.rtl ? right : left; }
     }
 }
 
@@ -302,8 +378,13 @@ export component Cover inherits Rectangle {
     in property <length> name-size: 20 * Look.px;
     // The corners' radius. The art is clipped to it.
     in property <length> radius;
+    // What it shows with no art: the theme's cover for games, unless a video's card sets
+    // another (`Look.media-cover`, `Look.media-group-cover`).
+    in property <image> fallback: Look.game-cover;
     property <bool> loaded: root.source.width > 0;
     property <bool> loading: !root.loaded && root.state == "loading";
+    // No art of its own: the theme's cover, with the name along its foot.
+    property <bool> stand-in: !root.loaded && !root.loading && root.fallback.width > 0;
     border-radius: root.radius;
     background: Tokens.color-surface;
     // The clip is on a child with its own radius: a `clip` on the component's root keeps
@@ -311,7 +392,35 @@ export component Cover inherits Rectangle {
     Rectangle {
         border-radius: root.radius;
         clip: true;
-        if !root.loaded : Card {
+        if root.stand-in : Rectangle {
+            accessible-role: image;
+            accessible-label: "cover-stand-in";
+            Image { width: parent.width; height: parent.height; source: root.fallback; image-fit: cover; }
+            Rectangle {
+                y: parent.height * 0.4;
+                height: parent.height * 0.6;
+                background: @linear-gradient(180deg, Tokens.color-shade.with-alpha(0) 0%, Tokens.color-shade.with-alpha(0.85) 100%);
+            }
+            Text {
+                accessible-role: text;
+                accessible-label: "cover-name";
+                accessible-value: self.text;
+                x: parent.width * 0.08;
+                // Above the tags a card puts at the cover's foot.
+                y: parent.height - self.height - parent.height * 0.2;
+                width: parent.width * 0.84;
+                height: Math.min(self.preferred-height, parent.height * 0.4);
+                text: root.title;
+                font-size: root.name-size;
+                font-weight: 700;
+                color: Tokens.color-text;
+                wrap: word-wrap;
+                overflow: elide;
+                horizontal-alignment: center;
+                vertical-alignment: bottom;
+            }
+        }
+        if !root.loaded && !root.stand-in : Card {
             // Its own radius too: a renderer that clips square still draws it round.
             border-radius: root.radius;
             top: Look.console-art-top(root.system-color);
@@ -343,5 +452,70 @@ export component Cover inherits Rectangle {
             opacity: root.loaded ? 1 : 0;
             animate opacity { duration: Tokens.motion-normal; }
         }
+    }
+}
+
+// A filter in a chips' row: a system, a genre, a source, a quality, with its count. It is lit
+// when it is on, and ringed under the keys. Right to left, the count is on the left of the name.
+// `solid` is the white chip, with the ring's glow; else it is a soft see-through white, and the
+// ring has no glow (a glow is a shadow under the whole ring, and it would show through the chip
+// as a solid colour).
+export component FilterChip inherits Rectangle {
+    in property <string> text;
+    in property <int> count: -1;
+    in property <bool> active;
+    in property <bool> focused;
+    // For tests and screen readers.
+    in property <string> label: "filter:" + root.text;
+    // A source whose last read failed: a warning before the name.
+    in property <bool> warn;
+    in property <bool> solid;
+    callback clicked();
+    height: (root.solid ? 44 : 40) * Look.px;
+    width: row.preferred-width;
+    border-radius: self.height / 2;
+    background: root.active ? (root.solid ? Tokens.color-focus : Tokens.color-tint.with-alpha(0.22)) : ta.has-hover ? Look.fill-lit : Look.fill;
+    border-width: 1px;
+    border-color: root.active && !root.solid ? Tokens.color-tint.with-alpha(0.349) : Look.fill;
+    // It doesn't grow under the keys: a row that scrolls to keep it in view counts its own size.
+    transform-scale: ta.pressed ? 0.95 : 1.0;
+    animate background, border-color { duration: Look.timed(Tokens.motion-fast); }
+    animate transform-scale { duration: Look.timed(Tokens.motion-fast); easing: ease-out-back; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.active ? "on" : "off";
+    accessible-checked: root.active;
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.clicked(); }
+    property <length> name-size: (root.solid ? 19 : 18) * Look.px;
+    property <length> count-size: (root.solid ? 16 : 15) * Look.px;
+    property <brush> count-color: !root.active ? Look.text3 : root.solid ? Look.ink.mix(Look.text3, 0.6) : Tokens.color-tint.with-alpha(0.702);
+    row := HorizontalLayout {
+        padding-left: (root.solid ? 18 : 16) * Look.px;
+        padding-right: (root.solid ? 18 : 16) * Look.px;
+        spacing: (root.solid ? 8 : 7) * Look.px;
+        if root.warn : Icon { name: "alert"; color: Tokens.color-warning; width: 18 * Look.px; height: 18 * Look.px; y: (parent.height - self.height) / 2; }
+        if Look.rtl && root.count >= 0 : Text { text: root.count; font-size: root.count-size; color: root.count-color; vertical-alignment: center; }
+        Text {
+            text: root.text;
+            font-size: root.name-size;
+            font-weight: root.active ? 600 : 500;
+            color: root.active && root.solid ? Look.ink : Tokens.color-text;
+            vertical-alignment: center;
+        }
+        if !Look.rtl && root.count >= 0 : Text { text: root.count; font-size: root.count-size; color: root.count-color; vertical-alignment: center; }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if root.solid : FocusRing { w: root.width; h: root.height; on: root.focused; radius: root.border-radius; }
+    if !root.solid : Rectangle {
+        x: -4 * Look.px;
+        y: -4 * Look.px;
+        width: root.width + 8 * Look.px;
+        height: root.height + 8 * Look.px;
+        border-radius: root.border-radius + 4 * Look.px;
+        border-width: 3 * Look.px;
+        border-color: Look.ring;
+        opacity: root.focused ? 1 : 0;
+        animate opacity { duration: Look.timed(Tokens.motion-fast); }
     }
 }

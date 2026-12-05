@@ -1,0 +1,568 @@
+import { Vm, Host, VideoCard, VideoSource } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Icon } from "icon.slint";
+import { Reveal } from "reveal.slint";
+import { Cover, FilterChip, FocusRing, CardAction } from "widgets.slint";
+import { Finder } from "media-find.slint";
+import { Origin } from "origin.slint";
+import { GridScroll, GridCell, GridEmpty } from "grid.slint";
+import { ChipRow } from "grid-bar.slint";
+
+// The Media Catalog, the same in every theme: the sources' chips and the grid of video cards,
+// under the theme's top bar. The keys move in zones, top to bottom: `top`, `chips`, then the
+// search and sort's `bar` and the `qualities` when the theme draws them (`Finder`), and `grid`.
+// In `top` the theme's top bar has them: the page takes only Down, back to the chips
+// (`from-top`).
+export global Vids {
+    // top | chips | bar | qualities | grid
+    in-out property <string> zone: "grid";
+    // On the chips: 0 All, then each source in `Vm.video-sources`.
+    in-out property <int> chip;
+    // On the grid: the card's place in `Vm.video-cards`.
+    in-out property <int> card;
+    // How many cards a row of the grid holds: the page sets it from its width.
+    in-out property <int> columns: 4;
+    // Where the grid was left (its `viewport-y`): back from a Media Hub, it shows the same place.
+    in-out property <length> scroll;
+    out property <int> chips: Vm.video-sources.length + 1;
+    out property <int> cards: Vm.video-cards.length;
+    // The chip of the filter in use: All, or its source.
+    out property <int> current-chip: Vm.video-chip;
+    // Why the last read of the source shown failed; "" when it worked.
+    out property <string> problem: root.current-chip > 0 ? Vm.video-sources[root.current-chip - 1].problem : "";
+    // What the page says when it shows no card.
+    out property <string> empty: !Vm.video-loaded ? "Loading the videos…"
+        : Vm.video-sources.length == 0 ? "Add a channel in a video plugin's settings to see its videos here."
+        : Vm.video-query != "" ? "No video matches \"" + Vm.video-query + "\""
+        : Vm.video-qualities.length > 0 && !Vm.video-qualities[0].on ? "No video of this quality here"
+        : "No videos yet. New channels take a moment to read.";
+
+    // A new visit starts on the grid's first card, or on the chips with no card.
+    public function reset() {
+        root.zone = root.cards > 0 ? "grid" : "chips";
+        root.card = 0;
+        root.chip = root.current-chip;
+        // A new visit of the page starts at its top; back from a Media Hub, the grid shows the
+        // place it was left at.
+        if (Vm.screen == "media-catalog" && Vm.nav-direction != "back") { root.scroll = 0; }
+    }
+
+    // Down from the theme's top bar: the keys come back to the chips.
+    public function from-top() {
+        root.go("chips");
+    }
+
+    // The keys move to the zone `zone`: on the chips, to the one in use; on the grid from
+    // above, to its first card.
+    public function go(zone: string) {
+        if (zone == root.zone) { return; }
+        if (zone == "chips") { root.chip = root.current-chip; }
+        if (zone == "qualities") { Finder.quality = Finder.current-quality(); }
+        if (zone == "grid") { root.card = 0; }
+        root.zone = zone;
+        Host.play-sound("move");
+    }
+
+    // The search box takes the keys, with `letter` typed first ("" for none).
+    public function start-search(letter: string) {
+        root.zone = "bar";
+        Finder.start(letter);
+    }
+
+    // The chip at `index`: All, or one source.
+    public function activate-chip(index: int) {
+        Host.play-sound("select");
+        Commands.video-filter(index <= 0 ? "" : Vm.video-sources[index - 1].id);
+        root.card = 0;
+    }
+
+    // Whether the card at `index` downloads on Enter: it has a file, and it is neither saved nor
+    // downloading.
+    public pure function can-download(index: int) -> bool {
+        index >= 0 && index < root.cards && Vm.video-cards[index].downloadable
+            && !Vm.video-cards[index].saved && !Vm.video-cards[index].downloading
+    }
+
+    // The card at `index`: its Media Hub opens, with Download, and Open post.
+    public function activate-card(index: int) {
+        if (index < 0 || index >= root.cards) { return; }
+        Host.play-sound("select");
+        // The Hub's cover grows from the card: a click has put its place already, the keys
+        // take the place the grid keeps for the card they are on.
+        if (Origin.from == "") { Origin.from-grid(); }
+        Commands.open-catalog-video(Vm.video-cards[index].plugin, Vm.video-cards[index].id);
+    }
+
+    // Whether the card at `index` can play now, before it is downloaded: it has a file, and the
+    // window can play videos.
+    public pure function can-stream(index: int) -> bool {
+        index >= 0 && index < root.cards && Vm.video-cards[index].downloadable && Vm.can-play-trailers
+    }
+
+    // Play now: the card at `index` plays in the window as it streams (`Media Stream`).
+    public function play-now(index: int) {
+        if (!root.can-stream(index)) { return; }
+        Host.play-sound("select");
+        Commands.video-stream(Vm.video-cards[index].plugin, Vm.video-cards[index].id);
+    }
+
+    // The keys on a Media page. Returns whether it used the key: Back is the shell's.
+    public function key(text: string) -> bool {
+        let forward = Look.rtl ? Key.LeftArrow : Key.RightArrow;
+        let backward = Look.rtl ? Key.RightArrow : Key.LeftArrow;
+        if (root.zone == "top") {
+            if (text == Key.DownArrow) { root.from-top(); return true; }
+            return false;
+        }
+        // A list under the bar takes every key while it is open.
+        if (Finder.list-open) { return Finder.list-key(text); }
+        if (text == Key.UpArrow && root.zone != "grid") { root.go(Finder.above(root.zone, true)); return true; }
+        if (text == Key.DownArrow && root.zone != "grid") { root.go(Finder.below(root.zone, true, root.cards > 0)); return true; }
+        if (root.zone == "chips") {
+            if (text == forward || text == backward) {
+                let next = root.chip + (text == forward ? 1 : -1);
+                if (next >= 0 && next < root.chips) { root.chip = next; Host.play-sound("move"); }
+                return true;
+            }
+            if (text == Key.Return || text == " ") { root.activate-chip(root.chip); return true; }
+            return false;
+        }
+        if (root.zone == "bar" || root.zone == "qualities") { return Finder.row-key(root.zone, text); }
+        // The grid.
+        if (text == forward || text == backward) {
+            let next = root.card + (text == forward ? 1 : -1);
+            if (next >= 0 && next < root.cards) { root.card = next; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.UpArrow) {
+            if (root.card < root.columns) {
+                root.go(Finder.above("grid", true));
+            } else {
+                root.card -= root.columns;
+                Host.play-sound("move");
+            }
+            return true;
+        }
+        if (text == Key.DownArrow) {
+            let next = root.card + root.columns;
+            if (next < root.cards) {
+                root.card = next;
+                Host.play-sound("move");
+            } else if (root.card / root.columns < (root.cards - 1) / root.columns) {
+                // A last row shorter than this one: its last card.
+                root.card = root.cards - 1;
+                Host.play-sound("move");
+            }
+            // Near the end: the next cards come.
+            if (Vm.video-more && root.card + 2 * root.columns >= root.cards) { Commands.video-more(); }
+            return true;
+        }
+        // L2 and R2, Page Up and Page Down: three rows at a time, as in the games' grid.
+        if (text == Key.PageUp || text == Key.PageDown) {
+            let step = root.columns * 3 * (text == Key.PageDown ? 1 : -1);
+            let next = Math.clamp(root.card + step, 0, Math.max(0, root.cards - 1));
+            if (next != root.card) { root.card = next; Host.play-sound("move"); }
+            if (Vm.video-more && root.card + 2 * root.columns >= root.cards) { Commands.video-more(); }
+            return true;
+        }
+        if (text == Key.Return || text == " ") { root.activate-card(root.card); return true; }
+        // □ (Insert), or P: Play now, also while the theme shows a search.
+        if (text == Key.Insert || text == "p" || text == "P") { root.play-now(root.card); return true; }
+        // Typing another letter or a digit searches.
+        if (Finder.shown && Finder.is-letter(text)) { root.start-search(text); return true; }
+        return false;
+    }
+}
+
+// One chip of the sources' row: the kit's filter chip, lit for the source shown.
+export component SourceChip inherits FilterChip {
+    in property <bool> lit;
+    active: root.lit;
+}
+
+// A video's card, or a group's, as a game's card is in the Library: its 2:3 cover, and the
+// title in the middle while it has none; a ring around it, a little larger, when focused; dark
+// tags on the cover; then two lines for the title and one under it. The page around it gives
+// the labels tests and screen readers find it by.
+export component PosterCard inherits Rectangle {
+    in property <image> cover;
+    in property <string> title;
+    // The title runs right to left, as an Arabic one does: it lines up on the right.
+    in property <bool> title-rtl;
+    // The line under the title, and whether it says something to do (Resume from …).
+    in property <string> detail;
+    in property <bool> detail-lit;
+    in property <string> detail-label;
+    in property <string> detail-value: root.detail;
+    // A tag at the cover's bottom corner (the length, a group's count) and at its top (where the
+    // video is: Saved, Downloading…).
+    in property <string> corner;
+    // A tag at the cover's other bottom corner: the quality and the size, "Full HD · 1.4 GB",
+    // and what it shows when that doesn't fit beside the corner's tag, "Full HD".
+    in property <string> facts;
+    in property <string> facts-short;
+    in property <string> tag;
+    in property <bool> favorite;
+    // How far the player got, 0 to 1: a bar along the cover's foot.
+    in property <float> progress;
+    in property <string> progress-label;
+    in property <string> progress-value;
+    // A group: two more cards peek out over its cover.
+    in property <bool> stack;
+    in property <bool> focused;
+    // The card's main action, on the focused or pointed card, as a game's card has Play or
+    // Download: its words, its icon, and its label for tests and screen readers. None while
+    // `action` is empty.
+    in property <string> action;
+    in property <string> action-icon;
+    in property <string> action-label;
+    callback clicked();
+    callback act();
+    out property <length> cover-height: self.width * 1.5;
+    property <bool> lit: root.focused || touch.has-hover;
+    property <bool> small: root.width < 200 * Look.px;
+    // The widths of the corner's tag and of the whole facts, to pick what the facts' tag shows.
+    corner-measure := Text { visible: false; text: root.corner; font-size: 14 * Look.px; font-weight: 700; accessible-role: none; }
+    facts-measure := Text { visible: false; text: root.facts; font-size: (root.small ? 13 : 14) * Look.px; font-weight: 700; accessible-role: none; }
+    property <length> facts-room: root.width - 28 * Look.px - (root.corner != "" ? corner-measure.preferred-width + 24 * Look.px : 0);
+    property <string> facts-shown: facts-measure.preferred-width + 16 * Look.px <= root.facts-room ? root.facts : root.facts-short;
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    if root.stack : Rectangle {
+        x: 16 * Look.px;
+        y: -10 * Look.px;
+        width: root.width - 32 * Look.px;
+        height: 24 * Look.px;
+        border-radius: 10 * Look.px;
+        background: Tokens.color-tint.with-alpha(0.22);
+    }
+    if root.stack : Rectangle {
+        x: 8 * Look.px;
+        y: -5 * Look.px;
+        width: root.width - 16 * Look.px;
+        height: 24 * Look.px;
+        border-radius: 12 * Look.px;
+        background: Tokens.color-tint.with-alpha(0.38);
+    }
+    Rectangle {
+        y: 0;
+        height: root.cover-height;
+        transform-scale: root.focused ? 1.05 : 1.0;
+        animate transform-scale { duration: Look.timed(220ms); easing: ease-out-back; }
+        FocusRing { w: parent.width; h: parent.height; on: root.lit; radius: 14 * Look.px; }
+        // Clipped only for the progress line along the foot: the cover rounds its own art, and
+        // a round clip draws all it holds into a layer again whenever any of it changes, such
+        // as the action fading in as the focus comes.
+        Rectangle {
+            border-radius: 14 * Look.px;
+            clip: root.progress > 0;
+            background: Tokens.color-surface;
+            Cover {
+                radius: 14 * Look.px;
+                fallback: root.stack ? Look.media-group-cover : Look.media-cover;
+                source: root.cover;
+                title: root.title;
+                system-color: Tokens.color-accent;
+                name-size: Math.max(15 * Look.px, parent.width * 0.11);
+            }
+            if root.tag != "" : Rectangle {
+                x: Look.rtl ? 8 * Look.px : parent.width - self.width - 8 * Look.px;
+                y: 8 * Look.px;
+                width: Math.min(tag-text.preferred-width + (root.small ? 14 : 18) * Look.px, parent.width - 16 * Look.px);
+                height: (root.small ? 24 : 28) * Look.px;
+                border-radius: 8 * Look.px;
+                background: Tokens.color-shade.with-alpha(0.72);
+                tag-text := Text {
+                    text: root.tag;
+                    font-size: (root.small ? 12 : 14) * Look.px;
+                    font-weight: 700;
+                    color: Tokens.color-text;
+                    overflow: elide;
+                }
+            }
+            if root.favorite : Rectangle {
+                x: Look.rtl ? parent.width - self.width - 8 * Look.px : 8 * Look.px;
+                y: 8 * Look.px;
+                width: (root.small ? 28 : 32) * Look.px;
+                height: self.width;
+                border-radius: self.height / 2;
+                background: Tokens.color-shade.with-alpha(0.72);
+                Icon { name: "star"; color: Tokens.color-warning; width: parent.width * 0.56; height: self.width; }
+            }
+            if root.corner != "" : Rectangle {
+                x: Look.rtl ? 10 * Look.px : parent.width - self.width - 10 * Look.px;
+                y: parent.height - self.height - 10 * Look.px - (root.progress > 0 ? 5 * Look.px : 0);
+                width: corner-text.preferred-width + 16 * Look.px;
+                height: 26 * Look.px;
+                border-radius: 6 * Look.px;
+                background: Tokens.color-shade.with-alpha(0.72);
+                corner-text := Text { text: root.corner; font-size: 14 * Look.px; font-weight: 700; color: Tokens.color-text; }
+            }
+            if root.facts-shown != "" : Rectangle {
+                x: Look.rtl ? parent.width - self.width - 10 * Look.px : 10 * Look.px;
+                y: parent.height - self.height - 10 * Look.px - (root.progress > 0 ? 5 * Look.px : 0);
+                width: Math.min(facts-text.preferred-width + 16 * Look.px, Math.max(0, root.facts-room));
+                height: 26 * Look.px;
+                border-radius: 6 * Look.px;
+                background: Tokens.color-shade.with-alpha(0.72);
+                facts-text := Text {
+                    width: parent.width - 16 * Look.px;
+                    text: root.facts-shown;
+                    font-size: (root.small ? 13 : 14) * Look.px;
+                    font-weight: 700;
+                    color: Tokens.color-text;
+                    overflow: elide;
+                    horizontal-alignment: center;
+                    accessible-role: text;
+                    accessible-label: "media-card-facts";
+                    accessible-value: root.facts-shown;
+                }
+            }
+            if root.action != "" : CardAction {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - self.height - (root.small ? 44 : 52) * Look.px;
+                text: root.action;
+                icon: root.action-icon;
+                shown: root.lit;
+                small: root.small;
+                label: root.action-label;
+                value: root.action + " " + root.title;
+                clicked => { root.act(); }
+            }
+            if root.progress > 0 : Rectangle {
+                y: parent.height - self.height;
+                height: 5 * Look.px;
+                background: Tokens.color-shade.with-alpha(0.63);
+                Rectangle {
+                    x: Look.rtl ? parent.width - self.width : 0;
+                    width: parent.width * Math.min(1, root.progress);
+                    background: Tokens.color-tint;
+                    accessible-role: progress-indicator;
+                    accessible-label: root.progress-label;
+                    accessible-value: root.progress-value;
+                }
+            }
+        }
+    }
+    VerticalLayout {
+        y: root.cover-height + 14 * Look.px;
+        width: root.width;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 4 * Look.px;
+        // Every card keeps two lines for the title, short ones too.
+        Rectangle {
+            height: (root.small ? 42 : 52) * Look.px;
+            clip: true;
+            Text {
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                text: root.title;
+                font-size: (root.small ? 16 : 20) * Look.px;
+                font-weight: 500;
+                color: Tokens.color-text;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: top;
+                horizontal-alignment: root.title-rtl ? right : left;
+            }
+        }
+        Rectangle {
+            height: 26 * Look.px;
+            Text {
+                width: parent.width;
+                text: root.detail;
+                font-size: (root.small ? 14 : 16) * Look.px;
+                font-weight: root.detail-lit ? 600 : 400;
+                color: root.detail-lit ? Tokens.color-tint : Tokens.color-text-muted;
+                overflow: elide;
+                vertical-alignment: top;
+                horizontal-alignment: Look.rtl ? right : left;
+                accessible-role: text;
+                accessible-label: root.detail-label;
+                accessible-value: root.detail-value;
+            }
+        }
+    }
+}
+
+// A card of the Media Catalog: its thumbnail, its length, where it is, and where and when it
+// was posted.
+export component VideoTile inherits PosterCard {
+    in property <VideoCard> video;
+    // Where the video is.
+    property <string> badge: !root.video.downloadable ? "In Telegram only"
+        : root.video.downloading ? "Downloading…" : root.video.saved ? "Saved" : "";
+    cover: root.video.thumbnail;
+    title: root.video.title;
+    title-rtl: root.video.title-rtl;
+    // Each part keeps its own direction: a channel's name is often Arabic, the date English.
+    detail: Look.sentence(Look.part(root.video.source) + (root.video.via != "" ? " · from " + Look.part(root.video.via) : "")
+        + (root.video.posted != "" ? " · " + Look.part(root.video.posted) : ""));
+    corner: root.video.length;
+    facts: root.video.quality + (root.video.quality != "" && root.video.size != "" ? " · " : "") + root.video.size;
+    facts-short: root.video.quality != "" ? root.video.quality : root.video.size;
+    tag: root.badge;
+    // Download, while it has a file that is neither saved nor downloading: the Hub's first action.
+    action: root.video.downloadable && !root.video.saved && !root.video.downloading ? "Download" : "";
+    action-icon: "download";
+    action-label: "video-card-download";
+    act => {
+        Host.play-sound("select");
+        Commands.video-download(root.video.plugin, root.video.id);
+    }
+    accessible-role: button;
+    accessible-label: "video-card";
+    accessible-value: root.video.title;
+    accessible-description: root.badge;
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.clicked(); }
+}
+
+// The Media Catalog: every video the `videos` plugins list, by source, to open or download.
+export component MediaCatalogPage inherits Rectangle {
+    // False while it goes: Back, or another screen opened.
+    in property <bool> open: true;
+    // The height of the theme's top bar over the page: the title starts under it.
+    in property <length> top-room;
+    reveal := Reveal { open: root.open; }
+    // No background of its own: the theme's backdrop, with the focused video's art, shows.
+    property <TextHorizontalAlignment> align: Look.rtl ? right : left;
+    property <length> side: 90 * Look.px;
+    property <length> gap: 22 * Look.px;
+    // The cards are the size of the Library's game cards, as many to a row as fit.
+    property <length> card-width: 190 * Look.px;
+    property <length> card-height: root.card-width * 1.5 + 96 * Look.px;
+    // Room around the cards for the focused one's ring and its larger size.
+    property <length> inset: 14 * Look.px;
+    property <int> columns: Math.max(1, Math.floor((root.width - 2 * root.side + root.gap) / (root.card-width + root.gap)));
+    init => { Vids.columns = root.columns; }
+    changed columns => { Vids.columns = root.columns; }
+    // What the chip the filter shows says when its source has a problem.
+    property <string> problem: Vids.problem;
+
+    head := VerticalLayout {
+        x: root.side;
+        y: Math.max(40 * Look.px, root.top-room);
+        width: root.width - 2 * root.side;
+        // Its own height, not the page's: else the title and the chips spread down the page.
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 18 * Look.px;
+        opacity: reveal.fade;
+        // The count beside the title, not across the page.
+        HorizontalLayout {
+            spacing: 16 * Look.px;
+            alignment: Look.rtl ? end : start;
+            Text {
+                text: "Media Catalog";
+                font-size: 40 * Look.tpx;
+                font-weight: 600;
+                font-family: Tokens.font-family;
+                color: Tokens.color-text;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+            }
+            Text {
+                text: !Vm.video-loaded ? "" : Vm.video-total == 1 ? "1 video" : Vm.video-total + " videos";
+                font-size: 19 * Look.tpx;
+                font-family: Tokens.font-family;
+                color: Tokens.color-text-muted;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+                accessible-role: text;
+                accessible-label: "video-total";
+                accessible-value: self.text;
+            }
+        }
+        // All, then each source: a row that scrolls to keep the focused chip in view. Right to
+        // left, the first chip is on the right.
+        chip-row := ChipRow {
+            height: 44 * Look.px;
+            label: "video-chips";
+            for j in Vm.video-sources.length + 1 : SourceChip {
+                property <int> i: Look.rtl ? Vm.video-sources.length - j : j;
+                property <VideoSource> source: Vm.video-sources[self.i - 1];
+                text: self.i == 0 ? "All" : self.source.title;
+                count: self.i == 0 || self.source.loading ? -1 : self.source.count;
+                warn: self.i > 0 && self.source.problem != "";
+                label: "video-chip:" + (self.i == 0 ? "" : self.source.id);
+                lit: Vm.video-filter == (self.i == 0 ? "" : self.source.id);
+                focused: Vids.zone == "chips" && Vids.chip == self.i;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Vids.zone = "chips"; Vids.chip = self.i; Vids.activate-chip(self.i); }
+            }
+        }
+        if root.problem != "" : Text {
+            text: "The last read failed: " + root.problem + ". These are the videos read before.";
+            font-size: 16 * Look.tpx;
+            font-family: Tokens.font-family;
+            color: Tokens.color-warning;
+            wrap: word-wrap;
+            horizontal-alignment: root.align;
+            accessible-role: text;
+            accessible-label: "video-problem";
+            accessible-value: self.text;
+        }
+    }
+
+    // The grid, as a theme's (`GridScroll`, `GridCell`): it starts where it was left, moves by
+    // whole rows to keep the focused card in view, and builds only the cards near the screen.
+    grid := GridScroll {
+        x: root.side - root.inset;
+        y: head.y + head.preferred-height + 24 * Look.px - root.inset;
+        width: root.width - 2 * root.side + 2 * root.inset;
+        height: root.height - self.y;
+        opacity: reveal.fade;
+        pitch: root.card-height;
+        rows: Math.ceil(Vm.video-cards.length / root.columns);
+        selected-row: Vids.zone == "grid" ? Math.floor(Vids.card / root.columns) : -1;
+        lead: root.inset;
+        trail: 120 * Look.px;
+        saved: Vids.scroll;
+        live: root.open;
+        scrolled(y) => { Vids.scroll = y; }
+        keeps-origin: root.open;
+        origin-index: Vids.card;
+        columns: root.columns;
+        card: root.card-width;
+        gap: root.gap;
+        start: root.inset;
+        Rectangle {
+            y: grid.lead;
+            for video[i] in Vm.video-cards : cell := GridCell {
+                index: i;
+                columns: root.columns;
+                card: root.card-width;
+                gap: root.gap;
+                pitch: root.card-height;
+                start: root.inset;
+                span: grid.width;
+                first-row: grid.first-row;
+                screen-rows: grid.screen-rows;
+                if cell.near : VideoTile {
+                    width: parent.width;
+                    height: parent.height;
+                    video: video;
+                    focused: Vids.zone == "grid" && Vids.card == i;
+                    clicked => { Vids.zone = "grid"; Vids.card = i; cell.grow-from(); Vids.activate-card(i); }
+                }
+            }
+        }
+    }
+
+    // Nothing to show yet, or nothing at all.
+    if Vm.video-cards.length == 0 : GridEmpty {
+        x: root.side;
+        y: grid.y + 40 * Look.px;
+        width: root.width - 2 * root.side;
+        text: Vids.empty;
+        label: "video-empty";
+        font-size: 20 * Look.tpx;
+        font-family: Tokens.font-family;
+        color: Tokens.color-text-muted;
+        horizontal-alignment: root.align;
+    }
+}

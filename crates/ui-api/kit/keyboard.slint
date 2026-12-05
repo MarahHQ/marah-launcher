@@ -1,15 +1,19 @@
 import { Vm, Host } from "../types.slint";
 import { Tokens } from "../tokens.slint";
 import { Look } from "look.slint";
+import { Icon } from "icon.slint";
+import { Commands } from "commands.slint";
 
 // The on-screen keyboard, as a card over the bottom of the screen: ten keys a row, a numbers
-// row and three letter rows (or the symbols), and the action row under them. Every text field
+// row and three letter rows (or the symbols), and the action row under them. The letters are
+// English or Arabic; the globe key switches them. Every text field
 // is a `TextField`, which opens it when the field gets the focus with the controller and the
 // last key was a controller's (`pad`, from `Vm.pad-key`); a physical keyboard types straight
 // into the field, and the keyboard stays shut.
 //
 // Controller: the d-pad moves, ✕ presses the key, □ deletes, △ adds a space, L1 is Shift (for
-// one letter), R1 the symbols, R2 or Options Done, ○ closes and keeps the text. Keyboard: typing
+// one letter), R1 the symbols, L2 the other language, R2 or Options Done, ○ closes and keeps
+// the text. Keyboard: typing
 // goes into the field and leaves the highlight where it is; Enter right after typing is Done,
 // after the arrows it presses the highlighted key. Esc closes; Tab shows a password.
 //
@@ -32,6 +36,17 @@ export global Osk {
     in-out property <string> text;
     in-out property <bool> shift;
     in-out property <bool> symbols;
+    // The font of the Arabic keys and text: both built-in themes ship Tajawal. Slint's
+    // fallback for a font without Arabic goes to the system's fonts, not to the theme's, so the
+    // keyboard names it. A theme without it gets the system's.
+    out property <string> arabic-font: "Tajawal";
+    // The letters as the player switched them in this run: "en", "ar", or "" when not yet.
+    in-out property <string> language;
+    // The letters are Arabic: as the player switched them last (in this run, else as saved),
+    // else when the layout is right to left.
+    out property <bool> arabic: root.language != "" ? root.language == "ar"
+        : Vm.keyboard-language != "" ? Vm.keyboard-language == "ar"
+        : Look.rtl;
     // A password shows as it is.
     in-out property <bool> show;
     // The last key was typed on a physical keyboard: Enter means Done.
@@ -65,6 +80,24 @@ export global Osk {
         ["a", "s", "d", "f", "g", "h", "j", "k", "l", "'"],
         ["z", "x", "c", "v", "b", "n", "m", ",", ".", "-"],
     ];
+    // The Arabic letters: the letters of the standard Arabic PC layout, each at its place where
+    // the row has room. The rows there are longer than ten, so ج and د (the ends of the top
+    // row), ط (the end of the middle row) and ذ go on the bottom row, in the places of ئ, ء, ؤ
+    // and لا. Those four, with the other hamza forms, are on Shift, as أ, إ and آ are there.
+    out property <[[string]]> arabic-letters: [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح"],
+        ["ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك"],
+        ["ج", "د", "ذ", "ر", "ط", "ى", "ة", "و", "ز", "ظ"],
+    ];
+    // Arabic with Shift: the standard layout's Shift layer, the harakat and the hamza forms at
+    // their places. ئ, ء, ؤ and the sukun go where the layout has ~, the sukun, } and {.
+    out property <[[string]]> arabic-shifted: [
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+        ["\u{64e}", "\u{64b}", "\u{64f}", "\u{64c}", "لإ", "إ", "\u{651}", "÷", "×", "؛"],
+        ["\u{650}", "\u{64d}", "]", "[", "لأ", "أ", "ـ", "،", "/", ":"],
+        ["ئ", "ء", "ؤ", "\u{652}", "لآ", "آ", "'", ",", ".", "؟"],
+    ];
     out property <[[string]]> signs: [
         ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")"],
         ["-", "_", "=", "+", "[", "]", "{", "}", "\\", "|"],
@@ -72,17 +105,30 @@ export global Osk {
         ["£", "¥", "§", "°", "•", "«", "»", "¿", "¡", " "],
     ];
     // The action row: each key, and where it starts and ends in keys, out of ten. Show is for
-    // a password only.
-    out property <[string]> actions: root.password ? ["shift", "layer", "space", "delete", "show", "done"]
-        : ["shift", "layer", "space", "delete", "done"];
-    out property <[float]> starts: root.password ? [0, 1.5, 3, 5.5, 7, 8.5] : [0, 1.5, 3, 7, 8.5];
-    out property <[float]> ends: root.password ? [1.5, 3, 5.5, 7, 8.5, 10] : [1.5, 3, 7, 8.5, 10];
+    // a password only. The language key switches the letters.
+    out property <[string]> actions: root.password ? ["shift", "layer", "language", "space", "delete", "show", "done"]
+        : ["shift", "layer", "language", "space", "delete", "done"];
+    out property <[float]> starts: root.password ? [0, 1.25, 2.75, 4, 5.5, 7, 8.5] : [0, 1.5, 3, 4.5, 7, 8.5];
+    out property <[float]> ends: root.password ? [1.25, 2.75, 4, 5.5, 7, 8.5, 10] : [1.5, 3, 4.5, 7, 8.5, 10];
     // What the field shows: a hidden password as one dot a character.
     out property <string> shown: root.password && !root.show ? root.dots(root.text.character-count) : root.text;
 
     // The character key at `row`, `col` on the current layer.
     public pure function char-at(row: int, col: int) -> string {
-        root.symbols ? root.signs[row][col] : root.shift ? root.letters[row][col].to-uppercase() : root.letters[row][col]
+        root.symbols ? root.signs[row][col]
+            : root.arabic ? (root.shift ? root.arabic-shifted[row][col] : root.arabic-letters[row][col])
+            : root.shift ? root.letters[row][col].to-uppercase() : root.letters[row][col]
+    }
+    // A haraka: a mark over or under the letter before it.
+    public pure function is-mark(c: string) -> bool {
+        c == "\u{64b}" || c == "\u{64c}" || c == "\u{64d}" || c == "\u{64e}" || c == "\u{64f}" || c == "\u{650}"
+            || c == "\u{651}" || c == "\u{652}"
+    }
+    // What the key at `row`, `col` shows: a space as ␣, and a haraka on a tatweel, so it has a
+    // line to sit on.
+    public pure function key-label(row: int, col: int) -> string {
+        root.char-at(row, col) == " " ? "␣" : root.is-mark(root.char-at(row, col)) ? "ـ" + root.char-at(row, col)
+            : root.char-at(row, col)
     }
     // The pick at `i`: a pick's text, or the last key.
     public pure function pick-label(i: int) -> string {
@@ -90,7 +136,8 @@ export global Osk {
     }
     public pure function action-label(i: int) -> string {
         root.actions[i] == "shift" ? "Shift"
-            : root.actions[i] == "layer" ? (root.symbols ? "ABC" : "Symbols")
+            : root.actions[i] == "layer" ? (root.symbols ? (root.arabic ? "أبت" : "ABC") : "Symbols")
+            : root.actions[i] == "language" ? (root.arabic ? "English" : "عربي")
             : root.actions[i] == "space" ? "Space"
             : root.actions[i] == "delete" ? "Delete"
             : root.actions[i] == "show" ? (root.show ? "Hide" : "Show")
@@ -106,8 +153,9 @@ export global Osk {
             + (Math.mod(Math.floor(count / 2), 2) == 1 ? "●●" : "")
             + (Math.mod(count, 2) == 1 ? "●" : "")
     }
-    // The last character of `t`, among those a keyboard types in English (every printable
-    // ASCII character, and the symbols layer's); "" for another. Slint strings have no slices.
+    // The last character of `t`, among those the keyboard types (every printable ASCII
+    // character, the symbols layer's, and the Arabic layers'); "" for another. Slint strings
+    // have no slices.
     public pure function last-char(t: string) -> string {
         t.ends-with(" ") ? " " : t.ends-with("!") ? "!" : t.ends-with("\"") ? "\"" : t.ends-with("#") ? "#" :
             t.ends-with("$") ? "$" : t.ends-with("%") ? "%" : t.ends-with("&") ? "&" : t.ends-with("'") ? "'" :
@@ -135,7 +183,24 @@ export global Osk {
             t.ends-with("|") ? "|" : t.ends-with("}") ? "}" : t.ends-with("~") ? "~" : t.ends-with("€") ? "€" :
             t.ends-with("£") ? "£" : t.ends-with("¥") ? "¥" : t.ends-with("§") ? "§" : t.ends-with("°") ? "°" :
             t.ends-with("•") ? "•" : t.ends-with("«") ? "«" : t.ends-with("»") ? "»" : t.ends-with("¿") ? "¿" :
-            t.ends-with("¡") ? "¡" : ""
+            t.ends-with("¡") ? "¡" : root.last-arabic(t)
+    }
+    // The last character of `t` among the Arabic layers'; "" for another.
+    pure function last-arabic(t: string) -> string {
+        t.ends-with("ض") ? "ض" : t.ends-with("ص") ? "ص" : t.ends-with("ث") ? "ث" : t.ends-with("ق") ? "ق" :
+            t.ends-with("ف") ? "ف" : t.ends-with("غ") ? "غ" : t.ends-with("ع") ? "ع" : t.ends-with("ه") ? "ه" :
+            t.ends-with("خ") ? "خ" : t.ends-with("ح") ? "ح" : t.ends-with("ج") ? "ج" : t.ends-with("د") ? "د" :
+            t.ends-with("ش") ? "ش" : t.ends-with("س") ? "س" : t.ends-with("ي") ? "ي" : t.ends-with("ب") ? "ب" :
+            t.ends-with("ل") ? "ل" : t.ends-with("ا") ? "ا" : t.ends-with("ت") ? "ت" : t.ends-with("ن") ? "ن" :
+            t.ends-with("م") ? "م" : t.ends-with("ك") ? "ك" : t.ends-with("ط") ? "ط" : t.ends-with("ذ") ? "ذ" :
+            t.ends-with("ر") ? "ر" : t.ends-with("ى") ? "ى" : t.ends-with("ة") ? "ة" : t.ends-with("و") ? "و" :
+            t.ends-with("ز") ? "ز" : t.ends-with("ظ") ? "ظ" : t.ends-with("ئ") ? "ئ" : t.ends-with("ء") ? "ء" :
+            t.ends-with("ؤ") ? "ؤ" : t.ends-with("أ") ? "أ" : t.ends-with("إ") ? "إ" : t.ends-with("آ") ? "آ" :
+            t.ends-with("ـ") ? "ـ" : t.ends-with("،") ? "،" : t.ends-with("؛") ? "؛" : t.ends-with("؟") ? "؟" :
+            t.ends-with("÷") ? "÷" : t.ends-with("×") ? "×" :
+            t.ends-with("\u{64b}") ? "\u{64b}" : t.ends-with("\u{64c}") ? "\u{64c}" : t.ends-with("\u{64d}") ? "\u{64d}" :
+            t.ends-with("\u{64e}") ? "\u{64e}" : t.ends-with("\u{64f}") ? "\u{64f}" : t.ends-with("\u{650}") ? "\u{650}" :
+            t.ends-with("\u{651}") ? "\u{651}" : t.ends-with("\u{652}") ? "\u{652}" : ""
     }
 
     // The field `name` got the focus: the keyboard opens for it when the controller did it.
@@ -179,10 +244,11 @@ export global Osk {
     public function release(name: string) {
         if (root.owner == name) { root.drop(); }
     }
-    // No field has the focus.
+    // No field has the focus. A password typed doesn't stay behind.
     public function drop() {
         root.owner = "";
         root.open = false;
+        if (root.password) { root.text = ""; }
     }
     // ✕ on the focused field, with the keyboard closed: it opens again where it was.
     public function reopen() {
@@ -206,6 +272,12 @@ export global Osk {
             root.text = (root.text + "\u{1}").replace-all(last + "\u{1}", "");
             root.edits += 1;
         }
+    }
+    // The other language's letters, kept for the next time and the next run.
+    public function switch-language() {
+        root.language = root.arabic ? "en" : "ar";
+        root.shift = false;
+        Commands.set-keyboard-language(root.language);
     }
     // Done.
     public function finish() {
@@ -231,8 +303,10 @@ export global Osk {
         if (root.row < 4) {
             let c = root.char-at(root.row, root.col);
             root.type(c);
-            // Shift is for one letter, as on a phone.
-            if (c.to-uppercase() != c.to-lowercase()) { root.shift = false; }
+            // Shift is for one letter, as on a phone. Arabic has no capitals: Shift is for one key.
+            if (c.to-uppercase() != c.to-lowercase() || (root.arabic && !root.symbols && root.row > 0)) {
+                root.shift = false;
+            }
             Host.play-sound("move");
             return;
         }
@@ -240,6 +314,7 @@ export global Osk {
         if (action == "done") { root.finish(); return; }
         if (action == "shift") { root.shift = !root.shift; }
         if (action == "layer") { root.symbols = !root.symbols; }
+        if (action == "language") { root.switch-language(); }
         if (action == "space") { root.type(" "); }
         if (action == "delete") { root.delete(); }
         if (action == "show") { root.show = !root.show; }
@@ -256,7 +331,7 @@ export global Osk {
     pure function col-to-action(col: int) -> int {
         let at = col + 0.5;
         at <= root.ends[0] ? 0 : at <= root.ends[1] ? 1 : at <= root.ends[2] ? 2 : at <= root.ends[3] ? 3
-            : at <= root.ends[4] ? 4 : root.actions.length - 1
+            : at <= root.ends[4] ? 4 : at <= root.ends[5] ? 5 : root.actions.length - 1
     }
     pure function action-to-col(action: int) -> int {
         Math.min(Math.floor((root.starts[action] + root.ends[action]) / 2), 9)
@@ -310,6 +385,7 @@ export global Osk {
             if (text == "/") { root.type(" "); root.typed = false; }
             if (text == Key.Backtab) { root.shift = !root.shift; }
             if (text == Key.Tab) { root.symbols = !root.symbols; }
+            if (text == Key.PageUp) { root.switch-language(); Host.play-sound("move"); }
             if (text == Key.PageDown || text == Key.Menu) { root.finish(); }
             if (text == Key.Escape) { root.close(); }
             // Every other button is the keyboard's too, so nothing behind it moves.
@@ -430,11 +506,15 @@ component OskKey inherits Rectangle {
     // Its accessible label: a key, or a pick.
     in property <string> kind: "osk-key";
     in property <string> label;
+    // An icon before the label: the language key's globe.
+    in property <string> icon;
     in property <bool> lit;
     in property <bool> on;
     in property <bool> switch;
     // Done.
     in property <bool> main;
+    // The label is Arabic: it draws with the Arabic font (`Osk.arabic-font`).
+    in property <bool> arabic;
     in property <int> index;
     in property <length> text-size;
     in property <length> line;
@@ -453,13 +533,26 @@ component OskKey inherits Rectangle {
     accessible-checkable: root.switch;
     accessible-checked: root.on;
     accessible-action-default => { root.clicked(); }
-    Text {
-        x: root.text-size / 2;
-        width: parent.width - root.text-size;
+    property <length> icon-size: root.icon != "" ? Math.round(root.text-size * 1.2 / 1px) * 1px : 0;
+    property <length> icon-gap: root.icon != "" ? Math.round(root.text-size * 0.35 / 1px) * 1px : 0;
+    // Where the icon and the label start, as one group in the middle.
+    property <length> start: Math.round((root.width - root.icon-size - root.icon-gap - label.preferred-width) / 2 / 1px) * 1px;
+    if root.icon != "" : Icon {
+        x: root.start;
+        y: Math.round((root.height - self.height) / 2 / 1px) * 1px;
+        width: root.icon-size;
+        height: root.icon-size;
+        name: root.icon;
+        color: root.lit ? Look.ink : Tokens.color-text;
+    }
+    label := Text {
+        x: root.icon != "" ? root.start + root.icon-size + root.icon-gap : root.text-size / 2;
+        width: root.icon != "" ? self.preferred-width : parent.width - root.text-size;
         text: root.label;
         overflow: elide;
         font-size: root.text-size;
         font-weight: root.label.character-count > 1 ? 600 : 500;
+        font-family: root.arabic ? Osk.arabic-font : "";
         color: root.lit ? Look.ink : Tokens.color-text;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -487,6 +580,8 @@ export component OnScreenKeyboard inherits Rectangle {
     property <length> picks-height: Osk.picking ? root.snap(54 * Look.px) : 0;
     property <length> picks-room: Osk.picking ? root.picks-height + root.gap : 0;
     property <length> pick-pitch: root.snap(Osk.pick-keys * root.pitch);
+    // The text as typed reads right to left: in Arabic, or in a right to left layout.
+    property <bool> rtl-text: Look.rtl || Osk.arabic;
 
     // Clicks around the keyboard don't reach the screen behind it.
     TouchArea { }
@@ -507,6 +602,8 @@ export component OnScreenKeyboard inherits Rectangle {
         accessible-role: groupbox;
         accessible-label: "osk";
         accessible-value: (Osk.symbols ? "symbols" : "letters") + (Osk.shift && !Osk.symbols ? " shift" : "");
+        // The letters' language.
+        accessible-description: Osk.arabic ? "arabic" : "english";
         TouchArea { }
 
         if Osk.title != "" : Text {
@@ -533,10 +630,11 @@ export component OnScreenKeyboard inherits Rectangle {
             border-width: root.line;
             border-color: Tokens.color-tint;
             preview := Text {
-                x: Look.rtl ? parent.width - self.width - root.inset : root.inset;
+                x: root.rtl-text ? parent.width - self.width - root.inset : root.inset;
                 width: Math.min(self.preferred-width, parent.width - 2 * root.inset - root.line * 2);
                 height: parent.height;
                 text: Osk.shown;
+                font-family: Osk.arabic ? Osk.arabic-font : "";
                 font-size: root.snap(26 * Look.px);
                 color: Tokens.color-text;
                 vertical-alignment: center;
@@ -547,7 +645,7 @@ export component OnScreenKeyboard inherits Rectangle {
             }
             // The caret, after the text.
             Rectangle {
-                x: Look.rtl ? preview.x - root.line - root.snap(3 * Look.px)
+                x: root.rtl-text ? preview.x - root.line - root.snap(3 * Look.px)
                     : preview.x + preview.width + root.snap(3 * Look.px);
                 y: root.snap((parent.height - self.height) / 2);
                 width: root.line;
@@ -607,7 +705,8 @@ export component OnScreenKeyboard inherits Rectangle {
                     width: root.key-width;
                     height: root.key-height;
                     border-radius: root.snap(12 * Look.px);
-                    label: Osk.char-at(r, c) == " " ? "␣" : Osk.char-at(r, c);
+                    label: Osk.key-label(r, c);
+                    arabic: Osk.arabic && !Osk.symbols && r > 0;
                     lit: Osk.row == r && Osk.col == c;
                     index: r * 10 + c;
                     text-size: root.snap(26 * Look.px);
@@ -624,6 +723,8 @@ export component OnScreenKeyboard inherits Rectangle {
                 height: root.key-height;
                 border-radius: root.snap(12 * Look.px);
                 label: Osk.action-label(i);
+                icon: Osk.actions[i] == "language" ? "globe" : "";
+                arabic: (Osk.actions[i] == "language" && !Osk.arabic) || (Osk.actions[i] == "layer" && Osk.symbols && Osk.arabic);
                 lit: Osk.row == 4 && Osk.col == i;
                 on: (Osk.actions[i] == "shift" && Osk.shift) || (Osk.actions[i] == "show" && Osk.show);
                 switch: Osk.actions[i] == "shift" || Osk.actions[i] == "show";

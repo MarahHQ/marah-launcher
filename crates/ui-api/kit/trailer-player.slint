@@ -10,6 +10,10 @@ import { Icon } from "icon.slint";
 export global Trailers {
     // The controls and the hints show.
     in-out property <bool> controls: true;
+    // The player's shade has come in over the whole window: the screens under it are hidden,
+    // so a frame draws only the trailer and its controls (`Screens.covered`).
+    out property <bool> covers: Vm.has-trailer && root.covering;
+    in-out property <bool> covering;
     // Counts the keys and pointer moves: each starts the wait again.
     in-out property <int> pokes;
     public function poke() {
@@ -53,6 +57,13 @@ export component TrailerPlayer inherits Rectangle {
     reveal := Reveal { }
     background: reveal.in-view ? Tokens.color-shade : transparent;
     animate background { duration: Tokens.motion-normal; }
+    // It covers the window once its shade has come in.
+    init => { Trailers.covering = false; }
+    Timer {
+        interval: Tokens.motion-normal + 16ms;
+        running: reveal.in-view && !Trailers.covering;
+        triggered => { Trailers.covering = true; }
+    }
     TouchArea {
         clicked => { Trailers.poke(); Host.pause-trailer(); }
         // A move with no button pressed shows the controls too.

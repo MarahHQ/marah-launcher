@@ -1,0 +1,328 @@
+import { Vm, Host } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Reveal } from "reveal.slint";
+import { Icon } from "icon.slint";
+import { Trailers } from "trailer-player.slint";
+import { KeyCap } from "widgets.slint";
+
+// A video of the Media Library in the window, over every screen, while `Vm.video-playing.id` is
+// set. ✕ (Enter) pauses or goes on; left and right go 10 seconds back or on, L1 and R1 (Tab) a
+// minute; up and down change the volume; □ (A) plays the next audio track and △ (S) shows the
+// next subtitles; ○ (Esc) closes, and the card keeps where it stopped. A Media Catalog video
+// that streams has a Download button: Options (Menu) or D downloads it, and the button then
+// says how far the download is. The controls hide while it plays and no key comes for a while;
+// any key, or the pointer, shows them again.
+export global Player {
+    // The controls and the hints show.
+    in-out property <bool> controls: true;
+    // Counts the keys and pointer moves: each starts the wait again.
+    in-out property <int> pokes;
+    out property <bool> open: Vm.video-playing.id != "";
+    // The player's black has come in over the whole window: the screens under it are hidden,
+    // so a frame draws only the video and its controls (`Screens.covered`).
+    out property <bool> covers: root.open && root.covering;
+    in-out property <bool> covering;
+    public function poke() {
+        root.controls = true;
+        root.pokes += 1;
+    }
+    // What the Download button of a stream says (`Vm.video-playing.save`); empty for a video of
+    // the Media Library.
+    out property <string> save-label: Vm.video-playing.save == "download" ? "Download"
+        : Vm.video-playing.save == "saving" ? "Saving " + Math.round(Vm.video-playing.progress * 100) + "%"
+        : Vm.video-playing.save == "saved" ? "Saved" : "";
+    // Downloads the stream that plays, when it isn't downloading or saved yet.
+    public function download() {
+        root.poke();
+        if (Vm.video-playing.save != "download") { return; }
+        Host.play-sound("select");
+        Commands.video-download(Vm.video-playing.plugin, Vm.video-playing.video);
+    }
+    // The video `item`: in the window when the app can play it, else in the system's player.
+    // `from-start` plays it from its start, not from where the player stopped.
+    public function play(item: string, from-start: bool) {
+        root.poke();
+        if (!Vm.can-play-trailers) { Commands.video-open(item); }
+        else if (from-start) { Commands.video-play-from-start(item); }
+        else { Commands.video-play(item); }
+    }
+    function seek(text: string, seconds: int) {
+        let on = (text == Key.RightArrow || text == Key.Tab) == !Look.rtl;
+        Host.seek-video(on ? seconds : -seconds);
+    }
+    public function key(text: string) -> bool {
+        root.poke();
+        if (text == Key.Return || text == " ") { Host.pause-video(); return true; }
+        if (text == Key.LeftArrow || text == Key.RightArrow) { root.seek(text, 10); return true; }
+        if (text == Key.Backtab || text == Key.Tab) { root.seek(text, 60); return true; }
+        if (text == Key.UpArrow || text == Key.DownArrow) { Host.video-volume(text == Key.UpArrow ? 5 : -5); return true; }
+        if (text == Key.Insert || text == "a" || text == "A") { Host.video-track("audio"); return true; }
+        if (text == "/" || text == "s" || text == "S") { Host.video-track("subtitles"); return true; }
+        if (text == Key.Menu || text == "d" || text == "D") { root.download(); return true; }
+        if (text == Key.Escape || text == Key.Backspace) { Host.play-sound("back"); Host.close-video(); return true; }
+        true
+    }
+}
+
+// The video's controls and its frame, the size of the window.
+export component VideoPlayer inherits Rectangle {
+    // About 3 s with no key while it plays: the controls hide. Paused, they stay.
+    hide := Timer {
+        interval: 3s;
+        running: Player.controls && Vm.video-status.playing;
+        triggered => { Player.controls = false; }
+    }
+    property <int> pokes: Player.pokes;
+    changed pokes => { hide.restart(); }
+    property <bool> controls: Player.controls || !Vm.video-status.playing;
+    reveal := Reveal { }
+    background: reveal.in-view ? Colors.black : transparent;
+    animate background { duration: Tokens.motion-normal; }
+    // It covers the window once its black has come in.
+    init => { Player.covering = false; }
+    Timer {
+        interval: Tokens.motion-normal + 16ms;
+        running: reveal.in-view && !Player.covering;
+        triggered => { Player.covering = true; }
+    }
+    TouchArea {
+        clicked => { Player.poke(); Host.pause-video(); }
+        // A move with no button pressed shows the controls too.
+        pointer-event(event) => { if (event.kind == PointerEventKind.move) { Player.poke(); } }
+    }
+    Image {
+        width: root.width;
+        height: root.height;
+        source: Vm.video-frame;
+        image-fit: contain;
+    }
+    if Vm.video-status.loading : Text {
+        width: root.width;
+        height: root.height;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        text: "Loading the video…";
+        font-size: 24 * Look.px;
+        color: Tokens.color-text-muted;
+    }
+    // Paused: a large sign in the middle.
+    if !Vm.video-status.playing && !Vm.video-status.loading : Rectangle {
+        width: 120 * Look.px;
+        height: 120 * Look.px;
+        border-radius: self.width / 2;
+        background: Tokens.color-shade.with-alpha(0.502);
+        accessible-role: text;
+        accessible-label: "video-paused";
+        Icon { name: "play"; color: Tokens.color-tint; width: 56 * Look.px; height: 56 * Look.px; }
+    }
+    // The title at the top, and what plays next in its group.
+    Rectangle {
+        y: 0;
+        height: 160 * Look.px;
+        opacity: root.controls ? 1 : 0;
+        animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+        background: @linear-gradient(180deg, Tokens.color-shade.with-alpha(0.69) 0%, transparent 100%);
+        VerticalLayout {
+            x: Look.rtl ? parent.width - self.width - 60 * Look.px : 60 * Look.px;
+            y: 40 * Look.px;
+            width: parent.width - 200 * Look.px;
+            height: self.preferred-height;
+            spacing: 6 * Look.px;
+            Text {
+                text: Vm.video-playing.title;
+                font-size: 30 * Look.px;
+                font-weight: 600;
+                color: Tokens.color-text;
+                horizontal-alignment: Look.rtl ? right : left;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: root.controls ? "video-title" : "";
+                accessible-value: self.text;
+            }
+            if Vm.video-playing.next != "" : Text {
+                text: Look.sentence("Next: " + Look.part(Vm.video-playing.next));
+                font-size: 18 * Look.px;
+                color: Tokens.color-text-muted;
+                horizontal-alignment: Look.rtl ? right : left;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: root.controls ? "video-next" : "";
+                accessible-value: Vm.video-playing.next;
+            }
+        }
+    }
+    // The controls: pause, the time, the volume, the tracks, and how far it is.
+    Rectangle {
+        y: root.height - self.height;
+        opacity: root.controls ? 1 : 0;
+        animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+        height: 200 * Look.px;
+        background: @linear-gradient(0deg, Tokens.color-shade.with-alpha(0.816) 0%, transparent 100%);
+        // Above the key hints at the bottom. Right to left, the pause button is on the right, and
+        // the bar fills from the right.
+        pause := Rectangle {
+            x: Look.rtl ? parent.width - self.width - 60 * Look.px : 60 * Look.px;
+            y: parent.height - self.height - 96 * Look.px;
+            width: 56 * Look.px;
+            height: 56 * Look.px;
+            border-radius: self.width / 2;
+            background: pause-area.has-hover ? Tokens.color-tint.with-alpha(0.18) : Tokens.color-tint.with-alpha(0.102);
+            accessible-role: button;
+            accessible-label: "video-pause";
+            accessible-action-default => { Host.pause-video(); }
+            Icon { name: Vm.video-status.playing ? "stop" : "play"; color: Tokens.color-tint; width: 26 * Look.px; height: 26 * Look.px; }
+            pause-area := TouchArea { mouse-cursor: pointer; clicked => { Host.pause-video(); } }
+        }
+        VerticalLayout {
+            x: Look.rtl ? 60 * Look.px : pause.x + pause.width + 24 * Look.px;
+            y: 0;
+            width: parent.width - 120 * Look.px - pause.width - 24 * Look.px;
+            height: parent.height - 96 * Look.px;
+            alignment: end;
+            spacing: 10 * Look.px;
+            HorizontalLayout {
+                spacing: 24 * Look.px;
+                alignment: Look.rtl ? end : start;
+                Text {
+                    text: Trailers.time(Vm.video-status.position) + " / " + Trailers.time(Vm.video-status.duration);
+                    font-size: 18 * Look.px;
+                    color: Tokens.color-text-muted;
+                    accessible-role: text;
+                    accessible-label: "video-time";
+                    accessible-value: (Vm.video-status.playing ? "playing " : "paused ") + self.text;
+                }
+                HorizontalLayout {
+                    spacing: 6 * Look.px;
+                    accessible-role: text;
+                    accessible-label: "video-volume";
+                    accessible-value: Math.round(Vm.video-status.volume);
+                    Icon {
+                        name: Vm.video-status.volume <= 0 ? "volume-mute" : Vm.video-status.volume < 50 ? "volume-1" : "volume-2";
+                        color: Tokens.color-text-muted;
+                        width: 22 * Look.px;
+                        height: 22 * Look.px;
+                    }
+                    Text {
+                        text: Math.round(Vm.video-status.volume) + "%";
+                        font-size: 18 * Look.px;
+                        color: Tokens.color-text-muted;
+                    }
+                }
+                // A track to change only when the file has more than one.
+                if Vm.video-status.audio-tracks > 1 : Text {
+                    text: "Audio: " + Vm.video-status.audio;
+                    font-size: 18 * Look.px;
+                    color: Tokens.color-text-muted;
+                    accessible-role: text;
+                    accessible-label: "video-audio";
+                    accessible-value: Vm.video-status.audio;
+                }
+                if Vm.video-status.subtitle-tracks > 0 : Text {
+                    text: "Subtitles: " + (Vm.video-status.subtitles == "" ? "Off" : Vm.video-status.subtitles);
+                    font-size: 18 * Look.px;
+                    color: Tokens.color-text-muted;
+                    accessible-role: text;
+                    accessible-label: "video-subtitles";
+                    accessible-value: Vm.video-status.subtitles == "" ? "Off" : Vm.video-status.subtitles;
+                }
+            }
+            // The bar: a click on it, or a drag let go, goes to that point of the video. While the
+            // pointer holds it, the bar shows where the video will go.
+            bar := Rectangle {
+                height: 24 * Look.px;
+                accessible-role: slider;
+                accessible-label: "video-seek";
+                accessible-value: Math.round(self.played * 100);
+                // The point under the pointer, 0 to 1 from the start; right to left, from the right.
+                property <float> across: seek-area.width > 0 ? Math.clamp(seek-area.mouse-x / seek-area.width, 0, 1) : 0;
+                property <float> pointed: Look.rtl ? 1 - self.across : self.across;
+                property <float> played: Vm.video-status.duration > 0 ? Math.min(1, Vm.video-status.position / Vm.video-status.duration) : 0;
+                track := Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: (seek-area.has-hover || seek-area.pressed ? 10 : 6) * Look.px;
+                    border-radius: self.height / 2;
+                    background: Tokens.color-tint.with-alpha(0.2);
+                    animate height { duration: Tokens.motion-fast; }
+                    Rectangle {
+                        x: Look.rtl ? parent.width - self.width : 0;
+                        width: parent.width * (seek-area.pressed ? bar.pointed : bar.played);
+                        border-radius: parent.height / 2;
+                        background: Tokens.color-tint;
+                        accessible-role: text;
+                        animate width { duration: seek-area.pressed ? 0ms : Look.timed(250ms); }
+                        accessible-label: "video-progress";
+                    }
+                }
+                seek-area := TouchArea {
+                    mouse-cursor: pointer;
+                    enabled: Vm.video-status.duration > 0;
+                    moved => { Player.poke(); }
+                    clicked => {
+                        Player.poke();
+                        Host.seek-video(bar.pointed * Vm.video-status.duration - Vm.video-status.position);
+                    }
+                }
+            }
+        }
+    }
+    // A stream's Download, beside the close button. It says how far the download is, then that
+    // the video is saved. Options (Menu) or D presses it.
+    if Player.save-label != "" : Rectangle {
+        opacity: root.controls ? 1 : 0;
+        animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+        x: Look.rtl ? 30 * Look.px + 56 * Look.px + 16 * Look.px : root.width - self.width - 30 * Look.px - 56 * Look.px - 16 * Look.px;
+        y: 30 * Look.px;
+        height: 56 * Look.px;
+        width: save-row.preferred-width;
+        border-radius: self.height / 2;
+        property <bool> can: Vm.video-playing.save == "download";
+        background: save-area.has-hover && self.can ? Tokens.color-tint.with-alpha(0.18) : Tokens.color-tint.with-alpha(0.102);
+        accessible-role: button;
+        accessible-label: "video-download";
+        accessible-value: Player.save-label;
+        accessible-action-default => { Player.download(); }
+        save-row := HorizontalLayout {
+            padding-left: 18 * Look.px;
+            padding-right: 18 * Look.px;
+            spacing: 10 * Look.px;
+            alignment: center;
+            Icon {
+                y: (parent.height - self.height) / 2;
+                name: Vm.video-playing.save == "saved" ? "check" : "download";
+                color: Tokens.color-tint;
+                width: 24 * Look.px;
+                height: 24 * Look.px;
+            }
+            Text {
+                text: Player.save-label;
+                font-size: 18 * Look.px;
+                font-weight: 600;
+                color: Tokens.color-tint;
+                vertical-alignment: center;
+            }
+            if parent.can : KeyCap {
+                y: (parent.height - self.height) / 2;
+                text: Vm.input-mode == "gamepad" ? "☰" : "D";
+            }
+        }
+        save-area := TouchArea { mouse-cursor: parent.can ? pointer : default; clicked => { Player.download(); } }
+    }
+    // The close button for a mouse.
+    Rectangle {
+        opacity: root.controls ? 1 : 0;
+        animate opacity { duration: Tokens.motion-normal; easing: ease-out-quad; }
+        x: Look.rtl ? 30 * Look.px : root.width - self.width - 30 * Look.px;
+        y: 30 * Look.px;
+        width: 56 * Look.px;
+        height: 56 * Look.px;
+        border-radius: self.width / 2;
+        background: close.has-hover ? Tokens.color-tint.with-alpha(0.18) : Tokens.color-tint.with-alpha(0.102);
+        accessible-role: button;
+        accessible-label: "video-close";
+        accessible-action-default => { Host.close-video(); }
+        Icon { name: "close"; color: Tokens.color-tint; width: 26 * Look.px; height: 26 * Look.px; }
+        close := TouchArea { mouse-cursor: pointer; clicked => { Host.close-video(); } }
+    }
+}

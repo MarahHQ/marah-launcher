@@ -1,0 +1,299 @@
+import { Vm, Host } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Chip, Fact, Kicker, Pill } from "widgets.slint";
+import { HubFrame } from "hub-frame.slint";
+import { Player } from "video-player.slint";
+import { Lib, LibMenu } from "media-library.slint";
+import { Vids } from "media-catalog.slint";
+
+// The Media Hub's keys and buttons, the same in every theme: the page of one video, as the
+// Game Hub is the page of one game (`Vm.media-hub`). A card's ✕ (Enter) on the Media Library
+// or the Media Catalog opens it, with the keys on its first button: Play (or Resume) for a
+// Media Library video, Download for a Media Catalog video. Left and Right move along the
+// buttons, Down and Up read on down the page, Options (Menu) opens a Media Library video's card
+// menu (`LibMenu`), and Back comes to the same card on the page under it.
+export global VideoHub {
+    // The button the keys are on: its place in `buttons`.
+    in-out property <int> focus;
+    // How many steps down the caption the keys scrolled. The page says when a step reaches its
+    // end (`read-end`).
+    in-out property <int> reading;
+    in-out property <bool> read-end;
+    // The video's place among the cards of the Media page under the Hub, kept while the Hub
+    // shows: Back puts the keys on that card. -1 for none.
+    in-out property <int> place: -1;
+    out property <bool> library: Vm.media-hub.kind == "library";
+    out property <bool> catalog: Vm.media-hub.kind == "catalog";
+    // The video is in the Media Library: a Media Library video, or a Media Catalog video saved.
+    out property <bool> saved: Vm.media-hub.card.id != "";
+    out property <bool> resume: root.saved && Vm.media-hub.card.resume != "";
+    // The buttons, in the order the keys move along them. A button with `on` false isn't
+    // there. The first one there is the main one.
+    out property <[{ id: string, label: string, icon: string, on: bool }]> buttons: [
+        { id: "play", label: root.resume ? "Resume from " + Vm.media-hub.card.resume : "Play", icon: "play", on: root.saved },
+        { id: "start", label: "Play from the start", icon: "refresh", on: root.resume },
+        {
+            id: "download",
+            label: Vm.media-hub.video.downloading ? "Downloading…" : "Download",
+            icon: "download",
+            on: root.catalog && !root.saved && Vm.media-hub.video.downloadable && !Vm.media-hub.video.saved,
+        },
+        // Play now: a Media Catalog video not saved yet plays in the window as it streams. It
+        // needs a file, and a window that can play videos. It stays while the video downloads:
+        // the stream then reads what the download wrote.
+        {
+            id: "stream",
+            label: "Play now",
+            icon: "play",
+            on: root.catalog && !root.saved && Vm.media-hub.video.downloadable && Vm.can-play-trailers,
+        },
+        { id: "post", label: "Open post", icon: "web", on: root.catalog && Vm.media-hub.link != "" },
+        { id: "favorite", label: Vm.media-hub.card.favorite ? "Remove from Favorites" : "Add to Favorites", icon: "star", on: root.library },
+        { id: "options", label: "Options", icon: "more", on: root.library },
+    ];
+    out property <int> main: root.after(-1, 1);
+
+    // Whether the button at `i` is there.
+    public pure function shown(i: int) -> bool {
+        i >= 0 && i < root.buttons.length && root.buttons[i].on
+    }
+    // The nearest button there past `from`, `delta` at a time; `from` when there is none.
+    // Slint has no loop in a function: a row of more than seven buttons needs a line here.
+    pure function after(from: int, delta: int) -> int {
+        root.shown(from + delta) ? from + delta
+            : root.shown(from + 2 * delta) ? from + 2 * delta
+            : root.shown(from + 3 * delta) ? from + 3 * delta
+            : root.shown(from + 4 * delta) ? from + 4 * delta
+            : root.shown(from + 5 * delta) ? from + 5 * delta
+            : root.shown(from + 6 * delta) ? from + 6 * delta
+            : root.shown(from + 7 * delta) ? from + 7 * delta
+            : from
+    }
+
+    // The screen changed (`ShellKeys` calls it, after the pages' own resets). The Hub starts on
+    // its main button. Back from the Hub puts the page's keys on the Hub's card.
+    public function reset() {
+        root.focus = root.main;
+        root.reading = 0;
+        root.read-end = false;
+        if (Vm.screen == "media-hub") {
+            root.place = Vm.media-hub.place;
+            return;
+        }
+        if (Vm.nav-direction == "back" && root.place >= 0) {
+            if (Vm.screen == "media-library" && root.place < Lib.cards) {
+                Lib.zone = "grid";
+                Lib.card = root.place;
+            }
+            if (Vm.screen == "media-catalog" && root.place < Vids.cards) {
+                Vids.zone = "grid";
+                Vids.card = root.place;
+            }
+        }
+        root.place = -1;
+    }
+
+    // The button at `i` was picked.
+    public function pick(i: int) {
+        if (!root.shown(i)) { return; }
+        root.focus = i;
+        let id = root.buttons[i].id;
+        // The card's menu plays its own sound.
+        if (id != "options") { Host.play-sound("select"); }
+        if (id == "play") { Player.play(Vm.media-hub.card.id, false); }
+        if (id == "start") { Player.play(Vm.media-hub.card.id, true); }
+        if (id == "download") {
+            // Downloading already: Downloads shows how far it is.
+            if (Vm.media-hub.video.downloading) { Commands.navigate("downloads"); }
+            else { Commands.video-download(Vm.media-hub.video.plugin, Vm.media-hub.video.id); }
+        }
+        if (id == "stream") { Commands.video-stream(Vm.media-hub.video.plugin, Vm.media-hub.video.id); }
+        if (id == "post") { Host.open-url(Vm.media-hub.link); }
+        if (id == "favorite") { Commands.video-favorite(Vm.media-hub.card.id, !Vm.media-hub.card.favorite); }
+        if (id == "options") { LibMenu.show(Vm.media-hub.card); }
+    }
+
+    // The keys on the Media Hub. Returns whether it used the key: Back is the shell's.
+    public function key(text: string) -> bool {
+        let forward = Look.rtl ? Key.LeftArrow : Key.RightArrow;
+        let backward = Look.rtl ? Key.RightArrow : Key.LeftArrow;
+        if (text == forward || text == backward) {
+            let next = root.after(root.focus, text == forward ? 1 : -1);
+            if (next != root.focus) { root.focus = next; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.Return || text == " ") { root.pick(root.focus); return true; }
+        if (text == Key.DownArrow) {
+            if (!root.read-end) { root.reading += 1; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.UpArrow) {
+            if (root.reading > 0) { root.reading -= 1; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.Menu) {
+            if (root.library) { LibMenu.show(Vm.media-hub.card); }
+            return true;
+        }
+        false
+    }
+}
+
+// The Media Hub, laid out as the Game Hub is (`GameDetailPage`): the cover on one side, grown
+// from the card it was opened from, and a column that scrolls with the page: the line over the
+// title, the title, the quality, the buttons, the fact cards three to a row, and the post's
+// text (or the card's description) under ABOUT. Back at the top corner. Down and Up read on
+// down the page, as on the Game Hub.
+export component MediaHubPage inherits Rectangle {
+    // False while it goes: Back, or another screen opened.
+    in property <bool> open: true;
+    property <TextHorizontalAlignment> align: Look.rtl ? right : left;
+    property <length> col-w: frame.col-w;
+    // Where the reading below the facts starts, in the column.
+    property <length> read-y;
+    // The card under the Hub moves, as when a title changes the order: Back still finds it.
+    property <int> place: Vm.media-hub.place;
+    changed place => { if (Vm.screen == "media-hub") { VideoHub.place = root.place; } }
+    // The focused button went, as Download once the video is saved: the keys go to the main one.
+    property <bool> focus-there: VideoHub.shown(VideoHub.focus);
+    changed focus-there => { if (!root.focus-there) { VideoHub.focus = VideoHub.main; } }
+    // The fact cards, in the order they show; one with no value isn't there. The quality is a
+    // chip over the buttons, as the Game Hub's.
+    property <[{ key: string, value: string }]> facts: [
+        { key: "LENGTH", value: Vm.media-hub.length },
+        { key: "SIZE", value: Vm.media-hub.size },
+        { key: "CHANNEL", value: Vm.media-hub.channel },
+        { key: "POSTED", value: Vm.media-hub.posted },
+    ];
+    // The place of the fact at `i` among the facts there: the ones before it with a value.
+    pure function slot(i: int) -> int {
+        (i > 0 && root.facts[0].value != "" ? 1 : 0) + (i > 1 && root.facts[1].value != "" ? 1 : 0)
+            + (i > 2 && root.facts[2].value != "" ? 1 : 0)
+    }
+    property <int> fact-count: root.slot(3) + (root.facts[3].value != "" ? 1 : 0);
+    // Where the video is, as the Media Catalog's card says it.
+    property <string> state: VideoHub.catalog
+        ? (!Vm.media-hub.video.downloadable ? "In Telegram only" : Vm.media-hub.video.downloading ? "Downloading…" : VideoHub.saved || Vm.media-hub.video.saved ? "Saved" : "")
+        : Vm.media-hub.card.favorite ? "Favorite" : "";
+
+    // The Game Hub's frame: the cover grows out of the card, the column scrolls, and Back.
+    // Reading starts from the top of the page: the keys' first step down is the frame's first.
+    frame := HubFrame {
+        open: root.open;
+        cover: Vm.media-hub.cover;
+        title: Vm.media-hub.title;
+        fallback: Look.media-cover;
+        progress: VideoHub.saved ? Vm.media-hub.card.progress : 0;
+        cover-label: "media-hub-cover";
+        cover-value: Vm.media-hub.cover.width > 0 ? "art" : "stand-in";
+        reading: VideoHub.reading - 1;
+        rest-at-top: true;
+        read-y: root.read-y;
+        read-ended(end) => { VideoHub.read-end = end; }
+
+        Kicker {
+            alignment: Look.rtl ? end : start;
+            tag: root.state;
+            text: VideoHub.catalog ? "MEDIA CATALOG" : "MEDIA LIBRARY";
+        }
+        Rectangle { height: 16 * Look.px; }
+        Text {
+            text: Vm.media-hub.title;
+            font-size: 72 * Look.px;
+            font-weight: 700;
+            font-family: Tokens.font-family;
+            color: Tokens.color-text;
+            wrap: word-wrap;
+            horizontal-alignment: Look.rtl ? right : left;
+            accessible-role: text;
+            accessible-label: "media-hub-title";
+            accessible-value: self.text;
+        }
+        Rectangle { height: 22 * Look.px; }
+        // The chips, as the Game Hub's: the quality.
+        if Vm.media-hub.quality != "" : HorizontalLayout {
+            spacing: 10 * Look.px;
+            alignment: Look.rtl ? end : start;
+            Chip { text: Vm.media-hub.quality; icon: "film"; }
+        }
+        Rectangle { height: 30 * Look.px; }
+        HorizontalLayout {
+            spacing: 0;
+            alignment: Look.rtl ? end : start;
+            height: 76 * Look.px;
+            padding-top: 4 * Look.px;
+            padding-bottom: 4 * Look.px;
+            for button[i] in VideoHub.buttons : HorizontalLayout {
+                padding-right: button.on && !Look.rtl ? 16 * Look.px : 0;
+                padding-left: button.on && Look.rtl ? 16 * Look.px : 0;
+                if button.on : Pill {
+                    text: button.label;
+                    icon: button.icon;
+                    primary: i == VideoHub.main;
+                    round: i != VideoHub.main && button.id != "start";
+                    focused: VideoHub.focus == i;
+                    dim: VideoHub.focus != VideoHub.main;
+                    accessible-label: "media-hub:" + button.id;
+                    accessible-value: button.label;
+                    clicked => { VideoHub.pick(i); }
+                    pointed => { VideoHub.focus = i; }
+                }
+            }
+        }
+        Rectangle { height: 30 * Look.px; }
+        // The fact cards, as the Game Hub's: three to a row; right to left mirrors each row.
+        facts := Rectangle {
+            property <length> gap: 14 * Look.px;
+            property <length> cell: (self.width - 2 * self.gap) / 3;
+            property <length> pitch: 92 * Look.px + self.gap;
+            height: Math.ceil(root.fact-count / 3) * self.pitch;
+            pure function at(index: int) -> length {
+                let x = Math.mod(index, 3) * (self.cell + self.gap);
+                Look.rtl ? self.width - x - self.cell : x
+            }
+            pure function line(index: int) -> length { Math.floor(index / 3) * self.pitch }
+            for fact[i] in root.facts : Rectangle {
+                x: facts.at(root.slot(i));
+                y: facts.line(root.slot(i));
+                width: facts.cell;
+                height: 92 * Look.px;
+                // A fact with no value isn't there at all, for the eye or a screen reader.
+                if fact.value != "" : Rectangle {
+                    accessible-role: text;
+                    accessible-label: "media-hub-fact";
+                    accessible-value: fact.value;
+                    Fact { key: fact.key; value: fact.value; }
+                }
+            }
+        }
+        if Vm.media-hub.caption != "" : VerticalLayout {
+            // The reading starts here.
+            init => { root.read-y = self.y; }
+            changed y => { root.read-y = self.y; }
+            padding-top: 30 * Look.px;
+            spacing: 16 * Look.px;
+            Text {
+                text: "ABOUT";
+                font-size: 18 * Look.px;
+                font-weight: 600;
+                letter-spacing: 2 * Look.px;
+                color: Look.text3;
+                horizontal-alignment: root.align;
+            }
+            Text {
+                width: root.col-w;
+                text: Vm.media-hub.caption;
+                font-size: 21 * Look.px;
+                font-family: Tokens.font-family;
+                color: Tokens.color-text-muted;
+                wrap: word-wrap;
+                horizontal-alignment: Vm.media-hub.caption-rtl ? right : left;
+                accessible-role: text;
+                accessible-label: "media-hub-caption";
+                accessible-value: self.text;
+            }
+        }
+    }
+}

@@ -7,7 +7,8 @@ export global Commands {
     // A screen id as its route's name: game-detail is GameDetail.
     pure function route(screen: string) -> string {
         screen == "home" ? "Home" : screen == "library" ? "Library" : screen == "catalog" ? "Catalog" : screen == "downloads" ? "Downloads"
-            : screen == "settings" ? "Settings" : screen == "emulators" ? "Emulators" : screen == "themes" ? "Themes" : screen
+            : screen == "settings" ? "Settings" : screen == "emulators" ? "Emulators" : screen == "themes" ? "Themes"
+            : screen == "media-catalog" ? "MediaCatalog" : screen == "media-library" ? "MediaLibrary" : screen
     }
     // A download's action as its command's name: stop-seeding is StopSeeding.
     pure function pascal(action: string) -> string {
@@ -22,6 +23,75 @@ export global Commands {
     // screen already on the stack goes back to it, as the player left it.
     public function navigate(screen: string) { Host.command("Navigate", Json.text(Commands.route(screen))); }
     public function back() { Host.command("Back", ""); }
+    // Media mode: the Media Catalog shows one source's videos (its id), or every source's ("").
+    public function video-filter(source: string) {
+        Host.command("Media", "{\"Filter\":" + Json.text-or-null(source) + "}");
+    }
+    // The Media Catalog shows more cards.
+    public function video-more() { Host.command("Media", "\"More\""); }
+    // Downloads a video of the Media Catalog into the player's videos folder.
+    public function video-download(plugin: string, video: string) {
+        Host.command("Media", "{\"Download\":{\"plugin\":" + Json.text(plugin) + ",\"video\":" + Json.text(video) + "}}");
+    }
+    // Plays a video of the Media Catalog in the window now, before it is downloaded: a stream.
+    public function video-stream(plugin: string, video: string) {
+        Host.command("Media", "{\"Stream\":{\"plugin\":" + Json.text(plugin) + ",\"video\":" + Json.text(video) + "}}");
+    }
+    // The Media Library: one group's page (its id); what it shows ("all", "favorites" or
+    // "groups", as `Vm.library-filter`); a card's favorite, title, group, art; a new group, with
+    // a video in it ("" for none); a group deleted, its videos kept; a video played.
+    public function open-media-group(id: string) { Host.command("Navigate", "{\"MediaGroup\":" + Json.text(id) + "}"); }
+    // The Media Hub of a Media Library video (its id), or of a Media Catalog video (its plugin
+    // and its id there).
+    public function open-library-video(id: string) {
+        Host.command("Navigate", "{\"MediaHub\":{\"Library\":" + Json.text(id) + "}}");
+    }
+    public function open-catalog-video(plugin: string, video: string) {
+        Host.command("Navigate", "{\"MediaHub\":{\"Catalog\":{\"plugin\":" + Json.text(plugin) + ",\"video\":" + Json.text(video) + "}}}");
+    }
+    public function video-show(shown: string) {
+        Host.command("Media", "{\"Show\":\"" + (shown == "favorites" ? "Favorites" : shown == "groups" ? "Groups"
+            : shown == "continue" ? "Continue" : "All") + "\"}");
+    }
+    // A Media page's ("Catalog" or "Library") search text, sort (as `video-sort` and
+    // `library-sort` name it) and quality (a chip's id, "" for every quality); and Media mode's
+    // last searches, kept apart from the games'.
+    public function media-search(page: string, text: string) {
+        Host.command("Media", "{\"Search\":{\"page\":" + Json.text(page) + ",\"text\":" + Json.text(text) + "}}");
+    }
+    public function media-sort(page: string, order: string) {
+        Host.command("Media", "{\"Sort\":{\"page\":" + Json.text(page) + ",\"sort\":" + Json.text(order) + "}}");
+    }
+    public function media-quality(page: string, quality: string) {
+        Host.command("Media", "{\"Quality\":{\"page\":" + Json.text(page) + ",\"quality\":" + Json.text-or-null(quality) + "}}");
+    }
+    public function media-remember-search(text: string) { Host.command("Media", "{\"RememberSearch\":" + Json.text(text) + "}"); }
+    public function media-forget-searches() { Host.command("Media", "\"ForgetSearches\""); }
+    public function video-favorite(item: string, on: bool) {
+        Host.command("Media", "{\"Favorite\":{\"item\":" + Json.text(item) + ",\"on\":" + Json.flag(on) + "}}");
+    }
+    public function video-set-title(item: string, title: string) {
+        Host.command("Media", "{\"SetTitle\":{\"item\":" + Json.text(item) + ",\"title\":" + Json.text(title) + "}}");
+    }
+    // Into the group `group`, or out of its group with "".
+    public function video-move(video: string, group: string) {
+        Host.command("Media", "{\"MoveToGroup\":{\"video\":" + Json.text(video) + ",\"group\":" + Json.text-or-null(group) + "}}");
+    }
+    public function video-new-group(title: string, video: string) {
+        Host.command("Media", "{\"NewGroup\":{\"title\":" + Json.text(title) + ",\"video\":" + Json.text-or-null(video) + "}}");
+    }
+    public function video-delete-group(id: string) { Host.command("Media", "{\"DeleteGroup\":" + Json.text(id) + "}"); }
+    public function video-delete(id: string) { Host.command("Media", "{\"DeleteVideo\":" + Json.text(id) + "}"); }
+    public function video-play(item: string) { Host.command("Media", "{\"Play\":" + Json.text(item) + "}"); }
+    public function video-play-from-start(item: string) { Host.command("Media", "{\"PlayFromStart\":" + Json.text(item) + "}"); }
+    // A video in the system's player: the app can't play it in the window.
+    public function video-open(item: string) { Host.command("Media", "{\"Open\":" + Json.text(item) + "}"); }
+    // The folder browser, to pick a picture for a card's cover or, with `background`, its background.
+    public function browse-art(item: string, background: bool) {
+        Host.command("Browse", "{\"Open\":{\"purpose\":{\"Art\":{\"item\":" + Json.text(item) + ",\"background\":" + Json.flag(background) + "}}}}");
+    }
+    // A picture chosen in the folder browser (a full path).
+    public function browse-choose(path: string) { Host.command("Browse", "{\"Choose\":" + Json.text(path) + "}"); }
     public function open-plugin(id: string) { Host.command("Navigate", "{\"Plugin\":" + Json.text(id) + "}"); }
     public function open-game-settings(key: string) {
         Host.command("Navigate", "{\"GameSettings\":" + Json.text(key) + "}");
@@ -85,6 +155,7 @@ export global Commands {
     public function pause-download(id: int) { Host.command("PauseDownload", "" + id); }
     public function resume-download(id: int) { Host.command("ResumeDownload", "" + id); }
     public function cancel-download(id: int) { Host.command("CancelDownload", "" + id); }
+    public function remove-download(id: int) { Host.command("RemoveDownload", "" + id); }
     public function download-release(key: string, release: string, folder: string) {
         Host.command("Torrent", "{\"Download\":{\"offer\":" + Json.text(key) + ",\"release\":" + Json.text(release)
             + ",\"folder\":" + Json.text(folder) + "}}");
@@ -147,6 +218,8 @@ export global Commands {
     public function show-hidden-folders(on: bool) { Host.command("Browse", "{\"ShowHidden\":" + Json.flag(on) + "}"); }
     public function browse-mount(drive: string) { Host.command("Browse", "{\"Mount\":" + Json.text(drive) + "}"); }
     public function use-folder() { Host.command("Browse", "\"Use\""); }
+    // A pick: makes the folder `name` in the folder shown, and opens it.
+    public function new-folder(name: string) { Host.command("Browse", "{\"NewFolder\":" + Json.text(name) + "}"); }
     // Only the entries whose name holds `text`; "" for all.
     public function filter-folders(text: string) { Host.command("Browse", "{\"Filter\":" + Json.text(text) + "}"); }
     public function restore-backup-file(path: string) { Host.command("Backup", "{\"RestoreFile\":" + Json.text(path) + "}"); }
@@ -176,6 +249,18 @@ export global Commands {
         Host.command("SetConfigField", "{\"plugin\":" + Json.text(plugin)
             + ",\"scope\":" + (scope == "" ? "{\"type\":\"emulator\"}" : scope)
             + ",\"key\":" + Json.text(key) + ",\"value\":" + Json.text(value) + "}");
+    }
+    // A list field's plugin, scope and key, and the text to add to its end.
+    public function add-setting-item(plugin: string, scope: string, key: string, value: string) {
+        Host.command("AddConfigItem", "{\"plugin\":" + Json.text(plugin)
+            + ",\"scope\":" + (scope == "" ? "{\"type\":\"emulator\"}" : scope)
+            + ",\"key\":" + Json.text(key) + ",\"value\":" + Json.text(value) + "}");
+    }
+    // A list field's plugin, scope and key, and the place of the item to take out.
+    public function remove-setting-item(plugin: string, scope: string, key: string, index: int) {
+        Host.command("RemoveConfigItem", "{\"plugin\":" + Json.text(plugin)
+            + ",\"scope\":" + (scope == "" ? "{\"type\":\"emulator\"}" : scope)
+            + ",\"key\":" + Json.text(key) + ",\"index\":" + index + "}");
     }
     public function set-theme-option(key: string, value: string) {
         Host.command("SetThemeOption", "{\"key\":" + Json.text(key) + ",\"value\":" + Json.text(value) + "}");
@@ -209,6 +294,8 @@ export global Commands {
     // A monitor's name, "" for the one the launcher is on.
     public function set-monitor(name: string) { Host.command("Pref", "[\"monitor\"," + Json.text(name) + "]"); }
     public function finish-welcome() { Host.command("Pref", "[\"welcomed\",true]"); }
+    // The on-screen keyboard's letters: "en" or "ar".
+    public function set-keyboard-language(language: string) { Host.command("Pref", "[\"keyboard_language\"," + Json.text(language) + "]"); }
     // Where the top bar's tray item `id` shows: always | needed | tray.
     public function set-tray(id: string, show: string) {
         Host.command("Tray", "{\"item\":" + Json.text(id) + ",\"show\":" + Json.text(show) + "}");

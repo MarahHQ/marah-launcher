@@ -1,0 +1,234 @@
+import { Vm, Host, Json } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Reveal } from "reveal.slint";
+import { Card } from "motion.slint";
+import { Pill } from "widgets.slint";
+import { TextField } from "keyboard.slint";
+
+// A plugin's popup over its page (`Vm.plugin-page.dialog`), such as Telegram's sign-in: a title,
+// a few lines, a QR code, a line to type and buttons. The keys are on the line (`focus` -1) or on
+// a button (0 and on). On the line, the keys type; Down goes to the buttons, Up back. Enter on
+// the line, or the keyboard's Done, is the first primary button. ○ (Esc) closes it.
+export global PluginDialog {
+    out property <bool> open: Vm.has-plugin-page && Vm.plugin-page.has-dialog;
+    in-out property <int> focus;
+    // What is typed in the line.
+    in-out property <string> text;
+    // Counts the asks for the line to take the focus.
+    in-out property <int> to-line;
+    // Counts the asks for the shell to take the focus back from the line.
+    in-out property <int> to-shell;
+
+    function run(action: string) {
+        Commands.run-action(Vm.plugin-page.plugin.id, action, "", "{\"text\":" + Json.text(root.text) + "}");
+    }
+    public function press(i: int) {
+        if (i >= 0 && i < Vm.plugin-page.dialog.buttons.length) {
+            Host.play-sound("select");
+            root.run(Vm.plugin-page.dialog.buttons[i].action);
+        }
+    }
+    public function press-main() { root.press(Vm.plugin-page.dialog.main); }
+    public function close() {
+        Host.play-sound("back");
+        root.run(Vm.plugin-page.dialog.close);
+        root.text = "";
+    }
+    // Where the keys start when the popup opens, or moves to its next step.
+    public function start() {
+        root.text = "";
+        if (Vm.plugin-page.dialog.input) {
+            root.focus = -1;
+            root.to-line += 1;
+        } else {
+            root.focus = 0;
+            root.to-shell += 1;
+        }
+    }
+    // Handles a key while the popup is up. On the line it lets the typing through.
+    public function key(text: string) -> bool {
+        let buttons = Vm.plugin-page.dialog.buttons.length;
+        if (text == Key.Escape) { root.close(); return true; }
+        if (root.focus < 0) {
+            if (text == Key.Return) { root.press-main(); return true; }
+            if (text == Key.DownArrow && buttons > 0) {
+                root.focus = 0;
+                root.to-shell += 1;
+                Host.play-sound("move");
+                return true;
+            }
+            return text == Key.UpArrow || text == Key.Tab || text == Key.Backtab;
+        }
+        if (text == Key.Backspace) { root.close(); return true; }
+        if (text == Key.Return || text == " ") { root.press(root.focus); return true; }
+        if (text == Key.UpArrow && Vm.plugin-page.dialog.input) {
+            root.focus = -1;
+            root.to-line += 1;
+            Host.play-sound("move");
+            return true;
+        }
+        // Left and right go along the buttons: right to left, the other way.
+        if (text == Key.LeftArrow || text == Key.RightArrow) {
+            let step = (text == Key.RightArrow) != Look.rtl ? 1 : -1;
+            let to = Math.max(0, Math.min(buttons - 1, root.focus + step));
+            if (to != root.focus) { root.focus = to; Host.play-sound("move"); }
+        }
+        true
+    }
+}
+
+// The popup itself, over a dark wash. Put it over the screens, the size of the window;
+// `Overlays` does. `ShellKeys` sends it its keys.
+export component PluginDialogSheet inherits Rectangle {
+    reveal := Reveal { }
+    background: reveal.in-view ? Tokens.color-overlay.with-alpha(0.8) : Tokens.color-overlay.with-alpha(0);
+    animate background { duration: Tokens.motion-normal; }
+    // A click on the wash closes it, as Back does.
+    TouchArea { clicked => { PluginDialog.close(); } }
+
+    // The popup moves to its next step: the keys start again there.
+    property <string> step: Vm.plugin-page.dialog.text + "|" + Vm.plugin-page.dialog.input-label;
+    changed step => { PluginDialog.start(); }
+    init => { PluginDialog.start(); }
+
+    property <int> qr-size: Vm.plugin-page.dialog.qr-size;
+    // Each square of the QR code, and its quiet edge of four squares.
+    property <length> square: Math.floor(300 * Look.px / (root.qr-size + 8) / 1px) * 1px;
+
+    card := Card {
+        width: Math.min(root.width - 80 * Look.px, 720 * Look.px);
+        height: box.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + (1 - reveal.move) * 30 * Look.px;
+        opacity: reveal.fade;
+        border-radius: 24 * Look.px;
+        top: Tokens.color-surface.mix(Tokens.color-accent, 0.9);
+        bottom: Tokens.color-surface;
+        edge: Tokens.color-tint.with-alpha(0.141);
+        drop-shadow-blur: 36 * Look.px;
+        drop-shadow-color: Tokens.color-shade.with-alpha(0.533);
+        accessible-role: groupbox;
+        accessible-label: "plugin-dialog";
+        accessible-value: Vm.plugin-page.dialog.label;
+        // A click on the card stays on it.
+        TouchArea { }
+
+        box := VerticalLayout {
+            padding: 40 * Look.px;
+            spacing: 18 * Look.px;
+            Text {
+                text: Vm.plugin-page.dialog.title;
+                font-size: 34 * Look.px;
+                font-weight: 600;
+                color: Tokens.color-text;
+                wrap: word-wrap;
+                horizontal-alignment: Look.rtl ? right : left;
+                accessible-role: text;
+                accessible-label: "plugin-dialog-title";
+                accessible-value: self.text;
+            }
+            if Vm.plugin-page.dialog.text != "" : Text {
+                text: Vm.plugin-page.dialog.text;
+                font-size: 20 * Look.px;
+                color: Tokens.color-text-muted;
+                wrap: word-wrap;
+                horizontal-alignment: Look.rtl ? right : left;
+                accessible-role: text;
+                accessible-label: "plugin-dialog-text";
+                accessible-value: self.text;
+            }
+            // The QR code: dark squares on white, whatever the theme, so a phone reads it.
+            if root.qr-size > 0 : HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: (root.qr-size + 8) * root.square;
+                    height: self.width;
+                    background: Colors.white;
+                    border-radius: 12 * Look.px;
+                    accessible-role: image;
+                    accessible-label: "plugin-dialog-qr";
+                    accessible-value: root.qr-size;
+                    for dark[i] in Vm.plugin-page.dialog.qr : Rectangle {
+                        x: (Math.mod(i, root.qr-size) + 4) * root.square;
+                        y: (Math.floor(i / root.qr-size) + 4) * root.square;
+                        width: root.square;
+                        height: root.square;
+                        background: dark ? Colors.black : Colors.white;
+                    }
+                }
+            }
+            if Vm.plugin-page.dialog.input : VerticalLayout {
+                spacing: 8 * Look.px;
+                Text {
+                    text: Vm.plugin-page.dialog.input-label;
+                    font-size: 18 * Look.px;
+                    color: Tokens.color-text-muted;
+                    horizontal-alignment: Look.rtl ? right : left;
+                }
+                Rectangle {
+                    height: 56 * Look.px;
+                    border-radius: 12 * Look.px;
+                    background: Tokens.color-shade.with-alpha(0.251);
+                    border-width: PluginDialog.focus < 0 ? 2px : 1px;
+                    border-color: PluginDialog.focus < 0 ? Tokens.color-tint : Look.line;
+                    if PluginDialog.text == "" : Text {
+                        x: 18 * Look.px;
+                        width: parent.width - 36 * Look.px;
+                        text: Vm.plugin-page.dialog.placeholder;
+                        font-size: 20 * Look.px;
+                        color: Look.text3;
+                        vertical-alignment: center;
+                        horizontal-alignment: Look.rtl ? right : left;
+                    }
+                    line := TextField {
+                        x: 18 * Look.px;
+                        width: parent.width - 36 * Look.px;
+                        height: parent.height;
+                        name: "plugin-dialog-input";
+                        title: Vm.plugin-page.dialog.input-label;
+                        password: Vm.plugin-page.dialog.secret;
+                        text <=> PluginDialog.text;
+                        font-size: 20 * Look.px;
+                        font-family: Tokens.font-family;
+                        text-color: Tokens.color-text;
+                        horizontal-alignment: Look.rtl ? right : left;
+                        accepted => { PluginDialog.press-main(); }
+                        // The keys come to the line when it shows, and when Up brings them back.
+                        property <int> to-line: PluginDialog.to-line;
+                        changed to-line => { self.focus(); }
+                        init => { if (PluginDialog.focus < 0) { self.focus(); } }
+                        // A click on the line puts the keys there.
+                        changed has-focus => { if (self.has-focus) { PluginDialog.focus = -1; } }
+                    }
+                }
+            }
+            if Vm.plugin-page.dialog.problem != "" : Text {
+                text: Vm.plugin-page.dialog.problem;
+                font-size: 18 * Look.px;
+                color: Tokens.color-danger;
+                wrap: word-wrap;
+                horizontal-alignment: Look.rtl ? right : left;
+                accessible-role: text;
+                accessible-label: "plugin-dialog-problem";
+                accessible-value: self.text;
+            }
+            if Vm.plugin-page.dialog.buttons.length > 0 : HorizontalLayout {
+                padding-top: 8 * Look.px;
+                spacing: 16 * Look.px;
+                alignment: Look.rtl ? end : start;
+                height: 76 * Look.px;
+                // Right to left, the first button is on the right.
+                for place[j] in Vm.plugin-page.dialog.buttons : Pill {
+                    property <int> at: Look.rtl ? Vm.plugin-page.dialog.buttons.length - 1 - j : j;
+                    text: Vm.plugin-page.dialog.buttons[self.at].label;
+                    primary: Vm.plugin-page.dialog.buttons[self.at].primary;
+                    focused: PluginDialog.focus == self.at;
+                    dim: PluginDialog.focus >= 0 && PluginDialog.focus != self.at;
+                    clicked => { PluginDialog.focus = self.at; PluginDialog.press(self.at); }
+                }
+            }
+        }
+    }
+}

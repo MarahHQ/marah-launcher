@@ -24,11 +24,11 @@ mod words;
 
 pub use bind::Viewport;
 pub use compile::{VFS_ROOT, sources};
-pub use host::{Requests, ThemeHost, TrailerRequest, TrailerStatus, UiRequest, vm_text};
+pub use host::{PlayerStatus, PlayerTrack, Requests, ThemeHost, TrailerRequest, UiRequest, VideoRequest, vm_text};
 pub use images::{Crop, ImageKey, ImageSize, MAX_HEIGHT, MAX_WIDTH, Prepared, StillWanted, prepare};
 pub use input::{PadAction, PadButton};
 pub use loader::sweep_thumbs;
 pub use shell::{
-    AppShell, IMAGES_GAP, Platform, RENDER_GAP, RequestQueue, ShellOptions, ShellTimings, TICK, TrailerPoll,
+    AppShell, IMAGES_GAP, Platform, PlayerPoll, RENDER_GAP, RequestQueue, ShellOptions, ShellTimings, TICK,
 };
 pub use themes::{InstalledTheme, ResolvedTheme, ThemeSet};

@@ -1,0 +1,181 @@
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Icon } from "icon.slint";
+import { Reveal } from "reveal.slint";
+
+// The list a grid's bar opens under one of its buttons, the same for the games (the sorts, the
+// genres) and the videos (the sorts, the qualities): a dark panel with a title, then its
+// options. The page puts its own `ListOption`s in it:
+//
+//     if Nav.sort-open : PickList {
+//         title: "SORT BY"; focused: Nav.sort-focus;
+//         bar-x: bar.x; bar-width: bar.width; top: bar.y + bar.height; from: search.width + 16 * Look.px;
+//         closed => { Nav.sort-open = false; }
+//         moved(step) => { Nav.sort-focus = Math.clamp(Nav.sort-focus + step, 0, Nav.list-length - 1); }
+//         for id[i] in Games.sorts : ListOption { ... }
+//     }
+
+// One choice in a list: lit under the keys, with a check on the one in use and, when it has
+// one, a count (a genre's games, a quality's videos). The count and the check have columns of
+// their own, so they line up from row to row: the caption takes the rest of the width.
+export component ListOption inherits Rectangle {
+    in property <string> caption;
+    in property <int> count: -1;
+    in property <bool> focused;
+    in property <bool> current;
+    // For tests and screen readers: the option, its value, and the check on the one in use.
+    in property <string> label;
+    in property <string> value;
+    in property <string> current-label;
+    // The theme's colors under the keys: the fill, the caption, the count and the check.
+    in property <brush> lit-fill: Tokens.color-tint.with-alpha(0.18);
+    in property <brush> lit-text: Tokens.color-text;
+    in property <brush> lit-count: Tokens.color-tint.with-alpha(0.702);
+    in property <brush> lit-check: Tokens.color-success;
+    callback picked();
+    height: 50 * Look.px;
+    border-radius: 10 * Look.px;
+    background: root.focused ? root.lit-fill : ta.has-hover ? Look.fill : transparent;
+    animate background { duration: Look.timed(Tokens.motion-fast); }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.value;
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.picked(); }
+    HorizontalLayout {
+        padding-left: 14 * Look.px;
+        padding-right: 14 * Look.px;
+        spacing: 10 * Look.px;
+        if Look.rtl : Rectangle {
+            width: 20 * Look.px;
+            if root.current : Icon {
+                width: parent.width;
+                height: parent.width;
+                y: (parent.height - self.height) / 2;
+                name: "check";
+                color: root.focused ? root.lit-check : Tokens.color-success;
+                accessible-role: text;
+                accessible-label: root.current-label;
+                accessible-value: root.value;
+            }
+        }
+        if Look.rtl && root.count >= 0 : Text {
+            width: 44 * Look.px;
+            text: root.count;
+            font-size: 16 * Look.px;
+            color: root.focused ? root.lit-count : Look.text3;
+            horizontal-alignment: left;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.caption;
+            font-size: 19 * Look.px;
+            color: root.focused ? root.lit-text : Tokens.color-text-muted;
+            horizontal-alignment: Look.rtl ? right : left;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !Look.rtl && root.count >= 0 : Text {
+            width: 44 * Look.px;
+            text: root.count;
+            font-size: 16 * Look.px;
+            color: root.focused ? root.lit-count : Look.text3;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if !Look.rtl : Rectangle {
+            width: 20 * Look.px;
+            if root.current : Icon {
+                width: parent.width;
+                height: parent.width;
+                y: (parent.height - self.height) / 2;
+                name: "check";
+                color: root.focused ? root.lit-check : Tokens.color-success;
+                accessible-role: text;
+                accessible-label: root.current-label;
+                accessible-value: root.value;
+            }
+        }
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.picked(); } }
+}
+
+// The panel of a list: dark, with a soft shadow.
+export component ListPanel inherits Rectangle {
+    border-radius: 18 * Look.px;
+    background: Tokens.color-surface.with-alpha(0.988);
+    border-width: 1px;
+    border-color: Tokens.color-tint.with-alpha(0.157);
+    drop-shadow-blur: 36 * Look.px;
+    drop-shadow-color: Tokens.color-shade.with-alpha(0.533);
+}
+
+// The list under the bar's button that opened it, on the same side as the button's start, over
+// the whole page: a click outside the list closes it. It drops in after its first frame. A long
+// list stops short of the window's foot and scrolls to keep the focused option in view; the
+// mouse wheel moves the keys along it.
+export component PickList inherits Rectangle {
+    // The list's title, over its options: "SORT BY".
+    in property <string> title;
+    // The option the keys are on.
+    in property <int> focused;
+    // The bar's place in the page, and where the button starts from the bar's start side.
+    in property <length> bar-x;
+    in property <length> bar-width;
+    in property <length> from;
+    // Where the list starts, down the page: under the bar.
+    in property <length> top;
+    // The room the list keeps from the page's sides.
+    in property <length> side: 96 * Look.px;
+    // A click outside the list.
+    callback closed();
+    // The mouse wheel: the keys move `step` options, down for 1.
+    callback moved(int);
+    TouchArea { clicked => { root.closed(); } }
+    drop-in := Reveal {
+        move-time: Look.emphasis-time;
+        move-easing: Look.fade-easing;
+        fade-time: Look.emphasis-time;
+    }
+    panel := ListPanel {
+        x: Look.rtl ? Math.max(root.bar-x + root.bar-width - root.from - self.width, root.side)
+            : Math.min(root.bar-x + root.from, root.width - self.width - root.side);
+        y: root.top + (1 - drop-in.move) * 10 * Look.px;
+        width: 360 * Look.px;
+        height: Math.min(list.preferred-height, root.height - self.y - 40 * Look.px);
+        opacity: drop-in.fade;
+        clip: true;
+        // Clicks on the list don't close it.
+        TouchArea {
+            scroll-event(event) => {
+                let delta = event.delta-y / 1px;
+                if (Math.abs(delta) < 1) { return reject; }
+                root.moved(delta > 0 ? -1 : 1);
+                accept
+            }
+        }
+        // The focused option stays in view.
+        property <length> option-pitch: 54 * Look.px;
+        property <length> head: 54 * Look.px;
+        property <length> scroll: Math.max(0, Math.min(list.preferred-height - self.height,
+            self.head + (root.focused + 1) * self.option-pitch - self.height + 12 * Look.px));
+        list := VerticalLayout {
+            y: -panel.scroll;
+            height: self.preferred-height;
+            animate y { duration: Look.timed(Tokens.motion-fast); easing: ease-out-quad; }
+            padding: 12 * Look.px;
+            spacing: 4 * Look.px;
+            Text {
+                text: root.title;
+                height: 30 * Look.px;
+                font-size: 13 * Look.px;
+                font-weight: 600;
+                color: Look.text3;
+                horizontal-alignment: Look.rtl ? right : left;
+                vertical-alignment: center;
+            }
+            @children
+        }
+    }
+}

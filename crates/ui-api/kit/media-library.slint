@@ -1,0 +1,652 @@
+import { Vm, Host, LibraryCard } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Icon } from "icon.slint";
+import { Reveal } from "reveal.slint";
+import { Pop } from "pop.slint";
+import { MenuRow } from "game-menu.slint";
+import { Prefs, Editor } from "settings-rows.slint";
+import { SourceChip, PosterCard } from "media-catalog.slint";
+import { Player } from "video-player.slint";
+import { Finder } from "media-find.slint";
+import { Origin } from "origin.slint";
+import { GridScroll, GridCell, GridEmpty } from "grid.slint";
+import { ChipRow } from "grid-bar.slint";
+
+// The Media Library, the same in every theme: the videos saved in the player's videos folder,
+// with the groups first. A group opens to a page of its own, and Back comes back. The keys move
+// in zones, top to bottom: `top`, `chips` (`Vm.library-shows`: All, Continue watching,
+// Favorites, Groups; none in a group), then the search and sort's `bar` and the `qualities`
+// when the theme draws them (`Finder`), and `grid`. In `top` the theme's top bar has them: the
+// page takes only Down (`from-top`). On a card, ✕ (Enter) opens a video's Media Hub or a
+// group's page, and Options (Menu) opens the card's menu (`LibMenu`).
+export global Lib {
+    // top | chips | bar | qualities | grid
+    in-out property <string> zone: "grid";
+    // On the chips: the place of a chip in `Vm.library-shows`.
+    in-out property <int> chip;
+    // On the grid: the card's place in `Vm.library-cards`.
+    in-out property <int> card;
+    // How many cards a row of the grid holds: the page sets it from its width.
+    in-out property <int> columns: 4;
+    // Where the grid was left (its `viewport-y`): back from a Media Hub, it shows the same place.
+    in-out property <length> scroll;
+    // Goes up by one when the page puts back a place the grid must move to (`GridScroll.moves`).
+    out property <int> moves;
+    // The Library's own place while a group's page shows: back from the group, it shows again.
+    property <length> top-scroll;
+    property <int> top-card;
+    // The group the page showed at the last reset; "" for the Library's top.
+    property <string> group-shown;
+    out property <bool> in-group: Vm.library-group-id != "";
+    out property <int> chips: root.in-group ? 0 : Vm.library-shows.length;
+    out property <int> cards: Vm.library-cards.length;
+    // The chip of what the Library shows. Continue watching is the second chip while it shows.
+    property <bool> continues: Vm.library-shows.length > 3;
+    out property <int> current-chip: Vm.library-filter == "continue" ? 1
+        : Vm.library-filter == "favorites" ? (root.continues ? 2 : 1)
+        : Vm.library-filter == "groups" ? (root.continues ? 3 : 2) : 0;
+    // What the page says when it shows no card.
+    out property <string> empty: !Vm.library-loaded ? "Reading your videos…"
+        : Vm.library-query != "" ? "No video matches \"" + Vm.library-query + "\""
+        : Finder.current-quality() > 0 && !Finder.catalog ? "No video of this quality here"
+        : root.in-group ? "This group is empty. Add a video to it from its menu."
+        : Vm.library-filter == "continue" ? "Nothing to continue. A video you stop part way shows here."
+        : Vm.library-filter == "favorites" ? "No favorites yet. Open a video's menu to add it."
+        : Vm.library-filter == "groups" ? "No groups yet. Open a video's menu and choose Add to group."
+        : "No videos yet. Download one from the Media Catalog, or put video files in your videos folder.";
+
+    // A new visit, or another group: the grid's first card, or the zone under the top bar with
+    // no card. Into a group, the Library keeps its place; back from the group, it shows it again.
+    public function reset() {
+        let here = Vm.screen == "media-library";
+        let group = Vm.library-group-id;
+        let into-group = here && group != "" && root.group-shown == "";
+        let out-of-group = here && group == "" && root.group-shown != "";
+        if (into-group) {
+            root.top-scroll = root.scroll;
+            root.top-card = root.card;
+        }
+        root.zone = root.cards > 0 ? "grid" : Finder.below("top", root.chips > 0, false);
+        root.card = 0;
+        root.chip = root.current-chip;
+        // A new visit of the page starts at its top; back from a Media Hub, the grid shows the
+        // place it was left at.
+        if (here && Vm.nav-direction != "back") { root.scroll = 0; }
+        if (out-of-group && Vm.nav-direction == "back") {
+            root.scroll = root.top-scroll;
+            root.card = Math.min(root.top-card, Math.max(0, root.cards - 1));
+        }
+        if (here && group != root.group-shown) { root.moves += 1; }
+        if (here) { root.group-shown = group; }
+    }
+
+    // Down from the theme's top bar: the keys come back to the chips, or in a group to the bar
+    // or the grid.
+    public function from-top() {
+        root.go(Finder.below("top", root.chips > 0, root.cards > 0));
+    }
+
+    // The keys move to the zone `zone`: on the chips, to the one in use; on the grid from
+    // above, to its first card.
+    public function go(zone: string) {
+        if (zone == root.zone) { return; }
+        if (zone == "chips") { root.chip = root.current-chip; }
+        if (zone == "qualities") { Finder.quality = Finder.current-quality(); }
+        if (zone == "grid") { root.card = 0; }
+        root.zone = zone;
+        Host.play-sound("move");
+    }
+
+    // The search box takes the keys, with `letter` typed first ("" for none).
+    public function start-search(letter: string) {
+        root.zone = "bar";
+        Finder.start(letter);
+    }
+
+    public function activate-chip(index: int) {
+        if (index < 0 || index >= Vm.library-shows.length) { return; }
+        Host.play-sound("select");
+        Commands.video-show(Vm.library-shows[index].id);
+        root.card = 0;
+    }
+
+    // The card at `index`: a group opens its page, a video its Media Hub.
+    public function activate-card(index: int) {
+        if (index < 0 || index >= root.cards) { return; }
+        Host.play-sound("select");
+        if (Vm.library-cards[index].kind == "group") {
+            // A group's page has no cover to grow.
+            Origin.from = "";
+            Commands.open-media-group(Vm.library-cards[index].id);
+        } else {
+            // The Hub's cover grows from the card: a click has put its place already, the keys
+            // take the place the grid keeps for the card they are on.
+            if (Origin.from == "") { Origin.from-grid(); }
+            Commands.open-library-video(Vm.library-cards[index].id);
+        }
+    }
+
+    // The keys on the Media Library. Returns whether it used the key: Back is the shell's.
+    public function key(text: string) -> bool {
+        let forward = Look.rtl ? Key.LeftArrow : Key.RightArrow;
+        let backward = Look.rtl ? Key.RightArrow : Key.LeftArrow;
+        // A list under the bar takes every key while it is open.
+        if (Finder.list-open && root.zone != "top") { return Finder.list-key(text); }
+        if (text == Key.Menu) {
+            if (root.zone == "grid" && root.card < root.cards) { LibMenu.show(Vm.library-cards[root.card]); }
+            return true;
+        }
+        if (root.zone == "top") {
+            if (text == Key.DownArrow) { root.from-top(); return true; }
+            return false;
+        }
+        let chips = root.chips > 0;
+        if (text == Key.UpArrow && root.zone != "grid") { root.go(Finder.above(root.zone, chips)); return true; }
+        if (text == Key.DownArrow && root.zone != "grid") { root.go(Finder.below(root.zone, chips, root.cards > 0)); return true; }
+        if (root.zone == "chips") {
+            if (text == forward || text == backward) {
+                let next = root.chip + (text == forward ? 1 : -1);
+                if (next >= 0 && next < root.chips) { root.chip = next; Host.play-sound("move"); }
+                return true;
+            }
+            if (text == Key.Return || text == " ") { root.activate-chip(root.chip); return true; }
+            return false;
+        }
+        if (root.zone == "bar" || root.zone == "qualities") { return Finder.row-key(root.zone, text); }
+        // The grid.
+        if (text == forward || text == backward) {
+            let next = root.card + (text == forward ? 1 : -1);
+            if (next >= 0 && next < root.cards) { root.card = next; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.UpArrow) {
+            if (root.card < root.columns) {
+                root.go(Finder.above("grid", chips));
+            } else {
+                root.card -= root.columns;
+                Host.play-sound("move");
+            }
+            return true;
+        }
+        if (text == Key.DownArrow) {
+            let next = root.card + root.columns;
+            if (next < root.cards) {
+                root.card = next;
+                Host.play-sound("move");
+            } else if (root.card / root.columns < (root.cards - 1) / root.columns) {
+                root.card = root.cards - 1;
+                Host.play-sound("move");
+            }
+            return true;
+        }
+        // L2 and R2, Page Up and Page Down: three rows at a time, as in the games' grid.
+        if (text == Key.PageUp || text == Key.PageDown) {
+            let step = root.columns * 3 * (text == Key.PageDown ? 1 : -1);
+            let next = Math.clamp(root.card + step, 0, Math.max(0, root.cards - 1));
+            if (next != root.card) { root.card = next; Host.play-sound("move"); }
+            return true;
+        }
+        if (text == Key.Return || text == " ") { root.activate-card(root.card); return true; }
+        // Typing a letter or a digit searches.
+        if (Finder.shown && Finder.is-letter(text)) { root.start-search(text); return true; }
+        return false;
+    }
+}
+
+// A card's menu on the Media Library: play or open it (a video stopped part way: resume it, or
+// play it from the start), mark it a favorite, put a video into a
+// group or take it out, edit the card (its title, cover and background), and delete a group or
+// a video.
+// It shows one list at a time (`mode`): "actions"; "groups", where "Add to group" moves the
+// video; "new-group", the title of a new group; "edit", the card's title and art; "title",
+// the title typed; and "delete", which asks first. Up and down move, Enter picks, Escape goes
+// back a list, and from the first list closes.
+export global LibMenu {
+    in-out property <bool> open;
+    in-out property <string> mode: "actions";
+    in-out property <int> focus;
+    // The card the menu is for.
+    in-out property <LibraryCard> item;
+    out property <bool> group: root.item.kind == "group";
+    out property <[{ id: string, label: string, icon: string, on: bool }]> actions: [
+        { id: "open", label: root.group ? "Open" : root.item.resume != "" ? "Resume from " + root.item.resume : "Play", icon: root.group ? "folder" : "play", on: true },
+        { id: "start", label: "Play from the start", icon: "refresh", on: !root.group && root.item.resume != "" },
+        { id: "favorite", label: root.item.favorite ? "Remove from Favorites" : "Add to Favorites", icon: "star", on: true },
+        { id: "add", label: root.item.group != "" ? "Move to another group" : "Add to group", icon: "plus", on: !root.group },
+        { id: "remove", label: "Remove from group", icon: "chevl", on: root.item.group != "" },
+        { id: "edit", label: "Edit card", icon: "sliders", on: true },
+        { id: "delete", label: root.group ? "Delete group" : "Delete video", icon: "close", on: true },
+    ];
+    // The groups a video can move to: every one but its own (`shown`), then New group.
+    out property <int> groups: Vm.library-groups.length;
+    out property <[string]> edits: ["title", "cover", "background"];
+
+    public function show(card: LibraryCard) {
+        root.item = card;
+        root.mode = "actions";
+        root.focus = 0;
+        root.open = true;
+        Host.play-sound("select");
+    }
+    // A video stopped part way, opened: resume it, or start it from the beginning. The mode
+    // `resume`, its focus on Resume.
+    public function ask-resume(card: LibraryCard) {
+        root.item = card;
+        root.mode = "resume";
+        root.focus = 0;
+        root.open = true;
+    }
+    public function close() {
+        if (Prefs.editing) { Prefs.editing = false; }
+        root.open = false;
+        root.mode = "actions";
+    }
+    // The rows of the list shown.
+    pure function rows() -> int {
+        root.mode == "actions" ? root.actions.length
+            : root.mode == "groups" ? root.groups + 1
+            : root.mode == "edit" ? 3
+            : root.mode == "delete" || root.mode == "resume" ? 2 : 0
+    }
+    // Whether the row `i` of the list shown is there to pick.
+    public pure function shown(i: int) -> bool {
+        root.mode == "actions" ? root.actions[i].on
+            : root.mode == "groups" ? i >= root.groups || Vm.library-groups[i].id != root.item.group
+            : true
+    }
+    function step(delta: int) {
+        let a = Math.clamp(root.focus + delta, 0, root.rows() - 1);
+        let b = Math.clamp(a + delta, 0, root.rows() - 1);
+        let c = Math.clamp(b + delta, 0, root.rows() - 1);
+        root.focus = root.shown(a) ? a : root.shown(b) ? b : root.shown(c) ? c : root.focus;
+    }
+    function to(mode: string, focus: int) {
+        root.mode = mode;
+        root.focus = focus;
+        if (!root.shown(root.focus)) { root.step(1); }
+    }
+    // A title typed: for a new group, or the card's.
+    public function typed(text: string) {
+        if (text != "") {
+            if (root.mode == "new-group") { Commands.video-new-group(text, root.item.id); }
+            if (root.mode == "title") { Commands.video-set-title(root.item.id, text); }
+        }
+        root.close();
+    }
+    public function pick(i: int) {
+        Host.play-sound("select");
+        if (root.mode == "actions") {
+            let id = root.actions[i].id;
+            if (id == "open") {
+                root.close();
+                if (root.group) { Commands.open-media-group(root.item.id); } else { Player.play(root.item.id, false); }
+            }
+            if (id == "start") { root.close(); Player.play(root.item.id, true); }
+            if (id == "favorite") { Commands.video-favorite(root.item.id, !root.item.favorite); root.close(); }
+            if (id == "add") { root.to("groups", 0); }
+            if (id == "remove") { Commands.video-move(root.item.id, ""); root.close(); }
+            if (id == "edit") { root.to("edit", 0); }
+            if (id == "delete") { root.to("delete", 1); }
+        } else if (root.mode == "groups") {
+            if (i < root.groups) {
+                Commands.video-move(root.item.id, Vm.library-groups[i].id);
+                root.close();
+            } else {
+                Prefs.edit-text = "";
+                Prefs.editing = true;
+                root.mode = "new-group";
+            }
+        } else if (root.mode == "edit") {
+            if (i == 0) {
+                Prefs.edit-text = root.item.title;
+                Prefs.editing = true;
+                root.mode = "title";
+            } else {
+                Commands.browse-art(root.item.id, i == 2);
+                root.close();
+            }
+        } else if (root.mode == "delete") {
+            if (i == 0 && root.group) { Commands.video-delete-group(root.item.id); }
+            if (i == 0 && !root.group) { Commands.video-delete(root.item.id); }
+            root.close();
+        } else if (root.mode == "resume") {
+            root.close();
+            Player.play(root.item.id, i == 1);
+        }
+    }
+    // The row of the action `id` in `actions`. Slint has no loop in a function: a new action
+    // past the seventh needs a line here.
+    pure function row-of(id: string) -> int {
+        root.actions[0].id == id ? 0 : root.actions[1].id == id ? 1 : root.actions[2].id == id ? 2
+            : root.actions[3].id == id ? 3 : root.actions[4].id == id ? 4 : root.actions[5].id == id ? 5
+            : root.actions[6].id == id ? 6 : 0
+    }
+    // Back a list: from a list a pick opened, the one it came from, on the action that opened it.
+    function back() {
+        Host.play-sound("back");
+        if (root.mode == "new-group") { Prefs.editing = false; root.to("groups", root.groups); }
+        else if (root.mode == "title") { Prefs.editing = false; root.to("edit", 0); }
+        else if (root.mode == "groups") { root.to("actions", root.row-of("add")); }
+        else if (root.mode == "edit") { root.to("actions", root.row-of("edit")); }
+        else if (root.mode == "delete") { root.to("actions", root.row-of("delete")); }
+        else { root.close(); }
+    }
+    public function key(text: string) {
+        if (text == Key.Escape || (text == Key.Backspace && !Prefs.editing) || text == Key.Menu) { root.back(); return; }
+        if (Prefs.editing) { return; }
+        if (text == Key.UpArrow || text == Key.DownArrow) {
+            root.step(text == Key.DownArrow ? 1 : -1);
+            Host.play-sound("move");
+        } else if (text == Key.Return || text == " ") {
+            root.pick(root.focus);
+        }
+    }
+}
+
+// The card's menu, as a card over the page.
+export component LibraryMenuSheet inherits Pop {
+    card-width: 560 * Look.px;
+    dismissed => { LibMenu.close(); }
+    property <TextHorizontalAlignment> align: Look.rtl ? right : left;
+    VerticalLayout {
+        padding: 18 * Look.px;
+        padding-bottom: 12 * Look.px;
+        spacing: 0;
+        Text {
+            text: LibMenu.mode == "delete" ? (LibMenu.group ? "Delete the group " : "Delete ") + Look.part(LibMenu.item.title) + "?"
+                : LibMenu.mode == "groups" || LibMenu.mode == "new-group" ? "Add " + Look.part(LibMenu.item.title) + " to a group"
+                : LibMenu.mode == "edit" || LibMenu.mode == "title" ? "Edit card" : LibMenu.item.title;
+            font-size: LibMenu.mode == "delete" ? 26 * Look.px : 20 * Look.px;
+            font-weight: LibMenu.mode == "delete" ? 700 : 600;
+            color: LibMenu.mode == "delete" ? Tokens.color-text : Tokens.color-text-muted;
+            wrap: word-wrap;
+            overflow: elide;
+            horizontal-alignment: root.align;
+            accessible-role: text;
+            accessible-label: "library-menu-title";
+            accessible-value: self.text;
+        }
+        Rectangle { height: 14 * Look.px; }
+        if LibMenu.mode == "delete" : Text {
+            text: LibMenu.group ? "Its videos move out to the Media Library. No video is deleted."
+                : "Its file is deleted from your videos folder, with its card and pictures. This can't be undone.";
+            font-size: 18 * Look.px;
+            color: Tokens.color-text-muted;
+            wrap: word-wrap;
+            horizontal-alignment: root.align;
+        }
+        if LibMenu.mode == "delete" : Rectangle { height: 14 * Look.px; }
+        if LibMenu.mode == "resume" : VerticalLayout {
+            MenuRow {
+                label: "Resume from " + LibMenu.item.resume;
+                icon: "play";
+                focused: LibMenu.focus == 0;
+                name: "library-resume:continue";
+                picked => { LibMenu.focus = 0; LibMenu.pick(0); }
+            }
+            MenuRow {
+                label: "Start from the beginning";
+                icon: "refresh";
+                focused: LibMenu.focus == 1;
+                name: "library-resume:start";
+                picked => { LibMenu.focus = 1; LibMenu.pick(1); }
+            }
+        }
+        if LibMenu.mode == "actions" : VerticalLayout {
+            for action[i] in LibMenu.actions : MenuRow {
+                on: action.on;
+                label: action.label;
+                icon: action.icon;
+                danger: action.id == "delete";
+                focused: LibMenu.focus == i;
+                name: "library-menu:" + action.id;
+                picked => { LibMenu.focus = i; LibMenu.pick(i); }
+            }
+        }
+        if LibMenu.mode == "groups" : VerticalLayout {
+            for group[i] in Vm.library-groups : MenuRow {
+                on: LibMenu.shown(i);
+                label: group.title;
+                icon: "folder";
+                focused: LibMenu.focus == i;
+                name: "library-group";
+                picked => { LibMenu.focus = i; LibMenu.pick(i); }
+            }
+            MenuRow {
+                label: "New group";
+                icon: "plus";
+                focused: LibMenu.focus == LibMenu.groups;
+                name: "library-new-group";
+                picked => { LibMenu.focus = LibMenu.groups; LibMenu.pick(LibMenu.groups); }
+            }
+        }
+        if LibMenu.mode == "new-group" || LibMenu.mode == "title" : VerticalLayout {
+            spacing: 10 * Look.px;
+            Text {
+                text: LibMenu.mode == "title" ? "Title" : "The new group's title";
+                font-size: 17 * Look.px;
+                color: Tokens.color-text-muted;
+                horizontal-alignment: root.align;
+            }
+            Editor {
+                title: LibMenu.mode == "title" ? "Title" : "Group title";
+                done(text) => { LibMenu.typed(text); }
+            }
+            Rectangle { height: 8 * Look.px; }
+        }
+        if LibMenu.mode == "edit" : VerticalLayout {
+            spacing: 0;
+            for edit[i] in LibMenu.edits : MenuRow {
+                label: i == 0 ? "Title: " + Look.part(LibMenu.item.title) : i == 1 ? "Choose a cover" : "Choose a background";
+                icon: i == 0 ? "tag" : i == 1 ? "card" : "palette";
+                focused: LibMenu.focus == i;
+                name: "library-edit:" + edit;
+                picked => { LibMenu.focus = i; LibMenu.pick(i); }
+            }
+            // The art the card has now.
+            HorizontalLayout {
+                padding-top: 8 * Look.px;
+                spacing: 12 * Look.px;
+                alignment: Look.rtl ? end : start;
+                for picture[i] in [LibMenu.item.cover, LibMenu.item.background] : Rectangle {
+                    width: 200 * Look.px;
+                    height: 112 * Look.px;
+                    border-radius: 10 * Look.px;
+                    clip: true;
+                    background: Tokens.color-shade.with-alpha(0.4);
+                    if picture.width == 0 : Text {
+                        text: i == 0 ? "No cover" : "No background";
+                        font-size: 15 * Look.px;
+                        color: Look.text3;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Image { width: parent.width; height: parent.height; source: picture; image-fit: cover; }
+                }
+            }
+            Rectangle { height: 8 * Look.px; }
+        }
+        if LibMenu.mode == "delete" : VerticalLayout {
+            for choice in [0, 1] : MenuRow {
+                label: choice == 0 ? (LibMenu.group ? "Delete group" : "Delete video") : "Not now";
+                icon: choice == 0 ? "close" : "chevl";
+                boxed: true;
+                danger: choice == 0;
+                focused: LibMenu.focus == choice;
+                name: "library-delete-choice";
+                picked => { LibMenu.focus = choice; LibMenu.pick(choice); }
+            }
+        }
+    }
+}
+
+// One card of the Library: a video, or a group drawn as a stack of cards with its count.
+export component LibraryTile inherits PosterCard {
+    in property <LibraryCard> item;
+    property <bool> group: root.item.kind == "group";
+    cover: root.item.cover;
+    title: root.item.title;
+    title-rtl: root.item.title-rtl;
+    detail: root.item.resume != "" ? "Resume from " + root.item.resume : root.item.detail;
+    detail-lit: root.item.resume != "";
+    detail-label: root.item.resume != "" ? "library-card-resume" : "";
+    detail-value: root.item.resume != "" ? root.item.resume : root.item.detail;
+    corner: root.group ? (root.item.count == 1 ? "1 video" : root.item.count + " videos") : root.item.length;
+    facts: root.item.quality + (root.item.quality != "" && root.item.size != "" ? " · " : "") + root.item.size;
+    facts-short: root.item.quality != "" ? root.item.quality : root.item.size;
+    favorite: root.item.favorite;
+    progress: root.item.progress;
+    progress-label: "library-card-progress";
+    progress-value: root.item.resume;
+    stack: root.group;
+    // A video's Play, or Resume from where the player stopped: the Hub's first action. A group
+    // opens on a click.
+    action: root.group ? "" : root.item.resume != "" ? "Resume" : "Play";
+    action-icon: "play";
+    action-label: "library-card-play";
+    act => {
+        Host.play-sound("select");
+        Player.play(root.item.id, false);
+    }
+    accessible-role: button;
+    accessible-label: root.group ? "library-group-card" : "library-video-card";
+    accessible-value: root.item.title;
+    accessible-description: (root.item.favorite ? "Favorite" : "") + (root.group ? (root.item.favorite ? " · " : "") + root.item.count + (root.item.count == 1 ? " video" : " videos") : "");
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.clicked(); }
+}
+
+// The Media Library: the videos saved in the player's videos folder, and one group's page.
+export component MediaLibraryPage inherits Rectangle {
+    // False while it goes: Back, or another screen opened.
+    in property <bool> open: true;
+    // The height of the theme's top bar over the page: the title starts under it.
+    in property <length> top-room;
+    reveal := Reveal { open: root.open; }
+    // No background of its own: the theme's backdrop, with the focused video's art, shows.
+    property <TextHorizontalAlignment> align: Look.rtl ? right : left;
+    property <length> side: 90 * Look.px;
+    property <length> gap: 22 * Look.px;
+    // The cards are the size of the Library's game cards, as many to a row as fit.
+    property <length> card-width: 190 * Look.px;
+    property <length> card-height: root.card-width * 1.5 + 96 * Look.px;
+    // Room around the cards for the focused one's ring, its larger size and a group's stack.
+    property <length> inset: 14 * Look.px;
+    property <int> columns: Math.max(1, Math.floor((root.width - 2 * root.side + root.gap) / (root.card-width + root.gap)));
+    init => { Lib.columns = root.columns; }
+    changed columns => { Lib.columns = root.columns; }
+    // Another group, or back to the top: the keys start afresh.
+    property <string> group: Vm.library-group-id;
+    changed group => { Lib.reset(); }
+
+    head := VerticalLayout {
+        x: root.side;
+        y: Math.max(40 * Look.px, root.top-room);
+        width: root.width - 2 * root.side;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 18 * Look.px;
+        opacity: reveal.fade;
+        HorizontalLayout {
+            spacing: 16 * Look.px;
+            Text {
+                text: Lib.in-group ? Vm.library-group : "Media Library";
+                horizontal-stretch: 0;
+                font-size: 40 * Look.tpx;
+                font-weight: 600;
+                font-family: Tokens.font-family;
+                color: Tokens.color-text;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+                overflow: elide;
+                accessible-role: text;
+                accessible-label: "library-title";
+                accessible-value: self.text;
+            }
+            Text {
+                text: !Lib.in-group ? "" : Lib.cards == 1 ? "1 video" : Lib.cards + " videos";
+                horizontal-stretch: 1;
+                font-size: 19 * Look.tpx;
+                font-family: Tokens.font-family;
+                color: Tokens.color-text-muted;
+                horizontal-alignment: root.align;
+                vertical-alignment: bottom;
+            }
+        }
+        // What the Library shows: a row that scrolls to keep the focused chip in view. Right to
+        // left, the first chip is on the right.
+        if !Lib.in-group : chip-row := ChipRow {
+            height: 44 * Look.px;
+            label: "library-chips";
+            for j in Vm.library-shows.length : SourceChip {
+                property <int> i: Look.rtl ? Vm.library-shows.length - 1 - j : j;
+                text: Vm.library-shows[self.i].label;
+                label: "library-chip:" + Vm.library-shows[self.i].id;
+                lit: Vm.library-shows[self.i].on;
+                focused: Lib.zone == "chips" && Lib.chip == self.i;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = self.i; Lib.activate-chip(self.i); }
+            }
+        }
+    }
+
+    // The grid, as a theme's (`GridScroll`, `GridCell`): it starts where it was left, moves by
+    // whole rows to keep the focused card in view, and builds only the cards near the screen.
+    grid := GridScroll {
+        x: root.side - root.inset;
+        y: head.y + head.preferred-height + 24 * Look.px - root.inset;
+        width: root.width - 2 * root.side + 2 * root.inset;
+        height: root.height - self.y;
+        opacity: reveal.fade;
+        pitch: root.card-height;
+        rows: Math.ceil(Vm.library-cards.length / root.columns);
+        selected-row: Lib.zone == "grid" ? Math.floor(Lib.card / root.columns) : -1;
+        lead: root.inset;
+        trail: 120 * Look.px;
+        saved: Lib.scroll;
+        moves: Lib.moves;
+        live: root.open;
+        scrolled(y) => { Lib.scroll = y; }
+        keeps-origin: root.open;
+        origin-index: Lib.card;
+        columns: root.columns;
+        card: root.card-width;
+        gap: root.gap;
+        start: root.inset;
+        Rectangle {
+            y: grid.lead;
+            for item[i] in Vm.library-cards : cell := GridCell {
+                index: i;
+                columns: root.columns;
+                card: root.card-width;
+                gap: root.gap;
+                pitch: root.card-height;
+                start: root.inset;
+                span: grid.width;
+                first-row: grid.first-row;
+                screen-rows: grid.screen-rows;
+                if cell.near : LibraryTile {
+                    width: parent.width;
+                    height: parent.height;
+                    item: item;
+                    focused: Lib.zone == "grid" && Lib.card == i;
+                    clicked => { Lib.zone = "grid"; Lib.card = i; cell.grow-from(); Lib.activate-card(i); }
+                }
+            }
+        }
+    }
+
+    if Vm.library-cards.length == 0 : GridEmpty {
+        x: root.side;
+        y: grid.y + 40 * Look.px;
+        width: root.width - 2 * root.side;
+        text: Lib.empty;
+        label: "library-empty";
+        font-size: 20 * Look.tpx;
+        font-family: Tokens.font-family;
+        color: Tokens.color-text-muted;
+        horizontal-alignment: root.align;
+    }
+}

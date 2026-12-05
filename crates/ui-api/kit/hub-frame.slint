@@ -1,0 +1,177 @@
+import { Vm } from "../types.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Commands } from "commands.slint";
+import { Reveal } from "reveal.slint";
+import { Origin } from "origin.slint";
+import { BackButton, Cover } from "widgets.slint";
+
+// The frame of a Hub, the same for a game (the Game Hub) and a video (the Media Hub): the 2:3
+// cover on one side, which grows out of the card the player was on (`Origin`) or fades in at
+// its place; a column that scrolls on the other side, which rises in a moment after the cover;
+// the shade behind the column; and the Back button. The page puts its own column in it: the
+// title, the buttons, the facts, the reading below them.
+//
+//     frame := HubFrame {
+//         cover: Vm.detail.cover; title: Vm.detail.title;
+//         reading: Hub.reading; read-y: root.read-y;
+//         read-ended(end) => { Hub.read-end = end; }
+//         Kicker { ... }
+//         Text { ... }
+//     }
+export component HubFrame inherits Rectangle {
+    // False while it goes: Back, or another screen opened. It fades out as it came in.
+    in property <bool> open: true;
+    // The cover: its art, the title it shows while it has none, the art it shows when there is
+    // none, and the color behind the title.
+    in property <image> cover;
+    in property <string> title;
+    in property <image> fallback: Look.game-cover;
+    in property <brush> system-color: Tokens.color-accent;
+    // How far the player got, 0 to 1: a bar along the cover's foot; none at 0.
+    in property <float> progress;
+    // For tests and screen readers.
+    in property <string> cover-label: "hub-cover";
+    in property <string> cover-value: root.grows ? "grows" : "fades";
+    // How many steps down the reading the keys went: each about 360 px further down the page
+    // from where the reading starts (`read-y`, in the column). -1: the keys are above it; with
+    // `rest-at-top` the page goes back to its top then, else the page moves it itself.
+    in property <int> reading: -1;
+    in property <bool> rest-at-top;
+    in property <length> read-y;
+    // A step of reading reached the page's end, or not.
+    callback read-ended(bool);
+    // The column's width and the side its text lines up on.
+    out property <length> col-w: Math.min(1060 * Look.px, root.width - 540 * Look.px - 96 * Look.px);
+    out property <TextHorizontalAlignment> align: Look.rtl ? right : left;
+    // The column's scroll, as a `viewport-y`, and its heights: the page moves it to keep a part
+    // in view.
+    in-out property <length> scroll <=> flick.viewport-y;
+    out property <length> view-height: flick.height;
+    out property <length> page-height: flick.viewport-height;
+
+    // After its first frame the cover grows into place, or fades in, and the column rises in
+    // a moment later.
+    cover-in := Reveal { open: root.open; }
+    column-in := Reveal { open: root.open; delay: Look.timed(60ms); }
+    // Where the cover grows from: the card's place and size. When the card's place isn't known,
+    // the cover fades in at its own place.
+    property <string> from;
+    property <length> from-x;
+    property <length> from-y;
+    property <length> from-width;
+    property <length> from-height;
+    init => {
+        self.from = Origin.from;
+        if (Origin.from == "row") {
+            // Home's selected tile.
+            self.from-x = Look.rtl ? root.width - 96 * Look.px - 172 * Look.px : 96 * Look.px;
+            self.from-y = 128 * Look.px;
+            self.from-width = 172 * Look.px;
+            self.from-height = 172 * Look.px;
+        } else if (Origin.from == "grid") {
+            self.from-x = Origin.x - root.absolute-position.x;
+            self.from-y = Origin.y - root.absolute-position.y;
+            self.from-width = Origin.width;
+            self.from-height = Origin.height;
+        } else {
+            self.from = "";
+        }
+        Origin.from = "";
+    }
+    out property <bool> grows: root.from != "";
+    property <length> cover-x: Look.rtl ? root.width - 96 * Look.px - 380 * Look.px : 96 * Look.px;
+
+    changed reading => { root.read(); }
+    function read() {
+        if (root.reading < 0) {
+            if (root.rest-at-top) {
+                root.read-ended(false);
+                flick.viewport-y = 0;
+            }
+            return;
+        }
+        let end = flick.viewport-height - flick.height;
+        let want = root.read-y - 200 * Look.px + root.reading * 360 * Look.px;
+        root.read-ended(want >= end);
+        flick.viewport-y = -Math.max(0, Math.min(want, end));
+    }
+
+    // Scrolls the column so the part at `y` (on screen), `h` high, is in view, as Settings does.
+    public function reveal(y: length, h: length) {
+        let top = y - flick.absolute-position.y;
+        let margin = 120 * Look.px;
+        if (top + h > flick.height - margin) {
+            flick.viewport-y = Math.max(flick.height - flick.viewport-height, flick.viewport-y - (top + h - flick.height + margin));
+        } else if (top < margin) {
+            flick.viewport-y = Math.min(0, flick.viewport-y + (margin - top));
+        }
+    }
+
+    // Dark enough behind the column for long text over busy art.
+    if !Look.rtl : Rectangle { background: @linear-gradient(90deg, Tokens.color-bg.with-alpha(0.969) 0%, Tokens.color-bg.with-alpha(0.91) 50%, Tokens.color-bg.with-alpha(0.651) 72%, Tokens.color-bg.with-alpha(0.251) 100%); }
+    if Look.rtl : Rectangle { background: @linear-gradient(270deg, Tokens.color-bg.with-alpha(0.969) 0%, Tokens.color-bg.with-alpha(0.91) 50%, Tokens.color-bg.with-alpha(0.651) 72%, Tokens.color-bg.with-alpha(0.251) 100%); }
+    Rectangle { background: @linear-gradient(0deg, Tokens.color-bg.with-alpha(0.902) 0%, Tokens.color-bg.with-alpha(0) 50%); }
+
+    Rectangle {
+        // From the card it was, when it grows: `move` takes it from there to its place.
+        property <float> at: root.grows ? cover-in.move : 1;
+        x: root.from-x + (root.cover-x - root.from-x) * self.at;
+        y: root.from-y + (130 * Look.px - root.from-y) * self.at;
+        width: root.from-width + (380 * Look.px - root.from-width) * self.at;
+        height: root.from-height + (570 * Look.px - root.from-height) * self.at;
+        opacity: root.grows ? 1 : cover-in.fade;
+        accessible-role: image;
+        accessible-label: root.cover-label;
+        accessible-value: root.cover-value;
+        drop-shadow-blur: 40 * Look.px;
+        drop-shadow-color: Tokens.color-shade.with-alpha(0.6);
+        border-radius: 20 * Look.px;
+        clip: true;
+        Cover {
+            radius: 20 * Look.px;
+            fallback: root.fallback;
+            source: root.cover;
+            title: root.title;
+            system-color: root.system-color;
+            name-size: 40 * Look.px;
+        }
+        if root.progress > 0 : Rectangle {
+            y: parent.height - self.height;
+            height: 6 * Look.px;
+            background: Tokens.color-shade.with-alpha(0.63);
+            Rectangle {
+                x: Look.rtl ? parent.width - self.width : 0;
+                width: parent.width * Math.min(1, root.progress);
+                background: Tokens.color-tint;
+            }
+        }
+    }
+
+    flick := Flickable {
+        // Up and down only: nothing drags sideways.
+        viewport-width: self.width;
+        property <length> gutter: 40 * Look.px;
+        x: Look.rtl ? 60 * Look.px : 540 * Look.px - self.gutter;
+        width: root.width - 540 * Look.px - 60 * Look.px + self.gutter;
+        viewport-height: col.preferred-height + 200 * Look.px;
+        animate viewport-y { duration: Tokens.motion-normal; easing: ease-out-quad; }
+        col := VerticalLayout {
+            x: Look.rtl ? parent.width - self.width - parent.gutter : parent.gutter;
+            y: (1 - column-in.move) * 24 * Look.px;
+            width: root.col-w;
+            height: self.preferred-height;
+            padding-top: 130 * Look.px;
+            spacing: 0;
+            opacity: column-in.fade;
+            @children
+        }
+    }
+
+    BackButton {
+        x: Look.rtl ? root.width - self.width - 96 * Look.px : 96 * Look.px;
+        y: 44 * Look.px;
+        pad: Vm.input-mode == "gamepad";
+        clicked => { Commands.back(); }
+    }
+}

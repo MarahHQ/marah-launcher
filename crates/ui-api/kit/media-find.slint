@@ -1,0 +1,193 @@
+import { Vm, Host, Filter } from "../types.slint";
+import { Commands } from "commands.slint";
+import { Look } from "look.slint";
+
+// The search, the sort and the quality chips of Media mode's two pages, the same in every theme:
+// the Media Catalog's (`Vids`) and the Media Library's (`Lib`). A theme that draws them sets
+// `shown`; without it the pages have their chips and their grid only.
+//
+// The zones of a page, top to bottom: `top` (the theme's top bar), `chips` (the sources, or
+// what the Library shows; none in a group), `bar` (search, sort, and the quality button when
+// the qualities are a list), `qualities` (the quality chips, when the theme draws them as a row
+// of their own: `quality-row`) and `grid`. A zone the page doesn't have is skipped.
+export global Finder {
+    // The theme draws the bar.
+    in-out property <bool> shown;
+    // The quality chips are a row of their own; else a list under the bar's quality button.
+    in-out property <bool> quality-row;
+    // The Media Catalog fills the window (`Vm.base`), also under a side sheet; else the Media
+    // Library.
+    out property <bool> catalog: Vm.base == "media-catalog";
+    // The page's search, sort, quality chips and best matches.
+    out property <string> query: root.catalog ? Vm.video-query : Vm.library-query;
+    out property <string> sort: root.catalog ? Vm.video-sort : Vm.library-sort;
+    out property <[Filter]> qualities: root.catalog ? Vm.video-qualities : Vm.library-qualities;
+    out property <[string]> matches: root.catalog ? Vm.video-matches : Vm.library-matches;
+    out property <bool> has-qualities: root.qualities.length > 1;
+    // The page's sorts, its own first. The Media Catalog has no watched time.
+    out property <[string]> sorts: root.catalog ? ["newest", "title", "length", "size"]
+        : ["title", "newest", "watched", "length", "size"];
+
+    // The bar's focused item: search (0), sort (1), the qualities' button (2) when the
+    // qualities are a list, then the videos plugin's button (`button-at`).
+    in-out property <int> bar;
+    out property <bool> quality-button: !root.quality-row && root.has-qualities;
+    // The Media Catalog's bar has the videos plugin's first button (`Vm.media-actions`), such
+    // as Refresh, at its far end: the bar's last item.
+    out property <bool> has-button: root.catalog && Vm.media-actions.length > 0;
+    out property <int> button-at: root.quality-button ? 3 : 2;
+    out property <int> bar-last: root.has-button ? root.button-at : root.quality-button ? 2 : 1;
+    // The focused quality chip, in the row of them.
+    in-out property <int> quality;
+    // The search box has the keys, for typing; `first-letter` is a letter typed in the grid,
+    // for the box to start with.
+    in-out property <bool> typing;
+    in-out property <string> first-letter;
+    // A list under the bar is open, with the keys on `list-focus`: the sorts, or the qualities
+    // when `picking-quality` is true.
+    in-out property <bool> list-open;
+    in-out property <bool> picking-quality;
+    in-out property <int> list-focus;
+    out property <int> list-length: root.picking-quality ? root.qualities.length : root.sorts.length;
+
+    // A new screen: the box and the lists close.
+    public function reset() {
+        root.typing = false;
+        root.first-letter = "";
+        root.list-open = false;
+        root.bar = 0;
+    }
+
+    public pure function sort-label(sort: string) -> string {
+        sort == "newest" ? "Newest" : sort == "watched" ? "Recently watched"
+            : sort == "length" ? "Length (longest first)" : sort == "size" ? "Size (largest first)" : "Title"
+    }
+    // Where `sort` is in `sorts`.
+    pure function sort-index(sort: string) -> int {
+        root.catalog
+            ? (sort == "title" ? 1 : sort == "length" ? 2 : sort == "size" ? 3 : 0)
+            : (sort == "newest" ? 1 : sort == "watched" ? 2 : sort == "length" ? 3 : sort == "size" ? 4 : 0)
+    }
+    // The quality chip that is on: All when the list says none.
+    public pure function current-quality() -> int {
+        root.on(0) ? 0 : root.on(1) ? 1 : root.on(2) ? 2 : root.on(3) ? 3 : root.on(4) ? 4 : root.on(5) ? 5 : 0
+    }
+    pure function on(i: int) -> bool { i < root.qualities.length && root.qualities[i].on }
+
+    pure function page() -> string { root.catalog ? "Catalog" : "Library" }
+    // The search runs: the core searches every video of the page.
+    public function search(text: string) { Commands.media-search(root.page(), text); }
+    // A search the player made, kept among Media mode's last searches; and forgetting them all.
+    public function remember(text: string) { if (text != "") { Commands.media-remember-search(text); } }
+    public function forget() { Commands.media-forget-searches(); }
+
+    // The search box takes the keys, with `letter` typed first ("" for none).
+    public function start(letter: string) {
+        root.list-open = false;
+        root.bar = 0;
+        root.first-letter = letter;
+        root.typing = true;
+        Host.play-sound("select");
+    }
+
+    // The sort at `index` of `sorts`, and the quality chip at `index` of `qualities`: the core
+    // sorts or filters by it, and the list closes.
+    public function pick-sort(index: int) {
+        root.list-open = false;
+        Commands.media-sort(root.page(), root.sorts[index]);
+        Host.play-sound("select");
+    }
+    public function pick-quality(index: int) {
+        root.list-open = false;
+        root.quality = index;
+        Commands.media-quality(root.page(), index < root.qualities.length ? root.qualities[index].id : "");
+        Host.play-sound("select");
+    }
+
+    // Enter on the bar's item at `index`: the box takes the keys, or a list opens with the keys
+    // on the choice in use.
+    public function activate-bar(index: int) {
+        if (index == 0) {
+            root.start("");
+        } else if (index == 1) {
+            root.picking-quality = false;
+            root.list-focus = root.sort-index(root.sort);
+            root.list-open = true;
+            Host.play-sound("select");
+        } else if (root.has-button && index == root.button-at) {
+            let button = Vm.media-actions[0];
+            Commands.run-action(button.plugin, button.action, "", button.args);
+            Host.play-sound("select");
+        } else if (index == 2 && root.quality-button) {
+            root.picking-quality = true;
+            root.list-focus = root.current-quality();
+            root.list-open = true;
+            Host.play-sound("select");
+        }
+    }
+
+    // The keys while a list is open: Up and Down move round it, Enter picks, Back closes it. It
+    // takes every key.
+    public function list-key(text: string) -> bool {
+        if ((text == Key.UpArrow || text == Key.DownArrow) && root.list-length > 0) {
+            root.list-focus = Math.mod(root.list-focus + (text == Key.DownArrow ? 1 : -1) + root.list-length, root.list-length);
+            Host.play-sound("move");
+        } else if (text == Key.Return || text == " ") {
+            if (root.picking-quality) { root.pick-quality(root.list-focus); } else { root.pick-sort(root.list-focus); }
+        } else if (text == Key.Escape || text == Key.Backspace) {
+            root.list-open = false;
+            Host.play-sound("back");
+        }
+        true
+    }
+
+    // Along the bar or the quality chips, and Enter there. Returns whether it used the key.
+    public function row-key(zone: string, text: string) -> bool {
+        let forward = Look.rtl ? Key.LeftArrow : Key.RightArrow;
+        let backward = Look.rtl ? Key.RightArrow : Key.LeftArrow;
+        let last = zone == "bar" ? root.bar-last : root.qualities.length - 1;
+        if (text == forward || text == backward) {
+            let at = zone == "bar" ? root.bar : root.quality;
+            let next = Math.clamp(at + (text == forward ? 1 : -1), 0, last);
+            if (next != at) { Host.play-sound("move"); }
+            if (zone == "bar") { root.bar = next; } else { root.quality = next; }
+            return true;
+        }
+        if (text == Key.Return || text == " ") {
+            if (zone == "bar") { root.activate-bar(root.bar); } else { root.pick-quality(root.quality); }
+            return true;
+        }
+        false
+    }
+
+    // Whether a page has the zone `zone`: `chips` when it has chips.
+    pure function has(zone: string, chips: bool) -> bool {
+        zone == "chips" ? chips : zone == "bar" ? root.shown
+            : zone == "qualities" ? root.shown && root.quality-row && root.has-qualities : true
+    }
+    pure function index-of(zone: string) -> int {
+        zone == "top" ? 0 : zone == "chips" ? 1 : zone == "bar" ? 2 : zone == "qualities" ? 3 : 4
+    }
+    pure function zone-at(i: int) -> string {
+        i <= 0 ? "top" : i == 1 ? "chips" : i == 2 ? "bar" : i == 3 ? "qualities" : "grid"
+    }
+    // The zone above `zone` on a page with `chips` or not: at last the top bar.
+    public pure function above(zone: string, chips: bool) -> string {
+        let i = root.index-of(zone) - 1;
+        root.has(root.zone-at(i), chips) ? root.zone-at(i)
+            : root.has(root.zone-at(i - 1), chips) ? root.zone-at(i - 1)
+            : root.has(root.zone-at(i - 2), chips) ? root.zone-at(i - 2) : "top"
+    }
+    // The zone under `zone`: the grid only when it has `cards`; `zone` itself when none is.
+    public pure function below(zone: string, chips: bool, cards: bool) -> string {
+        let i = root.index-of(zone) + 1;
+        i <= 3 && root.has(root.zone-at(i), chips) ? root.zone-at(i)
+            : i + 1 <= 3 && root.has(root.zone-at(i + 1), chips) ? root.zone-at(i + 1)
+            : i + 2 <= 3 && root.has(root.zone-at(i + 2), chips) ? root.zone-at(i + 2)
+            : cards ? "grid" : zone
+    }
+    // A letter or a digit: typed in the grid, it starts a search.
+    public pure function is-letter(text: string) -> bool {
+        text.character-count == 1 && ((text >= "a" && text <= "z") || (text >= "A" && text <= "Z") || (text >= "0" && text <= "9"))
+    }
+}

@@ -11,10 +11,10 @@ import { Hub } from "game-detail.slint";
 // is true from the move until the core has the same game; when the core's selection changes
 // for another reason, the cursor follows the core again (`core-moved`).
 export global Games {
-    // The Library screen is open.
-    out property <bool> library: Vm.screen == "library";
-    // The Catalog screen is open.
-    out property <bool> catalog: Vm.screen == "catalog";
+    // The Library screen fills the window (`Vm.base`), also under a side sheet.
+    out property <bool> library: Vm.base == "library";
+    // The Catalog screen fills the window, also under a side sheet.
+    out property <bool> catalog: Vm.base == "catalog";
     // The Library's view, or the Catalog's.
     out property <Library> lib: root.catalog ? Vm.catalog : Vm.home.library;
     // The sorts of the view on screen. The Catalog starts with Recently added.

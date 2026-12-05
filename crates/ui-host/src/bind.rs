@@ -8,7 +8,7 @@ use launcher_ui_api::*;
 use slint::{Model, ModelRc, VecModel};
 use slint_interpreter::{Brush, Color, ComponentInstance, Image, SetPropertyError, SharedString, Value};
 
-use crate::values::Values;
+use crate::values::{Seen, Values};
 
 /// Images the view refers to. Unknown ones show as empty until loaded.
 pub trait ImageSource {
@@ -138,10 +138,11 @@ impl CardModels {
             {
                 continue;
             }
-            let row = Values { images, cards: None, want_covers: want }.of(g).unwrap_or_else(|e| {
-                tracing::error!(card = %g.key, error = %e, "a card has no Slint form");
-                Value::Void
-            });
+            let row =
+                Values { images, cards: None, want_covers: want, seen: None, same: &[] }.of(g).unwrap_or_else(|e| {
+                    tracing::error!(card = %g.key, error = %e, "a card has no Slint form");
+                    Value::Void
+                });
             if i < list.model.row_count() {
                 list.model.set_row_data(i, row);
                 list.shown[i] = (g.clone(), loaded, state);
@@ -158,9 +159,31 @@ impl CardModels {
     }
 }
 
-/// Every `Vm` property for `view`, by name, in the order of its fields.
-pub fn vm_values(view: &AppView, images: &dyn ImageSource, cards: &CardModels) -> Result<Vec<(String, Value)>, String> {
-    Values { images, cards: Some((cards, view)), want_covers: true }.fields(view).map_err(|e| e.to_string())
+/// Every `Vm` property for `view`, by name, in the order of its fields. With `seen`, only the
+/// properties of the top-level fields whose data changed since the last call ([`Seen`]); those
+/// in `same` are known not to have changed.
+pub(crate) fn vm_values(
+    view: &AppView,
+    images: &dyn ImageSource,
+    cards: &CardModels,
+    seen: Option<&RefCell<Seen>>,
+    same: &[&'static str],
+) -> Result<Vec<(String, Value)>, String> {
+    let values = Values { images, cards: Some((cards, view)), want_covers: true, seen, same };
+    values.fields(view).map_err(|e| e.to_string())
+}
+
+/// The top-level fields of the parts of the view that `standing` says the core kept as they
+/// were: the long lists, whose hashing costs the most.
+pub(crate) fn same_fields(standing: launcher_core::Standing) -> Vec<&'static str> {
+    let mut same = Vec::new();
+    if standing.game_lists {
+        same.extend(["home", "catalog"]);
+    }
+    if standing.media {
+        same.extend(["video_cards", "library_cards"]);
+    }
+    same
 }
 
 /// The window, as the theme sees it.
@@ -176,8 +199,8 @@ pub struct Viewport {
     pub breakpoint: String,
 }
 
-/// The `Vm` properties the host gives, not the core: the window, the input, the clock, the
-/// monitors and the trailer player.
+/// The `Vm` properties the host gives, not the core: the window, the input, the clock and the
+/// monitors. The players' are [`PlayerVm`].
 #[derive(serde::Serialize)]
 pub(crate) struct HostVm<'a> {
     pub viewport: Viewport,
@@ -187,8 +210,32 @@ pub(crate) struct HostVm<'a> {
     pub pad_name: &'a str,
     pub monitors: &'a [String],
     pub monitor: String,
+}
+
+/// The `Vm` properties of the trailer player and the video player. They change a few times a
+/// second while one plays, so they are set on their own, with no view.
+#[derive(Default, serde::Serialize)]
+pub(crate) struct PlayerVm {
     pub has_trailer: bool,
     pub trailer: TrailerVm,
+    pub video_status: VideoStatusVm,
+}
+
+/// The video of the Media Library the window plays, as the contract's `VideoStatus`.
+#[derive(Default, serde::Serialize)]
+pub(crate) struct VideoStatusVm {
+    pub playing: bool,
+    pub loading: bool,
+    /// Seconds.
+    pub position: f64,
+    pub duration: f64,
+    /// 0 to 100.
+    pub volume: f64,
+    /// The audio track's and the subtitles' names; "" for no subtitles.
+    pub audio: String,
+    pub subtitles: String,
+    pub audio_tracks: i32,
+    pub subtitle_tracks: i32,
 }
 
 /// The trailer playing, as the contract's `Trailer`.
@@ -204,6 +251,11 @@ pub(crate) struct TrailerVm {
 /// Every `Vm` property the host gives, by name.
 pub(crate) fn host_values(host: &HostVm, images: &dyn ImageSource) -> Result<Vec<(String, Value)>, String> {
     Values::new(images).fields(host).map_err(|e| e.to_string())
+}
+
+/// Every `Vm` property of the players, by name.
+pub(crate) fn player_values(player: &PlayerVm, images: &dyn ImageSource) -> Result<Vec<(String, Value)>, String> {
+    Values::new(images).fields(player).map_err(|e| e.to_string())
 }
 
 pub fn token_value(value: &TokenValue) -> Value {
