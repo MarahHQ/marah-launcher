@@ -130,7 +130,9 @@ pub(crate) fn pc_name(name: &str) -> String {
     };
     let is_tail = |group: &str| {
         let lower = group.to_ascii_lowercase();
-        let year = lower.len() >= 5 && lower[..4].bytes().all(|b| b.is_ascii_digit()) && lower[4..].starts_with(')');
+        // By bytes: a group in Cyrillic, "(хит)", has no char boundary at 4.
+        let bytes = lower.as_bytes();
+        let year = bytes.len() >= 5 && bytes[..4].iter().all(u8::is_ascii_digit) && bytes[4] == b')';
         let version = dotted(&lower)
             || lower
                 .strip_prefix('v')
@@ -862,6 +864,7 @@ mod tests {
         assert_eq!(pc_name("Amnesia: Rebirth (1.41)"), "Amnesia: Rebirth");
         assert_eq!(pc_name("WRATH: Aeon of Ruin (15.01.2021)"), "WRATH: Aeon of Ruin", "a date");
         assert_eq!(pc_name("Worms 2 (2)"), "Worms 2 (2)", "a number alone is part of the name");
+        assert_eq!(pc_name("Ведьмак (хит) (2015)"), "Ведьмак (хит)", "a group in Cyrillic");
         assert_eq!(
             pc_name("Half-Life (Steam Edition)"),
             "Half-Life (Steam Edition)",
