@@ -62,7 +62,7 @@ kind = "emulator"
 name = "PS5"
 emulator = "KytyPS5"
 version = "0.1.0"
-host_api = "^0.8"
+host_api = "^0.9"
 platforms = ["linux", "macos", "windows"]
 console = "PS5"
 capabilities = ["catalog", "downloader", "installer", "configurator", "launcher", "compatibility", "slots", "game_installer", "backup"]
@@ -114,7 +114,7 @@ cover = "cover.jpg"
 | `name` | yes | What the player sees: in the plugin lists, on the plugin page, and where a sentence means the console. An emulator names its console: `PS5`. |
 | `emulator` | no | For an emulator, the name of the program it installs and runs, such as `KytyPS5`. Sentences about the program use it. Leave it out when the program has no name of its own: `name` is used. |
 | `version` | yes | The plugin's semver version. |
-| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.8`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.8.0`. |
+| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.9`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.9.0`. |
 | `platforms` | no | `linux`, `macos`, `windows`. Empty means every system. |
 | `console` | no | For an emulator, the console it plays: ASCII letters, digits and `-`, kept in uppercase (`ps5` and `PS5` are one console). The host gives the emulator that console's releases. Not the systems the plugin runs on. |
 | `capabilities` | no | The capabilities `init` provides, in snake case. See [Capabilities](#capabilities). |
@@ -325,8 +325,10 @@ and in the log as `plugin not loaded`.
 ### Storage
 
 Each plugin has a data folder, `<data-dir>/plugins/<id>`. `Storage` reads and writes in it:
-`read`, `write` (makes the parent folders), `write_at`, `exists`, `list`, `remove`, `rename` and
-`set_executable`. Every path is a `RelPath`, so no path can leave the folder. Where the data
+`read`, `write` (makes the parent folders), `write_private`, `write_at`, `exists`, `list`,
+`remove`, `rename` and `set_executable`. `write_private` is for a secret, such as a sign-in's
+session: on Linux and macOS the file has mode 0600, so only the player's own account can read
+it. Backups take only what a plugin names, so keep a secret out of its backup items. Every path is a `RelPath`, so no path can leave the folder. Where the data
 folder is: see [the architecture](../contributors/architecture.md#data-folder).
 
 ### Programs
@@ -359,12 +361,16 @@ in `permissions.network`.
 event. `EventSink::subscribe()` returns a stream of every `Event` (`event.rs`): plugin,
 download, install, process, library, state and theme events.
 
-Two topics ask the host to read the plugin again:
+Three topics ask the host to read the plugin again:
 
 - `RELEASES_CHANGED` (`"releases.changed"`): a `releases` plugin's catalogs changed between the
   host's asks. The host asks for the catalogs again.
 - `SLOTS_CHANGED` (`"slots.changed"`): the plugin's `emulator.panel` changed between the host's
-  asks, for example when work in the background ends. The host asks for the panel again.
+  asks, for example when work in the background ends. The host asks for the panel again. From a
+  `videos` plugin, the host also asks for its `media.action` items again, and not for its
+  sources.
+- `VIDEOS_CHANGED` (`"videos.changed"`): a `videos` plugin's sources changed. The host asks for
+  the sources again.
 
 ### Services
 
@@ -421,7 +427,7 @@ saves the mapping under `app.folders.<name>` as a list of paths.
 | --- | --- |
 | `folder` | The name: lowercase letters, digits and `-`. Plugins that ask for the same name share the player's mapping. |
 | `write` | `true` to write. Default `false`: read only. |
-| `default` | Where the folder is until the player maps it. One path (`"~/Games"`), used even when it doesn't exist yet. Or a list (`["~/KytyPS5", "~/src/KytyPS5"]`): each folder in it that exists, in order. `~/` is the home folder. |
+| `default` | Where the folder is until the player maps it. One path (`"~/Games"`), used even when it doesn't exist yet. Or a list (`["~/KytyPS5", "~/src/KytyPS5"]`): each folder in it that exists, in order. `~/` is the home folder, and `{product}` the launcher's short name from `brand.toml`. |
 | `default_on` | A default for some systems: `{ macos = "~/Library/Application Support/X" }`. It wins over `default` on that system. |
 | `title` | What Settings calls the folder. The name when none. |
 | `help` | A line under the title. |
@@ -482,6 +488,7 @@ for each one in `Provided`.
 | `releases` | `releases` | `Releases` | `releases.rs` |
 | `backup` | `backup` | `Backup` | `backup.rs` |
 | `startup` | `startup` | `StartupWork` | `startup.rs` |
+| `videos` | `videos` | `Videos` | `videos.rs` |
 | `theme` | none | `ThemePlugin` | `plugin.rs` |
 | `network`, `vpn`, `bluetooth`, `audio`, `power`, `os_updates`, `os_install`, `drives` | `areas`, keyed by `SystemArea` | `AreaSettings`, one for each area | `system.rs` |
 
@@ -626,18 +633,27 @@ to draw it. `Slots::items(&SlotRequest)` returns `SlotItem` values, and
 | `SettingsPanel` | `settings.panel` | A settings form. |
 | `EmulatorPanel` | `emulator.panel` | Blocks on the plugin page. |
 | `CatalogAction` | `catalog.action` | Buttons, and badges that say what they did, on the Catalog screen, from a `releases` plugin. |
+| `MediaAction` | `media.action` | Buttons, and badges that say what they did, on the Media Catalog, from a `videos` plugin. The first button shows at the far end of the bar, as the Catalog screen's Refresh. |
 
 The three `game.*` slots are for one game. The host asks only the plugin that owns the game, with
 `SlotRequest.game` set.
 
 A `SlotItem` has an `id` (unique in the plugin), an `Order` (`priority`, `before`, `after`) and
-`SlotContent`: `Badge`, `Action`, `Section`, `Block` or `SettingsPanel`.
+`SlotContent`: `Badge`, `Action`, `Section`, `Block`, `SettingsPanel` or `Dialog`.
 
 A `Block` is a titled list of `BlockRow`s, on the plugin page only, after the build. A row has a
 `label`, a `value`, a `hint` under the label, and a `tone`. `progress` (0 to 1) adds a bar under
 it. A row with an `action` is a button: picking it calls `run_action`, as an `Action` does. With
 `switch` set, the row shows a switch. With `input` set, picking the row opens an editor, and the
 typed line goes to `run_action` as the args (a JSON string).
+
+A `Dialog` is a popup over the plugin page, in the `emulator.panel` slot, for steps the player
+goes through, such as a sign-in. It shows while the plugin lists it; only the first one shows.
+It has a `title`, a `text`, and a `problem` in the danger tone. `qr` is text the host draws as a
+QR code. `input` (`DialogInput`: `label`, `placeholder`, `secret`) is a line to type; with
+`secret` the line shows dots. Each `DialogButton` runs its `action` with the typed line as the
+args, `{"text": "…"}`. Back runs `close`. To change the popup or close it, change what you list
+and publish `SLOTS_CHANGED`. The host doesn't log a slot action's args.
 
 A slot action has the plugin's call timeout. Run long work in the background, show how it goes
 in the panel, and publish `SLOTS_CHANGED` when it changes.
@@ -691,6 +707,48 @@ names that console. A `Release` is one copy of a game: a torrent, or a store's i
 
 `store_installs()` returns the installs a store is doing now, for a catalog whose store installs
 its releases. The host shows them in Downloads. Default: none.
+
+### Videos
+
+`Videos` lists videos for Media mode's Media Catalog (API 0.9.0):
+
+- `sources()` returns a `VideoSource` for each source the player set: its `id`, `title`,
+  `picture`, `videos`, when it was last read (`updated`, `None` before the first read) and a
+  `problem` the player can read. Return the copy the plugin keeps. Don't wait for the network:
+  refresh in the plugin's own task, then publish `VIDEOS_CHANGED` with `ctx.events()`, and the
+  host asks again.
+- `file(id)` returns the `VideoFile` of one video: an `https` `url` on a host of
+  `permissions.network`, its `size` when known, and its `extension`. `NotFound` when the video is
+  gone. A plugin that hands out the file itself sets `pieces` and leaves `url` empty.
+- `piece(id, offset)` returns the bytes of the file from `offset`, for a `VideoFile` with
+  `pieces`. The host asks for `VIDEO_PIECE` (512 KiB) at a time, at multiples of it. Return
+  exactly that much, less for the last piece, and nothing past the end. The default refuses.
+- `thumbnail(id)` returns the bytes of a video's thumbnail, an image such as a JPEG, for a
+  `Video` with `serves_thumbnail`. `None` when the video has none. The default has none.
+
+A `Video` has an `id` unique in the plugin (`<channel>/<post>` for Telegram), its `source`, the
+source it came `via` when another source links to it (empty when none), a `title`, a `caption`,
+when it was `posted` (RFC 3339), its length in `seconds`, a `thumbnail` URL, a `link` that
+opens it in a browser, and whether the host can download it (`downloadable`). A plugin that
+hands out a thumbnail itself, such as one it reads through a sign-in, sets `serves_thumbnail`
+and leaves `thumbnail` empty. The host then calls `thumbnail(id)` and keeps the bytes in its
+image cache, so it asks once for each video. A plugin sets `poster` when the thumbnail is a
+picture the source posted with the video, such as a film's poster. Only a poster shows on the
+video's card and becomes its cover when it downloads: a frame of the video never does.
+
+Media mode shows only while some plugin lists a source. The host lists every plugin's videos
+together, newest first, with a chip for each source.
+
+To let the player download its videos, the plugin asks for the `videos` folder
+(`VIDEOS_FOLDER`) in `permissions.filesystem`, with `write = true` and a default such as
+`~/Videos/{product}`. Plugins that ask for it share the player's mapping. The host downloads a video
+itself, into a new folder of its own in the first `videos` folder: the file, its card file
+`launcher_media.json` (`MEDIA_FILE`), and its cover in `launcher_art/`. A video has no SHA-256,
+so the host checks its size: the `size` of `VideoFile`, or else the size the server sends. The
+host calls `file(id)` again at each start of the download, so an address that works for a while
+only is no problem. A video's `link` is downloaded once. With `pieces`, the host calls
+`piece(id, offset)` until a piece is shorter than `VIDEO_PIECE`. A paused download goes on from
+its last whole piece.
 
 ### System capabilities
 
@@ -861,7 +919,8 @@ A settings form needs two capabilities:
   scope }`.
 
 The host reads the schema as the panel's fields (`crates/core/src/settings_schema.rs`). It shows
-booleans, numbers, strings and string choices, and leaves other properties out. Fields come in
+booleans, numbers, strings, string choices, and lists of strings (an array whose `items` are
+strings, shown as chips), and leaves other properties out. Fields come in
 the order of the schema's `x-order` list, then the rest by name. With `schemars`, set the order
 on the settings type, as `plugins/emulators/shadps4/src/lib.rs` does:
 
@@ -874,6 +933,12 @@ pub struct Settings { /* ... */ }
 
 An optional field left empty is unset, so the emulator's own value applies. Before the host
 saves a value, it calls `validate`.
+
+A string field with `"writeOnly": true` is a secret, such as a key: the panel shows dots, its
+text box starts empty and shows dots, and an empty line leaves the value as it is. The host
+sends the theme dots only, and doesn't log settings values. With `schemars`, put
+`extend("writeOnly" = true)` on the field. The value is still in the settings file, as plain
+text, as every setting is.
 
 A game's own settings, opened from its Game Hub, need only `configurator`: the host asks for the
 schema of `ConfigScope::Game(<local id>)` and shows it when it has properties.
@@ -1005,6 +1070,7 @@ Each one is a working example. The capabilities are the ones in each `plugin.tom
 | Steam | `plugins/emulators/steam` | `emu-steam` | Linux, macOS, Windows | `catalog`, `launcher`, `slots`, `releases`, `metadata` |
 | Game Catalog | `plugins/services/release-catalog` | `release-catalog` | Linux, macOS, Windows | `releases`, `configurator`, `slots` |
 | PlayStation Store | `plugins/services/playstation-store` | `playstation-store` | Linux, macOS, Windows | `metadata` |
+| Telegram Channels | `plugins/services/telegram-channels` | `telegram-channels` | Linux, macOS, Windows | `videos`, `configurator`, `slots` |
 | This PC | `plugins/system/host` | `system` | Linux, macOS, Windows | `network`, `vpn`, `bluetooth`, `audio`, `power`, `os_updates`, `os_install`, `drives` |
 
 Notes on each:
@@ -1034,6 +1100,28 @@ Notes on each:
   `assets/catalog/`. How the files are made is in `scripts/catalog/README.md`.
 - **PlayStation Store.** It describes PS4 and PS5 games by title id from Sony's public catalog
   API.
+- **Telegram Channels.** It lists the videos of public Telegram channels, which the player sets
+  as a list (`channels`). It reads each channel's public preview, `https://t.me/s/<channel>`,
+  page by page back to the channel's first post, and keeps its copy in `channels/<name>.json`.
+  With `follow_links` on, it also reads the other public channels that a post links to or
+  names (a link to the channel or to one of its posts, hidden behind words too, or `@name`), one
+  level deep: each is read in full, at most 50, and shows as a source of its own once it has a
+  video. A linked post's video shows in its own channel's source, not twice. It leaves out bots,
+  Telegram's own pages, and private links (`t.me/+…`, `joinchat`, `t.me/c/…`), which it refuses
+  in `channels` too. A linked channel whose read fails waits an hour before the next try. When
+  Telegram asks for a pause (`FLOOD_WAIT`), every read waits the seconds it asks for and goes on
+  from where it stopped. `file` reads the
+  post's page again, because a file's address works for a while only. Its network permission is
+  `t.me` and `*.telesco.pe`. The player can also sign in to a Telegram account, with the App ID
+  and App hash of an app of their own from my.telegram.org (`app_id`, `app_hash`): the
+  "Telegram account" block and a `Dialog`, on a QR code or the phone number, code and 2-step
+  password. The session is in `account/session.json`, written with `write_private`. Signed in,
+it reads each channel through the account, 100 posts to a page, instead of the web preview;
+such a video's thumbnail is the biggest one Telegram has for it, which `thumbnail` downloads
+through the account. Signed in,
+`file` answers with `pieces`, and `piece` downloads the file through the account. The
+  sign-in is the one exception to the HTTP-only rule: it talks MTProto, Telegram's own
+  protocol, over a TCP connection of its own (`src/mtproto.rs`, with the `grammers` crates).
 - **This PC.** It runs the system's own tools. On Linux it provides every system capability. On
   macOS it runs only the tools macOS ships (`src/macos.rs`; their output is read in
   `src/macmap.rs`) and provides:

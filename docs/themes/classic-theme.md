@@ -35,11 +35,15 @@ All paths are under `plugins/themes/classic/theme/`.
 | `screens/themes.slint` | `ThemesScreen`: the kit's `PluginListSheet`. |
 | `screens/plugin.slint` | `PluginScreen`: the kit's `PluginPage`. |
 | `screens/game-settings.slint` | `GameSettingsScreen`: the kit's `GameSettingsPage`. |
+| `screens/media-catalog.slint` | `MediaCatalogScreen`: `MediaView` on the Media Catalog. |
+| `screens/media-library.slint` | `MediaLibraryScreen`: `MediaView` on the Media Library. |
 | `screens/running.slint` | `RunningScreen` and the `Splash` global: the launch splash, which the shell draws over the screen. It is not a screen of the contract. |
 | `components/backdrop.slint` | `Backdrop`: the art behind every screen. |
 | `components/boot.slint` | `BootScreen`: the boot screen and Welcome. |
 | `components/card.slint` | `Card`: a Library or Catalog card. |
-| `components/library-view.slint` | `LibraryView`: the header and the grid, for the Library and the Catalog. |
+| `components/library-view.slint` | `LibraryView`: the header and the grid, for the Library and the Catalog. Also `FilterChip`, the kit's chip made white (`solid`), which `MediaView` uses too. |
+| `components/media-view.slint` | `MediaView`: the Media Catalog and the Media Library, drawn as the Library is, with the kit's cards and keys (`Finder`). |
+| `components/search-box.slint` | `SearchBox` and `MenuButton`, from the kit's `grid-bar.slint`: the search box and the sort button of a grid's bar. |
 | `components/nav.slint` | `Nav`: where the keys are on Home, the Library and the Catalog, and what each key does there. |
 | `components/top-bar.slint` | `TopBar`, `PadGlyph`, `PadArrows`, `Hints`: the top bar and the key hints. |
 | `fonts/` | Inter (Regular, Medium, SemiBold, Bold) and Tajawal (Regular, Bold), with `OFL-Inter.txt` and `OFL-Tajawal.txt`. |
@@ -55,7 +59,8 @@ Default has the same files, with these differences:
 - `shell.slint`: its first comment, and two lines that decide when Home's art and the game keys
   wait for the game's details.
 - `screens/home.slint`, `screens/library.slint`, `components/nav.slint`,
-  `components/top-bar.slint` and `components/library-view.slint` are Default's own.
+  `components/top-bar.slint`, `components/library-view.slint` and `components/media-view.slint`
+  are Default's own.
 - Default adds `components/chip-row.slint`, `components/systems-cover.slint`,
   `images/all-games-icon.png` and `images/all-games-cover.jpg`.
 
@@ -69,9 +74,9 @@ From `theme.toml`:
 | --- | --- |
 | `id`, `name` | `classic`, `Classic` |
 | `version` | `0.3.0` |
-| `host_api` | `^0.8` |
+| `host_api` | `^0.9` |
 | `activation` | `eager` |
-| `ui_api` | `^0.8` |
+| `ui_api` | `^0.9` |
 | `input` | `["gamepad", "pointer"]` |
 | `navigation` | `focus` |
 | breakpoints | `compact` (`max_width = 900`), then `regular` |
@@ -93,7 +98,7 @@ Classic's own files also use fixed hex colors, which no token changes:
 | --- | --- |
 | `components/boot.slint` | 29 |
 | `components/top-bar.slint` | 29 |
-| `components/library-view.slint` | 21 |
+| `components/library-view.slint` | 4 |
 | `components/backdrop.slint` | 15 |
 | `components/card.slint` | 12 |
 | `screens/home.slint` | 2 |
@@ -249,6 +254,10 @@ last move: the kit's `ShellKeys` timer calls `Games.send`.
   - "Themes", "Open one to use it and change its options".
 - **A plugin's page** (`screens/plugin.slint`): the kit's `PluginPage`.
 - **Game settings** (`screens/game-settings.slint`): the kit's `GameSettingsPage`.
+- **Media Catalog** (`screens/media-catalog.slint`) and **Media Library**
+  (`screens/media-library.slint`): `MediaView`, Media mode's pages. A header band holds the chips,
+  a bar with search, sort and the page's title and count, and a row of quality chips. The grid
+  under it has the kit's cards, at the Library's size.
 
 ### Running (`screens/running.slint`)
 

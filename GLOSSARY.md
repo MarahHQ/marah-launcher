@@ -252,6 +252,11 @@ game the launcher starts with an official build runs in eden-cli with a settings
 `qt-config.ini` with the launcher's overrides (airplane mode) and the controllers over it. Your own
 build and Lichii's window read `qt-config.ini` alone.
 
+**List field** (`FieldKind::List`): a setting that holds a list of strings, such as Telegram
+Channels' channels. A panel shows its items as chips, each with ✕, and an Add chip. The player
+adds or removes one item at a time (`AddConfigItem`, `RemoveConfigItem`), and the plugin's
+`validate` checks the whole list.
+
 **Listed folders** (`ListedFolders`): more folders for a host folder grant (`listed_in`), from a
 file in its default folder, while the player hasn't set the folder. The host reads the file
 (`folders.rs`): Steam's `steamapps/libraryfolders.vdf` names its libraries on other drives. A
@@ -267,6 +272,36 @@ Not a play session.
 **Mark** (`launcher_ui_api::mark`): the name a view model field goes to the theme under when its
 contract form isn't its plain `serde` form: an image, a color, an optional part with its
 `has-` flag, or a long list of cards kept in place.
+
+**Media card** (`MediaFile`, `media_file.rs`, `launcher_media.json`): the card file of a video's
+folder or a group's folder in the videos folder: its kind (`video` or `group`), title, caption,
+file, source, art, favorite, where the player stopped (`position`) and when the video last
+played (`watched`). The core keeps the keys it doesn't own, as with a game file.
+
+**Media Catalog** (`Route::MediaCatalog`, kit `media-catalog.slint`): Media mode's screen of every
+video source's videos, newest first, with a chip for each source.
+
+**Media group** (`Route::MediaGroup`, a media card of kind `group`): a folder in the videos
+folder that holds the folders of some videos, one level only. The Media Library shows it as one
+card, which opens to a page of its own. Moving a video into a group or out of it moves its
+folder.
+
+**Media Hub** (`Route::MediaHub`, `media_hub.rs`, kit `media-hub.slint`): Media mode's page of
+one video, as the Game Hub is of one game: a Media Library video (`HubVideo::Library`) or a Media
+Catalog video (`HubVideo::Catalog`). A video's card opens it. It shows the video's art, facts and
+caption, with Play or Download first. The page under it keeps its cards, so Back comes to the
+same card. When a change moves a Media Library video's folder, the Hub follows it.
+
+**Media Library** (`Route::MediaLibrary`, `media_library.rs`, kit `media-library.slint`): Media
+mode's screen of the videos saved in the videos folder, the groups first, with All, Continue
+watching, Favorites and Groups chips. The core reads the folders again when it opens, after each change, and every
+few seconds while it shows. A video file the player put there shows too, and gets its folder and
+card on its first change. A video plays in the window (`MediaCmd::Play`, kit
+`video-player.slint`), and its card keeps where the player stopped (`position`).
+
+**Media mode**: the launcher's videos, beside its games. Its first screen is the Media Catalog.
+It shows only while a `videos` plugin lists a video source or a video is saved. The core keeps the last mode
+(`Pref::MediaMode`), and the next start opens in it.
 
 **Mem storage** (`MemStorage`, launcher-testkit): a plugin's data folder in memory, for the tests
 of plugins and of the code they share.
@@ -363,7 +398,7 @@ on the click. Both get the same answer and the same words.
 _Avoid_: free space check, disk space
 
 **Route** (`Route`): a screen the player can go to: Home, the Library, a game's Game Hub, the
-Catalog, Downloads, Settings, and the rest. A running game is no route.
+Catalog, Downloads, Settings, a video's Media Hub, and the rest. A running game is no route.
 _Avoid_: page, view
 
 **Sandbox** (`Sandbox`, launcher-api; `sandbox.rs`, launcher-core): what a game sees of the player's
@@ -408,6 +443,12 @@ alone, with no lock and no I/O.
 bottom. The core owns it whole; a theme shows the visit on top and sends what the player asked
 for. Back pops one visit.
 _Avoid_: history, nav
+
+**Stream** (`MediaCmd::Stream`, `video_stream.rs`): a video of the Media Catalog that plays in
+the window before it is downloaded: Play now. The core serves its file on 127.0.0.1 at an
+address with a random token, and answers Range requests from the plugin's pieces or from the
+video's address. One video streams at a time, and its server stops when the player closes it.
+The core keeps where the player stopped in `app.stream_places`.
 
 **Subsystem**: one area of the core's state with its own lock, saved records and ports. The core
 sends it commands, reads its snapshot and turns its events into work. The torrents, the game
@@ -455,6 +496,21 @@ share.
 **Torrent stats** (`TorrentStats`): what the BitTorrent engine reports for a torrent: its
 state (checking, live, paused or error), whether every piece is in, bytes, rates, peers and
 the error. Raw numbers, with no decision.
+
+**Video** (`Video`, launcher-api): one video a video source lists, such as a Telegram post with a
+video: its id, title, caption, date, length, thumbnail and link.
+
+**Video download** (`video_downloads.rs`, `MediaCmd::Download`): one video saved into a new
+folder of its own in the videos folder. The download manager checks its size, and asks the
+plugin for the file's address at each start. It stays saved under `app.video_downloads` until
+it ends.
+
+**Videos folder** (`VIDEOS_FOLDER`, `videos`): the player's folder for videos, which a `videos`
+plugin asks for in `permissions.filesystem`. `~/Videos/Marah` by default, `~/Movies/Marah` on
+macOS.
+
+**Video source** (`VideoSource`, launcher-api): one place a `videos` plugin reads videos from,
+such as one Telegram channel. The Media Catalog shows a chip for it.
 
 **Visit** (`stack::Visit`): one screen on the stack, with the game the player selected on it.
 Back shows the visit under it as the player left it.

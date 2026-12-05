@@ -69,7 +69,8 @@ and the games of a folder you take out leave the Library.
 - **Remove** takes a folder out of the list. The folder and its files stay.
 - **Add folder** opens the folder browser. Go to a folder, on this PC or on a drive, then choose
   **Use this folder** (△). A drive that isn't mounted shows "Mount" in the browser's places:
-  choose it to mount the drive and open it.
+  choose it to mount the drive and open it. **New folder** (☰, or Ctrl+N) makes a folder where
+  you are and opens it. See [The folder browser](backup.md#the-folder-browser).
 - **Type a path** adds a folder by its path. Start a path with `~` for your home folder.
 
 ## Downloads

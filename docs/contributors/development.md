@@ -209,10 +209,11 @@ some of them (see [releasing.md](releasing.md)).
 | `MARAH_DESKTOP_TESTS=1` | `cargo test -p launcher-app --test desktop`: shows real windows and reads which one is in front | A desktop. On Linux, X11 with a window manager, `xdotool` and `xprop`. |
 | `MARAH_DESKTOP_REQUIRE=1` | With the above: a skipped desktop test fails | |
 | `MARAH_KWIN_TESTS=1` | `cargo test -p launcher-app kwin_says`: asks KWin which window is in front | A KDE Plasma Wayland session |
-| `MARAH_TRAILER_TESTS=1` | `cargo test -p launcher-app libmpv_plays`: plays a video through libmpv | libmpv, and `ffmpeg` to make the video |
+| `MARAH_PLAYER_TESTS=1` | `cargo test -p launcher-app libmpv_plays`: plays a video through libmpv | libmpv, and `ffmpeg` to make the video |
 | `MARAH_SANDBOX_TESTS=1` | `cargo test -p launcher-core --lib bubblewrap_shows`: runs a shell through the real bubblewrap | `bwrap` |
 | `MARAH_TORRENT_TESTS=1` | `cargo test -p launcher-app torrents::tests`: real BitTorrent transfers between two sessions on this computer, and the torrents contract | |
 | `MARAH_VPN_TESTS=1` | `cargo test -p system-host lists_this_computer_s_networks`: lists this computer's networks and connects nothing | Linux or macOS |
+| `MARAH_TELEGRAM_TESTS=1` | `cargo test -p telegram-channels live_ -- --nocapture`: connects to Telegram as your app and gets a QR sign-in link. With a session, it also reads a public channel and the first piece of its newest video. It never signs in, never sends a code, and prints no value of the variables. | `MARAH_TELEGRAM_API_ID` and `MARAH_TELEGRAM_API_HASH`: an app from my.telegram.org. Optional: `MARAH_TELEGRAM_SESSION`, the text of a kept session (`account/session.json` in the plugin's data folder), and `MARAH_TELEGRAM_CHANNEL`, a public channel's name (`telegram` by default). Treat the session as a password: it signs in as you. |
 | `MARAH_REAL_RELEASES=1` | `cargo test -p launcher-app real -- --nocapture`: downloads and installs the newest KytyPS5 and shadPS4 releases | The network and hundreds of megabytes. Anonymous GitHub API calls can hit the rate limit. |
 | `MARAH_REAL_ARCHIVES=<folder>` | `cargo test -p launcher-tests --test seams real_archives::`: unpacks real release archives through the plugins | The archives. A missing one is skipped. |
 | `MARAH_CATALOG_FILES=<file>[:<file>…]` | `cargo test -p release-catalog catalog_files -- --nocapture`: reads catalog files and prints what each holds | Catalog files |
