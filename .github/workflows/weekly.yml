@@ -90,7 +90,7 @@ jobs:
       - uses: ./.github/actions/libmpv
       - run: cargo test --locked -p launcher-app libmpv_plays
         env:
-          MARAH_TRAILER_TESTS: "1"
+          MARAH_PLAYER_TESTS: "1"
 
   sandbox:
     name: Game sandbox
