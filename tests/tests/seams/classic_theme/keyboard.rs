@@ -100,7 +100,7 @@ fn the_controller_alone_types_a_library_search_on_the_on_screen_keyboard() {
     let first: Vec<String> = host.values("osk-key").into_iter().take(10).collect();
     assert_eq!(first.concat(), "1234567890", "a numbers row of ten keys");
     let actions: Vec<String> = host.values("osk-key").into_iter().skip(40).collect();
-    assert_eq!(actions, ["Shift", "Symbols", "Space", "Delete", "Done"], "no Show: not a password");
+    assert_eq!(actions, ["Shift", "Symbols", "عربي", "Space", "Delete", "Done"], "no Show: not a password");
 
     osk_type(&mut host, "gam");
     assert_eq!(host.values("osk-text"), ["gam"]);
@@ -372,7 +372,7 @@ fn a_password_field_hides_its_text_and_the_show_key_shows_it() {
     host.press("focus-password", "password");
     assert_eq!(host.count("osk"), 1, "the last input was the controller");
     let actions: Vec<String> = host.values("osk-key").into_iter().skip(40).collect();
-    assert_eq!(actions, ["Shift", "Symbols", "Space", "Delete", "Show", "Done"]);
+    assert_eq!(actions, ["Shift", "Symbols", "عربي", "Space", "Delete", "Show", "Done"]);
 
     osk_type(&mut host, "pw1");
     assert_eq!(host.values("osk-text"), ["●●●"]);
@@ -383,6 +383,122 @@ fn a_password_field_hides_its_text_and_the_show_key_shows_it() {
     assert!(host.values("osk-key").contains(&"Hide".to_string()));
     osk_action(&mut host, "Hide");
     assert_eq!(host.values("osk-text"), ["●●●"]);
+}
+
+// The Arabic letters, and the same with Shift: the standard Arabic PC layout on rows of ten.
+// A key of two letters (لإ, لأ, لآ) is "" here: `osk_type_arabic` types one letter a key.
+const OSK_ARABIC: [[&str; 10]; 4] = [
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+    ["ض", "ص", "ث", "ق", "ف", "غ", "ع", "ه", "خ", "ح"],
+    ["ش", "س", "ي", "ب", "ل", "ا", "ت", "ن", "م", "ك"],
+    ["ج", "د", "ذ", "ر", "ط", "ى", "ة", "و", "ز", "ظ"],
+];
+const OSK_ARABIC_SHIFTED: [[&str; 10]; 4] = [
+    ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
+    ["\u{64e}", "\u{64b}", "\u{64f}", "\u{64c}", "", "إ", "\u{651}", "÷", "×", "؛"],
+    ["\u{650}", "\u{64d}", "]", "[", "", "أ", "ـ", "،", "/", ":"],
+    ["ئ", "ء", "ؤ", "\u{652}", "", "آ", "'", ",", ".", "؟"],
+];
+
+/// The keyboard's letters: "english" or "arabic".
+fn osk_language(host: &Composed) -> String {
+    host.first("osk").accessible_description().expect("the keyboard says its language").to_string()
+}
+
+/// Types `text` on the Arabic letters with the controller alone: L1 for a key on Shift, the
+/// d-pad to the key and Cross.
+fn osk_type_arabic(host: &mut Composed, text: &str) {
+    use launcher_ui_host::PadButton;
+    let find = |rows: &[[&str; 10]; 4], ch: char| {
+        let ch = ch.to_string();
+        rows.iter().enumerate().find_map(|(r, row)| row.iter().position(|k| *k == ch).map(|c| (r, c)))
+    };
+    assert_eq!(osk_language(host), "arabic");
+    for ch in text.chars() {
+        let (shift, (row, column)) = match find(&OSK_ARABIC, ch) {
+            Some(at) => (false, at),
+            None => (true, find(&OSK_ARABIC_SHIFTED, ch).unwrap_or_else(|| panic!("no key for {ch:?}"))),
+        };
+        if shift && !host.values("osk")[0].ends_with("shift") {
+            host.pad(PadButton::LeftShoulder);
+        }
+        osk_go(host, row, column);
+        host.pad(PadButton::South);
+        assert_eq!(host.values("osk"), ["letters"], "Shift is for one key, and only on Shift");
+    }
+}
+
+#[test]
+fn the_globe_key_switches_to_arabic_and_back_and_the_keyboard_keeps_the_choice() {
+    use launcher_ui_host::PadButton;
+    let mut host = library_by_pad();
+    host.pad(PadButton::North);
+    assert_eq!(osk_language(&host), "english", "English first, in a left to right layout");
+    assert!(host.values("hint-key").contains(&"L2".to_string()), "L2 has a hint");
+
+    // The globe key: Arabic letters, and the key names the other language.
+    osk_action(&mut host, "عربي");
+    assert_eq!(osk_language(&host), "arabic");
+    let keys = host.values("osk-key");
+    assert_eq!(keys[..10].concat(), "1234567890", "the digits stay");
+    assert_eq!(keys[10..20].concat(), "ضصثقفغعهخح");
+    assert_eq!(keys[40..].to_vec(), ["Shift", "Symbols", "English", "Space", "Delete", "Done"]);
+    osk_type_arabic(&mut host, "سلام");
+    assert_eq!(host.values("osk-text"), ["سلام"]);
+    assert_eq!(host.values("library-search"), ["سلام"], "the field has it");
+    osk_action(&mut host, "Delete");
+    assert_eq!(host.values("osk-text"), ["سلا"], "an Arabic letter deletes whole");
+
+    // L2: English again.
+    host.pad(PadButton::LeftTrigger);
+    assert_eq!(osk_language(&host), "english");
+    osk_type(&mut host, "ab");
+    assert_eq!(host.values("osk-text"), ["سلاab"]);
+
+    // Arabic again; the keyboard closes and opens on Arabic.
+    host.pad(PadButton::LeftTrigger);
+    host.pad(PadButton::East);
+    assert_eq!(host.count("osk"), 0);
+    host.pad(PadButton::South);
+    assert_eq!(osk_language(&host), "arabic", "kept between openings");
+    assert_eq!(host.core().prefs().keyboard_language.as_deref(), Some("ar"), "and saved for the next run");
+}
+
+#[test]
+fn every_arabic_letter_types_from_the_letters_or_shift_and_deletes_whole() {
+    use launcher_ui_host::PadButton;
+    let mut host = library_by_pad();
+    host.pad(PadButton::North);
+    host.pad(PadButton::LeftTrigger);
+    // The 28 letters, the other forms, and a haraka on a tatweel.
+    let all = "ابتثجحخدذرزسشصضطظعغفقكلمنهوي".to_owned() + "ةىءئؤأإآ" + "ـ\u{64e}";
+    osk_type_arabic(&mut host, &all);
+    assert_eq!(host.values("osk-text"), std::slice::from_ref(&all));
+    for _ in all.chars() {
+        host.pad(PadButton::West);
+    }
+    assert_eq!(host.values("osk-text"), [""], "Square deletes each one");
+
+    // Shift shows the harakat on a tatweel.
+    host.pad(PadButton::LeftShoulder);
+    assert_eq!(host.values("osk-key")[10], "ـ\u{64e}");
+}
+
+#[test]
+fn the_keyboard_is_arabic_in_a_right_to_left_layout_and_a_saved_choice_wins() {
+    use launcher_ui_host::PadButton;
+    let mut host = library_by_pad();
+    host.dispatch(Command::SetThemeOption { key: "direction".into(), value: "rtl".into() });
+    host.settle();
+    host.pad(PadButton::North);
+    assert_eq!(osk_language(&host), "arabic", "the layout is right to left");
+    host.pad(PadButton::East);
+
+    // A choice saved in a run before.
+    host.dispatch(Command::Pref(launcher_core::Pref::KeyboardLanguage, "en".into()));
+    host.settle();
+    host.pad(PadButton::South);
+    assert_eq!(osk_language(&host), "english");
 }
 
 #[test]

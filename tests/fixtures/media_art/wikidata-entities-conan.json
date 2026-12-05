@@ -1,0 +1,170 @@
+{
+ "entities": {
+  "Q185143": {
+   "id": "Q185143",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Case Closed"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 196600,
+         "id": "Q196600"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "rank": "normal"
+     }
+    ]
+   }
+  },
+  "Q5363072": {
+   "id": "Q5363072",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Case Closed"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 63952888,
+         "id": "Q63952888"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "rank": "normal"
+     }
+    ],
+    "P8600": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P8600",
+       "datavalue": {
+        "value": "5429",
+        "type": "string"
+       }
+      },
+      "rank": "normal"
+     }
+    ],
+    "P345": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P345",
+       "datavalue": {
+        "value": "tt0131179",
+        "type": "string"
+       }
+      },
+      "rank": "normal"
+     }
+    ]
+   }
+  },
+  "Q3853685": {
+   "id": "Q3853685",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Case Closed"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 21198342,
+         "id": "Q21198342"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "rank": "normal"
+     }
+    ]
+   }
+  },
+  "Q12294798": {
+   "id": "Q12294798",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Detective Conan"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 29982285,
+         "id": "Q29982285"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "rank": "normal"
+     }
+    ]
+   }
+  },
+  "Q85750875": {
+   "id": "Q85750875",
+   "labels": {
+    "en": {
+     "language": "en",
+     "value": "Case Closed, season 28"
+    }
+   },
+   "claims": {
+    "P31": [
+     {
+      "mainsnak": {
+       "snaktype": "value",
+       "property": "P31",
+       "datavalue": {
+        "value": {
+         "entity-type": "item",
+         "numeric-id": 100269041,
+         "id": "Q100269041"
+        },
+        "type": "wikibase-entityid"
+       }
+      },
+      "rank": "normal"
+     }
+    ]
+   }
+  }
+ }
+}

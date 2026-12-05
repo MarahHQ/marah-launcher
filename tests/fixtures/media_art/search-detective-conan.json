@@ -1,0 +1,82 @@
+[
+ {
+  "score": 1.1902757,
+  "show": {
+   "id": 5429,
+   "name": "Detective Conan",
+   "type": "Animation",
+   "language": "Japanese",
+   "premiered": "1996-01-08",
+   "ended": null,
+   "externals": {
+    "tvrage": 3296,
+    "thetvdb": 72454,
+    "imdb": "tt0131179"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/646/1616242.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/646/1616242.jpg"
+   }
+  }
+ },
+ {
+  "score": 0.5298561,
+  "show": {
+   "id": 32305,
+   "name": "Meitantei Conan: Kudou Shinichi e no Chousenjou",
+   "type": "Scripted",
+   "language": "Japanese",
+   "premiered": "2006-10-02",
+   "ended": "2012-04-12",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 249009,
+    "imdb": null
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/129/322769.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/129/322769.jpg"
+   }
+  }
+ },
+ {
+  "score": 0.4888889,
+  "show": {
+   "id": 64639,
+   "name": "Meitantei Conan: Hannin no Hanzawa-san",
+   "type": "Animation",
+   "language": "Japanese",
+   "premiered": "2022-10-04",
+   "ended": "2022-12-20",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 416846,
+    "imdb": null
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/427/1069664.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/427/1069664.jpg"
+   }
+  }
+ },
+ {
+  "score": 0.48728323,
+  "show": {
+   "id": 61606,
+   "name": "Meitantei Conan: Zero no Tea Time",
+   "type": "Animation",
+   "language": "Japanese",
+   "premiered": "2022-04-05",
+   "ended": "2022-05-10",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": null,
+    "imdb": null
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/404/1010214.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/404/1010214.jpg"
+   }
+  }
+ }
+]

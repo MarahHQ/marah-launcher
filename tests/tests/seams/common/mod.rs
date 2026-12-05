@@ -43,6 +43,15 @@ pub fn slint_files(dir: &Path) -> Vec<std::path::PathBuf> {
     files
 }
 
+/// The art sites know no show and no film of any title: TVmaze, Wikidata and Arabic Wikipedia
+/// answer every search with no match. The core asks them for each Media Catalog title.
+pub fn art_knows_nothing(host: FakeHost) -> FakeHost {
+    host.http().serve_under("https://api.tvmaze.com/search/shows?", "[]");
+    host.http().serve_under("https://www.wikidata.org/w/api.php?", r#"{"query": {"search": []}, "search": []}"#);
+    host.http().serve_under("https://ar.wikipedia.org/w/api.php?", "{}");
+    host
+}
+
 pub fn id(s: &str) -> PluginId {
     PluginId::new(s).unwrap()
 }
@@ -168,6 +177,8 @@ pub fn composed_default_only(build: impl FnOnce(FakeHost) -> FakeHost) -> Compos
 fn boot_with(host: FakeHost, classic: bool) -> Composed {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     let test = rt.block_on(host.boot_core());
+    // Every partial view is checked against the whole one.
+    test.core.check_partial_views(true);
     if classic && test.core.selected_theme().is_none() {
         test.core.theme_switched(launcher_api::PluginId::new(theme_classic::ID).unwrap()).unwrap();
     }
@@ -200,7 +211,10 @@ impl Composed {
         let errors = self.rt.block_on(self.platform.run_work());
         assert!(errors.is_empty(), "a command failed: {errors:?}");
         while let Some(Some(event)) = self.events.next().now_or_never() {
-            self.shell.on_core_events(event == Event::StateChanged);
+            match event {
+                Event::DownloadProgress { .. } => self.shell.on_download_progress(),
+                event => self.shell.on_core_events(event == Event::StateChanged),
+            }
         }
     }
 
@@ -394,8 +408,8 @@ pub fn write_raw_theme(parent: &Path, theme_id: &str, theme_section: &str, files
     std::fs::write(
         dir.join("theme.toml"),
         format!(
-            "id = \"{theme_id}\"\nkind = \"theme\"\nname = \"{theme_id}\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
-             capabilities = [\"theme\"]\n[runtime]\ntype = \"data\"\n[theme]\nui_api = \"^0.8\"\n{theme_section}\n"
+            "id = \"{theme_id}\"\nkind = \"theme\"\nname = \"{theme_id}\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
+             capabilities = [\"theme\"]\n[runtime]\ntype = \"data\"\n[theme]\nui_api = \"^0.9\"\n{theme_section}\n"
         ),
     )
     .unwrap();

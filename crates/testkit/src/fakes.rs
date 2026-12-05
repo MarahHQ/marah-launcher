@@ -14,6 +14,8 @@ use tokio::sync::{oneshot, watch};
 #[derive(Default)]
 struct HttpState {
     files: BTreeMap<String, Vec<u8>>,
+    /// URL start -> the body of each URL under it that `files` doesn't have.
+    under: Vec<(String, Vec<u8>)>,
     /// URL -> bytes to send before the connection "drops", for the next request only.
     cut_after: BTreeMap<String, usize>,
     no_range: bool,
@@ -28,6 +30,13 @@ struct HttpState {
     sent: Vec<String>,
     /// Plain requests' URLs, each with its Range header if it had one.
     sent_ranges: Vec<(String, Option<String>)>,
+}
+
+impl HttpState {
+    /// What `url` answers: its own file, else the body of the first prefix it starts with.
+    fn body(&self, url: &str) -> Option<&Vec<u8>> {
+        self.files.get(url).or_else(|| self.under.iter().find(|(prefix, _)| url.starts_with(prefix)).map(|(_, b)| b))
+    }
 }
 
 /// Lets a held download, request, lookup or unpack go on. Dropping it also lets it go on.
@@ -68,6 +77,13 @@ impl FakeHttp {
         let sha = hex::encode(Sha256::digest(&body));
         self.lock().files.insert(url.to_owned(), body);
         sha
+    }
+
+    /// Serves `body` at each URL that starts with `prefix` and that [`FakeHttp::serve`]
+    /// doesn't serve: a site's answer to every search, for one. The first prefix that fits
+    /// answers.
+    pub fn serve_under(&self, prefix: &str, body: impl Into<Vec<u8>>) {
+        self.lock().under.push((prefix.to_owned(), body.into()));
     }
 
     /// The next download of `url` stops with an error after `bytes` bytes.
@@ -119,10 +135,8 @@ impl FakeHttp {
     pub fn unserved(&self) -> Vec<String> {
         let state = self.lock();
         let asked = state.sent.iter().chain(state.requests.iter().map(|(url, _)| url));
-        let mut out: Vec<String> = asked
-            .filter(|url| !state.files.contains_key(*url) && !state.redirects.contains_key(*url))
-            .cloned()
-            .collect();
+        let mut out: Vec<String> =
+            asked.filter(|url| state.body(url).is_none() && !state.redirects.contains_key(*url)).cloned().collect();
         out.sort();
         out.dedup();
         out
@@ -148,7 +162,7 @@ impl HttpTransport for FakeHttp {
             let headers = vec![("Location".to_owned(), to.clone())];
             return Ok(HttpResponse { status: 302, headers, body: Vec::new() });
         }
-        let Some(body) = state.files.get(&request.url) else {
+        let Some(body) = state.body(&request.url) else {
             return Ok(HttpResponse { status: 404, headers: Vec::new(), body: Vec::new() });
         };
         // `Range: bytes=a-b` gets a 206 with those bytes, unless ranges are ignored.
@@ -162,8 +176,10 @@ impl HttpTransport for FakeHttp {
             .filter(|_| !state.no_range);
         match range {
             Some((from, to)) if from < body.len() => {
-                let piece = body[from..=to.min(body.len() - 1)].to_vec();
-                Ok(HttpResponse { status: 206, headers: Vec::new(), body: piece })
+                let last = to.min(body.len() - 1);
+                let piece = body[from..=last].to_vec();
+                let headers = vec![("Content-Range".to_owned(), format!("bytes {from}-{last}/{}", body.len()))];
+                Ok(HttpResponse { status: 206, headers, body: piece })
             }
             Some(_) => Ok(HttpResponse { status: 416, headers: Vec::new(), body: Vec::new() }),
             None => Ok(HttpResponse { status: 200, headers: Vec::new(), body: body.clone() }),
@@ -176,7 +192,7 @@ impl HttpTransport for FakeHttp {
         if let Some(to) = state.redirects.get(url) {
             return Ok(Opened::Redirect(to.clone()));
         }
-        let body = state.files.get(url).cloned().ok_or_else(|| PluginError::Network(format!("404 {url}")))?;
+        let body = state.body(url).cloned().ok_or_else(|| PluginError::Network(format!("404 {url}")))?;
         let total = body.len() as u64;
         let (resumed, start) = if state.no_range || offset == 0 { (false, 0) } else { (true, offset as usize) };
         let mut rest = body[start.min(body.len())..].to_vec();

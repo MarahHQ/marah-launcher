@@ -227,11 +227,11 @@ fn a_theme_built_for_0_7_is_refused_for_its_version_and_not_compiled() {
     assert_eq!(host.ui.current(), Some(&id("classic")), "the theme on screen stays");
 }
 
-/// A theme built for 0.8.0 loads on this host.
+/// A theme built for 0.9.0 loads on this host.
 #[test]
-fn a_theme_built_for_0_8_0_loads() {
+fn a_theme_built_for_0_9_0_loads() {
     let dir = tempfile::tempdir().unwrap();
-    write_theme(dir.path(), "current", "ui_api = \"^0.8\"", &[]);
+    write_theme(dir.path(), "current", "ui_api = \"^0.9\"", &[]);
     let mut host = composed(|h| h.discover(dir.path()));
     host.ui.start().unwrap();
 
@@ -295,7 +295,7 @@ fn a_screen_that_exports_the_wrong_name_is_refused_with_the_file_named() {
 #[test]
 fn the_default_settings_screen_maps_a_folder_through_the_host() {
     let plugin = launcher_testkit::StubPlugin::from_toml(
-        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
          [[permissions.filesystem]]\nfolder = \"games\"",
     );
     let mut host = composed(|h| h.plugin(plugin));
@@ -370,7 +370,7 @@ export component HomeScreen inherits Rectangle {
 fn the_default_settings_screen_edits_a_folder_with_the_keys() {
     use slint::platform::{Key, WindowEvent};
     let plugin = launcher_testkit::StubPlugin::from_toml(
-        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
          [[permissions.filesystem]]\nfolder = \"games\"",
     );
     let mut host = composed(|h| h.plugin(plugin));
@@ -525,7 +525,7 @@ fn the_default_theme_works_with_the_classic_theme_removed() {
 /// The view properties no built-in theme, kit file or the fixture theme reads: data for a
 /// theme that shows it. Each one here is on purpose; a property nothing reads that isn't here
 /// fails the test below.
-const READ_BY_NO_BUILT_IN_THEME: [&str; 5] = [
+const READ_BY_NO_BUILT_IN_THEME: [&str; 4] = [
     // The selected game's key: the theme switch test reads it back through a new theme.
     "game",
     // The Game Catalog's sources; the built-in themes show them through the plugin's page.
@@ -534,8 +534,6 @@ const READ_BY_NO_BUILT_IN_THEME: [&str; 5] = [
     "settings",
     // The installed themes; the built-in themes list them through the plugin list.
     "themes",
-    // A plugin's page is open; the built-in themes read the screen instead.
-    "has-plugin-page",
 ];
 
 /// Every `Vm` property is read by a Slint file: the kit, a built-in theme or the fixture theme.

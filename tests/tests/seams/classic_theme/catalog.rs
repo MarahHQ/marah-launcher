@@ -213,7 +213,8 @@ fn back_from_a_game_s_details_the_catalog_is_where_it_was() {
     }
     rest(&mut host);
     host.settle();
-    let selected = host.core().view().catalog.games.games.into_iter().find(|g| g.selected).expect("a selection").title;
+    let grid = host.core().view().catalog.games;
+    let selected = grid.games[grid.selected.expect("a selection")].title.clone();
     let place = |host: &Composed| {
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(host.instance(), "default-game")
             .find(|g| g.accessible_value().as_deref() == Some(selected.as_str()))
@@ -264,6 +265,42 @@ fn the_catalog_loads_only_the_covers_near_the_screen() {
     assert!(wanted.iter().all(|(_, size, _)| *size == launcher_ui_host::ImageSize::Thumb), "card-sized");
 }
 
+/// The covers a scroll brings near the screen are asked for: a render after the grid moves binds
+/// its cards again, also when no data changed.
+#[test]
+fn scrolling_the_catalog_asks_for_the_covers_that_come_near() {
+    use slint::platform::Key;
+    let mut host = composed(|h| {
+        h.plugin(FakeCatalog::new("emu-kyty").system("PS4").games([]).build().console("PS5"))
+            .plugin(FakeStore::new("store").covers().build())
+            .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+    });
+    host.ui.start().unwrap();
+    let topics: Vec<serde_json::Value> = (0..60u32)
+        .map(|n| {
+            serde_json::json!({ "id": (n + 1).to_string(), "title": format!("[PS5] Game {n:03}"),
+            "magnet": format!("magnet:?xt=urn:btih:{:040x}", n + 1), "published_at": "2026-01-01",
+            "game_info": { "name": format!("Game {n:03}"), "title_id": format!("PPSA{:05}", n + 1) } })
+        })
+        .collect();
+    host.serve_catalog(&[("ps5", serde_json::json!(topics))]);
+    host.resize(1600.0, 900.0);
+    host.dispatch(Command::Navigate(launcher_core::Route::Catalog));
+    host.advance(std::time::Duration::from_millis(100));
+    host.settle();
+    host.pump();
+    let last = host.core().view().catalog.games.games.last().and_then(|g| g.cover.clone()).expect("a cover");
+    let asked = |host: &Composed| host.ui.images_asked().iter().any(|(image, _, _)| *image == last);
+    assert!(!asked(&host), "the last card is far from the screen");
+
+    for _ in 0..12 {
+        host.navigate(Key::PageDown);
+    }
+    host.settle();
+    host.pump();
+    assert!(asked(&host), "the last card came near: its cover is asked for");
+}
+
 #[test]
 fn the_catalog_s_header_says_when_the_list_was_updated_and_how_many_games_of_all_show() {
     let home = tempfile::tempdir().unwrap();
@@ -306,7 +343,7 @@ fn the_catalog_says_loading_catalog_until_the_catalogs_are_read() {
         h.plugin(FakeCatalog::new("emu-kyty").system("PS4").games([]).build().console("PS5")).plugin(
             launcher_testkit::StubPlugin::from_toml(
                 "id = \"slow-catalog\"\nkind = \"service\"\nname = \"Slow\"\nversion = \"1.0.0\"\n\
-                 host_api = \"^0.8\"\ncapabilities = [\"releases\"]",
+                 host_api = \"^0.9\"\ncapabilities = [\"releases\"]",
             )
             .provides(move |_| {
                 Ok(launcher_api::Provided {

@@ -5,15 +5,17 @@ use crate::common::*;
 use launcher_core::Command;
 use launcher_ui_api::ScreenId;
 
-/// Each group of Home as (platform, how many games, titles, the selected game's index).
-fn groups(host: &Composed) -> Vec<(String, usize, Vec<String>, Option<usize>)> {
-    let view = host.core().view();
-    view.home
-        .groups
+/// Each group of Home as (platform, how many games, the titles of Home's games on it, whether
+/// Home's selected game is on it). Here each platform is its own system.
+fn groups(host: &Composed) -> Vec<(String, usize, Vec<String>, bool)> {
+    let home = host.core().view().home;
+    let selected = home.selected.map(|i| home.games[i].platform.clone());
+    home.groups
         .iter()
         .map(|g| {
-            let titles = g.games.iter().map(|c| c.title.clone()).collect();
-            (g.platform.clone(), g.games.len(), titles, g.selected)
+            let on = home.games.iter().filter(|c| c.platform == g.platform);
+            let titles = on.map(|c| c.title.clone()).collect();
+            (g.platform.clone(), g.count, titles, selected.as_ref() == Some(&g.platform))
         })
         .collect()
 }
@@ -40,20 +42,21 @@ fn the_library_is_grouped_by_platform() {
         found,
         [
             // The first game by title is selected once the library loads.
-            ("PS4".to_owned(), 2, vec!["Alpha".to_owned(), "Beta".to_owned()], Some(0)),
-            ("PS5".to_owned(), 1, vec!["Gamma".to_owned()], None),
+            ("PS4".to_owned(), 2, vec!["Alpha".to_owned(), "Beta".to_owned()], true),
+            ("PS5".to_owned(), 1, vec!["Gamma".to_owned()], false),
         ]
     );
 }
 
 #[test]
-fn a_group_points_at_the_selected_game_when_it_holds_it() {
+fn the_selected_game_is_on_its_group_s_platform() {
     let mut host = two_platforms();
     host.dispatch(Command::Select("emu-a:G1".parse().unwrap()));
+    let home = host.core().view().home;
+    assert_eq!(home.games[home.selected.expect("a selection")].title, "Beta");
     let found = groups(&host);
-    let ps4 = found.iter().find(|g| g.0 == "PS4").unwrap();
-    assert_eq!(ps4.2[ps4.3.expect("PS4 holds the selected game")], "Beta");
-    assert_eq!(found.iter().find(|g| g.0 == "PS5").unwrap().3, None);
+    assert!(found.iter().find(|g| g.0 == "PS4").unwrap().3, "PS4 holds the selected game");
+    assert!(!found.iter().find(|g| g.0 == "PS5").unwrap().3);
 }
 
 #[test]

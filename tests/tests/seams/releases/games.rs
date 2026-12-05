@@ -170,6 +170,16 @@ async fn the_card_is_selected_when_any_of_its_versions_is() {
     let grid = t.core.view().catalog.games;
     assert_eq!(grid.selected, Some(0));
     assert_eq!(grid.games[0].key, ASTRO_PS4);
+
+    // A move keeps the Catalog's cards and finds the selected one again, as a whole build does.
+    t.core.check_partial_views(true);
+    let quest = grid.games[1].key.clone();
+    t.core.dispatch(Command::Select(quest.parse().unwrap())).await.unwrap();
+    let before = t.core.view_after(t.core.view(), &[launcher_core::Area::Selection]);
+    assert_eq!(before.catalog.games.selected, Some(1));
+    t.core.dispatch(Command::Select(ASTRO_PS5.parse().unwrap())).await.unwrap();
+    let after = t.core.view_after(before, &[launcher_core::Area::Selection]);
+    assert_eq!(after.catalog.games.selected, Some(0), "the card of both versions");
 }
 
 #[tokio::test]

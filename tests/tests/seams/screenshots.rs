@@ -690,13 +690,13 @@ fn shoot_genres(window: &MinimalSoftwareWindow, out: &Path) {
 /// to right and right to left, as `classic[-rtl]-trailer[-hidden|-paused].png`. No frame comes,
 /// so the picture is black.
 fn shoot_trailer(window: &MinimalSoftwareWindow, out: &Path) {
-    use launcher_ui_host::TrailerStatus;
+    use launcher_ui_host::PlayerStatus;
     for (direction, prefix) in [("ltr", "classic"), ("rtl", "classic-rtl")] {
         let mut host = composed_on_current_platform(|h| {
             h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha"]).build())
                 .plugin(FakeStore::new("store").knows("CUSA00000", 4.5, "").build())
         });
-        host.ui.set_trailers_available(true);
+        host.ui.set_can_play_in_window(true);
         host.ui.start().unwrap();
         host.dispatch(Command::SetThemeOption { key: "direction".into(), value: direction.into() });
         host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
@@ -704,7 +704,8 @@ fn shoot_trailer(window: &MinimalSoftwareWindow, out: &Path) {
         host.load_images();
         let text: slint::SharedString = "t".into();
         host.instance().window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text });
-        let playing = TrailerStatus { playing: true, loading: false, position: 42.0, duration: 130.0 };
+        let playing =
+            PlayerStatus { playing: true, loading: false, position: 42.0, duration: 130.0, ..PlayerStatus::default() };
         host.ui.set_trailer(Some(playing.clone()));
         host.ui.render().unwrap();
         shoot_strip(window, out, &format!("{prefix}-trailer-open"));
@@ -715,7 +716,7 @@ fn shoot_trailer(window: &MinimalSoftwareWindow, out: &Path) {
             slint::platform::update_timers_and_animations();
         }
         shoot(window, &out.join(format!("{prefix}-trailer-hidden.png")));
-        host.ui.set_trailer(Some(TrailerStatus { playing: false, ..playing }));
+        host.ui.set_trailer(Some(PlayerStatus { playing: false, ..playing }));
         host.ui.render().unwrap();
         shoot(window, &out.join(format!("{prefix}-trailer-paused.png")));
     }
@@ -726,7 +727,8 @@ fn shoot_trailer(window: &MinimalSoftwareWindow, out: &Path) {
 /// over the keys and the letters with Shift on as `classic-keyboard.png`, the symbols as
 /// `classic-keyboard-symbols.png`, then at the smallest and largest size, at a 1.5 scale factor
 /// and right to left, as `classic-keyboard-<percent>.png`, `classic-keyboard-scale-150.png` and
-/// `classic-rtl-keyboard.png`. The keys are drawn on whole pixels at every one of them.
+/// `classic-rtl-keyboard.png`. Then the Arabic letters in each built-in theme (see
+/// [`shoot_arabic_keyboard`]). The keys are drawn on whole pixels at every one of them.
 fn shoot_keyboard(window: &MinimalSoftwareWindow, out: &Path) {
     use launcher_ui_host::PadButton;
     let mut host = composed_on_current_platform(|h| {
@@ -769,6 +771,45 @@ fn shoot_keyboard(window: &MinimalSoftwareWindow, out: &Path) {
     window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
     host.dispatch(Command::SetThemeOption { key: "direction".into(), value: "rtl".into() });
     shoot(window, &out.join("classic-rtl-keyboard.png"));
+    host.dispatch(Command::SetThemeOption { key: "direction".into(), value: "ltr".into() });
+    shoot_arabic_keyboard(&mut host, window, out, "classic");
+    // The same in the Default theme, from its Home: Cross on "All games" is the Library.
+    host.dispatch(Command::Pref(Pref::KeyboardLanguage, "en".into()));
+    host.ui.switch(&id(theme_default::ID)).unwrap();
+    host.dispatch(Command::Navigate(Route::Home));
+    follow(&mut host);
+    for button in [PadButton::South, PadButton::North] {
+        pad(&mut host, button);
+    }
+    shoot_arabic_keyboard(&mut host, window, out, "default");
+}
+
+/// The open keyboard switched to Arabic with L2, with a few letters typed, as
+/// `<theme>-keyboard-arabic.png`, and with Shift on as `<theme>-keyboard-arabic-shift.png`.
+fn shoot_arabic_keyboard(host: &mut Composed, window: &MinimalSoftwareWindow, out: &Path, theme: &str) {
+    use launcher_ui_host::PadButton;
+    let mut pad = |button: PadButton| {
+        host.ui.pad(button).unwrap();
+        follow(host);
+        follow(host);
+    };
+    pad(PadButton::LeftTrigger);
+    // A few letters from the rows under the highlight.
+    for button in [PadButton::Down, PadButton::Down, PadButton::Right, PadButton::South] {
+        pad(button);
+    }
+    for button in
+        [PadButton::Right, PadButton::Right, PadButton::Right, PadButton::South, PadButton::Right, PadButton::South]
+    {
+        pad(button);
+    }
+    for button in [PadButton::Right, PadButton::Right, PadButton::Right, PadButton::South] {
+        pad(button);
+    }
+    shoot(window, &out.join(format!("{theme}-keyboard-arabic.png")));
+    pad(PadButton::LeftShoulder);
+    shoot(window, &out.join(format!("{theme}-keyboard-arabic-shift.png")));
+    pad(PadButton::LeftShoulder);
 }
 
 /// The machine's settings as the whole screen, over a fake system plugin: the top bar's icons
@@ -1395,6 +1436,481 @@ shots! {
     the_stick_s_disks_with_none_offered => shoot_disks_reason,
     a_game_s_own_settings => shoot_game_settings,
     send_ratings => shoot_send_ratings,
+    the_media_library => shoot_media_library,
+    the_video_player => shoot_video_player,
+    the_player_of_a_stream => shoot_video_stream,
+    media_right_to_left => shoot_media_rtl,
+    the_kit_s_media_pages => shoot_kit_media,
+    a_side_sheet_over_its_screen => shoot_sheet_over_screens,
+}
+
+/// The kit's own Media pages, in a theme that draws none of its own (`fixture-grid`): the Media
+/// Catalog with more sources than its chips' row holds and the keys on a chip far along it, as
+/// `kit-media-catalog.png`, and the Media Library, as `kit-media-library.png`.
+fn shoot_kit_media(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    use slint::platform::Key;
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().to_path_buf();
+    let names = [
+        "cats", "dogs", "birds", "fish", "horses", "lions", "tigers", "bears", "wolves", "foxes", "owls", "frogs",
+        "bees", "ants",
+    ];
+    let shelf = Shelf::with(names.iter().enumerate().map(|(n, name)| source(name, &[(n as u32 + 1, 3)])).collect());
+    let mut host = composed_on_current_platform(|h| h.discover(&fixture_themes()).home(&dir).plugin(plugin(shelf)));
+    host.ui.start().unwrap();
+    host.ui.switch(&id("fixture-grid")).unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.video_loaded);
+    host.dispatch(Command::Navigate(Route::MediaCatalog));
+    follow(&mut host);
+    // Up from the grid to the chips, and on along them.
+    key(&mut host, Key::UpArrow);
+    for _ in 0..11 {
+        key(&mut host, Key::RightArrow);
+    }
+    follow(&mut host);
+    shoot(window, &out.join("kit-media-catalog.png"));
+    host.dispatch(Command::Navigate(Route::MediaLibrary));
+    follow(&mut host);
+    shoot(window, &out.join("kit-media-library.png"));
+    not_blank(out, &["kit-media-catalog", "kit-media-library"]);
+}
+
+/// The Media Catalog right to left, in each built-in theme, with more sources than its chips'
+/// row holds: the keys on a chip far along the row, as `<theme>-rtl-media-chips.png`; the sort
+/// list open, as `<theme>-rtl-media-sort.png`; and a card's Media Hub, as
+/// `<theme>-rtl-media-hub.png`.
+fn shoot_media_rtl(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    use slint::platform::Key;
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().to_path_buf();
+    let names = [
+        "cats", "dogs", "birds", "fish", "horses", "lions", "tigers", "bears", "wolves", "foxes", "owls", "frogs",
+        "bees", "ants",
+    ];
+    let shelf = Shelf::with(names.iter().enumerate().map(|(n, name)| source(name, &[(n as u32 + 1, 3)])).collect());
+    let mut host = composed_on_current_platform(|h| h.home(&dir).plugin(plugin(shelf.clone())));
+    host.ui.start().unwrap();
+    host.dispatch(Command::SetThemeOption { key: "direction".into(), value: "rtl".into() });
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.video_loaded);
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::SetThemeOption { key: "direction".into(), value: "rtl".into() });
+        host.dispatch(Command::Navigate(Route::MediaCatalog));
+        follow(&mut host);
+        // Up from the grid to the bar, then to the chips, and on along them: Left, right to left.
+        key(&mut host, Key::UpArrow);
+        key(&mut host, Key::UpArrow);
+        for _ in 0..9 {
+            key(&mut host, Key::LeftArrow);
+        }
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-rtl-media-chips.png")));
+        // Down to the bar: ✕ on Sort opens its list.
+        key(&mut host, Key::DownArrow);
+        key(&mut host, Key::LeftArrow);
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-rtl-media-sort.png")));
+        key(&mut host, Key::Escape);
+        key(&mut host, Key::DownArrow);
+        // The focused card's Download pill, mirrored.
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-rtl-media-card-action.png")));
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-rtl-media-hub.png")));
+        host.dispatch(Command::Navigate(Route::Home));
+    }
+    not_blank(
+        out,
+        &[
+            "classic-rtl-media-chips",
+            "classic-rtl-media-sort",
+            "classic-rtl-media-hub",
+            "default-rtl-media-chips",
+            "default-rtl-media-sort",
+            "default-rtl-media-hub",
+        ],
+    );
+}
+
+/// A Media Catalog video that streams, in each built-in theme, with the player's Download
+/// button, as `<theme>-video-stream.png`.
+fn shoot_video_stream(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    use launcher_core::MediaCmd;
+    use launcher_ui_host::PlayerStatus;
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().to_path_buf();
+    let shelf = Shelf::with(vec![source("cats", &[(1, 3)])]);
+    let file =
+        launcher_api::VideoFile { size: Some(1000), extension: "mp4".into(), pieces: true, ..Default::default() };
+    shelf.files("cats/1", vec![file]);
+    shelf.bytes("cats/1", vec![7; 1000]);
+    let mut host = composed_on_current_platform(|h| h.home(&dir).plugin(plugin(shelf.clone())));
+    host.ui.set_can_play_in_window(true);
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.video_loaded);
+    // A frame: a sky over a field.
+    let mut frame = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(640, 360);
+    let width = frame.width() as usize;
+    for (at, px) in frame.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (at % width, at / width);
+        let shade = (x * 120 / width) as u8;
+        *px = if y < 220 {
+            slint::Rgba8Pixel::new(120 + shade, 170 + shade / 2, 230, 255)
+        } else {
+            slint::Rgba8Pixel::new(40, 110 + shade, 50, 255)
+        };
+    }
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Navigate(Route::MediaCatalog));
+        host.dispatch(Command::Media(MediaCmd::Stream { plugin: id("shelf"), video: "cats/1".into() }));
+        host.ui.set_video(Some(PlayerStatus {
+            playing: true,
+            position: 41.0,
+            duration: 95.0,
+            volume: 80.0,
+            ..PlayerStatus::default()
+        }));
+        host.ui.render().unwrap();
+        host.ui.show_video_frame(frame.clone());
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-stream.png")));
+        host.on_request(launcher_ui_host::UiRequest::Video(launcher_ui_host::VideoRequest::Close)).unwrap();
+        host.run_work();
+        host.dispatch(Command::Navigate(Route::Home));
+    }
+    not_blank(out, &["classic-video-stream", "default-video-stream"]);
+}
+
+/// A video of the Media Library playing in the window, in each built-in theme, with two audio
+/// tracks, subtitles, and the group's next video named, as `<theme>-video-player.png`; and the Media
+/// Library back after the player closes, as `<theme>-video-closed.png`.
+fn shoot_video_player(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    use launcher_core::MediaCmd;
+    use launcher_ui_host::PlayerStatus;
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("Videos/Marah");
+    for (dir, card) in [
+        ("Cartoons", serde_json::json!({ "format": 1, "kind": "group", "title": "Cartoons" })),
+        (
+            "Cartoons/Jerry",
+            serde_json::json!({ "format": 1, "kind": "video", "title": "Jerry's cheese", "file": "v.mp4" }),
+        ),
+        (
+            "Cartoons/Tom",
+            serde_json::json!({ "format": 1, "kind": "video", "title": "Tom and the mouse", "file": "v.mp4" }),
+        ),
+    ] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::write(root.join(dir).join("v.mp4"), b"v").unwrap();
+        std::fs::write(root.join(dir).join("launcher_media.json"), card.to_string()).unwrap();
+    }
+    let dir = home.path().to_path_buf();
+    let mut host =
+        composed_on_current_platform(|h| h.home(&dir).plugin(plugin(Shelf::with(vec![source("cats", &[(1, 3)])]))));
+    host.ui.set_can_play_in_window(true);
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.library_loaded);
+    let jerry = root.join("Cartoons/Jerry").to_string_lossy().into_owned();
+    // A frame: a sky over a sea.
+    let mut frame = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(640, 360);
+    let width = frame.width() as usize;
+    for (at, px) in frame.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (at % width, at / width);
+        let shade = (x * 120 / width) as u8;
+        *px = if y < 200 {
+            slint::Rgba8Pixel::new(90 + shade, 150 + shade / 2, 220, 255)
+        } else {
+            slint::Rgba8Pixel::new(20, 60 + shade, 120, 255)
+        };
+    }
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Navigate(Route::MediaLibrary));
+        host.dispatch(Command::Media(MediaCmd::Play(jerry.clone())));
+        host.ui.set_video(Some(PlayerStatus {
+            playing: true,
+            position: 312.0,
+            duration: 754.0,
+            volume: 80.0,
+            audio: "ara".into(),
+            subtitles: "English".into(),
+            audio_tracks: 2,
+            subtitle_tracks: 1,
+            ..PlayerStatus::default()
+        }));
+        host.ui.render().unwrap();
+        host.ui.show_video_frame(frame.clone());
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-player.png")));
+        host.on_request(launcher_ui_host::UiRequest::Video(launcher_ui_host::VideoRequest::Close)).unwrap();
+        host.run_work();
+        // The screens hidden under the player show again.
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-closed.png")));
+        host.dispatch(Command::Navigate(Route::Home));
+    }
+    not_blank(out, &["classic-video-player", "default-video-player", "classic-video-closed", "default-video-closed"]);
+}
+
+/// Settings over the screen it opened from, in each built-in theme: over the Media Library, as
+/// `<theme>-settings-over-media.png`, with the Media Library and its art under the sheet (the
+/// first card's red cover, checked in the picture); over the games' Library, as
+/// `<theme>-settings-over-library.png`; and over the Game Catalog, as
+/// `<theme>-settings-over-catalog.png`.
+fn shoot_sheet_over_screens(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("Videos/Marah");
+    for (dir, card) in [
+        ("Cartoons", serde_json::json!({ "format": 1, "kind": "group", "title": "Cartoons" })),
+        ("Sea", serde_json::json!({ "format": 1, "kind": "video", "title": "The sea at night", "file": "v.mp4" })),
+    ] {
+        std::fs::create_dir_all(root.join(dir).join("launcher_art")).unwrap();
+        std::fs::write(root.join(dir).join("v.mp4"), b"v").unwrap();
+        // Red: the backdrop's art under the sheet shows it.
+        std::fs::write(root.join(dir).join("launcher_art/cover.png"), picture(320, 180, [230, 20, 20], [230, 20, 20]))
+            .unwrap();
+        let mut card = card;
+        card["art"] = serde_json::json!({ "cover": "launcher_art/cover.png" });
+        std::fs::write(root.join(dir).join("launcher_media.json"), card.to_string()).unwrap();
+    }
+    let dir = home.path().to_path_buf();
+    let mut host = composed_on_current_platform(|h| {
+        h.home(&dir)
+            .plugin(
+                FakeCatalog::new("emu-a")
+                    .system("PS5")
+                    .playable()
+                    .games(["Alpha", "Beta", "Gamma"])
+                    .build()
+                    .console("PS5"),
+            )
+            .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+            .plugin(plugin(Shelf::with(vec![source("cats", &[(1, 3)])])))
+    });
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.library_loaded);
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        for (route, name) in [(Route::MediaLibrary, "media"), (Route::Library, "library"), (Route::Catalog, "catalog")]
+        {
+            let catalog = route == Route::Catalog;
+            host.dispatch(Command::Navigate(route));
+            if catalog {
+                // The bundled catalogs are read once the Catalog opens.
+                host.until(Area::Catalogs, |core| core.view().catalog.games.total > 0);
+            }
+            follow(&mut host);
+            host.dispatch(Command::Navigate(Route::Settings));
+            follow(&mut host);
+            host.load_images();
+            follow(&mut host);
+            let shot = out.join(format!("{theme}-settings-over-{name}.png"));
+            shoot(window, &shot);
+            if name == "media" {
+                // The backdrop between the cards and the sheet, where the washes are lightest:
+                // the first card's red cover, not the dark blue of no art.
+                let png = image::open(&shot).unwrap().to_rgba8();
+                let (mut red, mut blue) = (0u64, 0u64);
+                for y in 150..500 {
+                    for x in 430..466 {
+                        let p = png.get_pixel(x, y);
+                        red += u64::from(p[0]);
+                        blue += u64::from(p[2]);
+                    }
+                }
+                assert!(red > blue, "{theme}: the Media Library's art under Settings: red {red}, blue {blue}");
+            }
+            host.dispatch(Command::Back);
+            host.dispatch(Command::Navigate(Route::Home));
+            follow(&mut host);
+        }
+    }
+    not_blank(
+        out,
+        &[
+            "classic-settings-over-media",
+            "default-settings-over-media",
+            "classic-settings-over-library",
+            "default-settings-over-library",
+            "classic-settings-over-catalog",
+            "default-settings-over-catalog",
+        ],
+    );
+}
+
+/// The Media Library in each built-in theme: its top with a group, a favorite and covers, as
+/// `<theme>-media-library.png`; a group's page, as `<theme>-media-group.png`; a card's menu, as
+/// `<theme>-video-menu.png`; its Edit card sheet, as `<theme>-video-edit.png`; the Media Hub of a
+/// video stopped part way, as `<theme>-media-hub-resume.png`, and of a favorite with a cover, as
+/// `<theme>-media-hub.png`; the Media Catalog, as `<theme>-media-catalog.png`; and its first
+/// card's Media Hub, as `<theme>-media-hub-catalog.png`.
+fn shoot_media_library(window: &MinimalSoftwareWindow, out: &Path) {
+    use crate::media::{Shelf, plugin, source};
+    use launcher_core::MediaCmd;
+    use slint::platform::Key;
+    window.set_size(slint::PhysicalSize::new(WIDTH, HEIGHT));
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path().join("Videos/Marah");
+    let card = |dir: &Path, card: serde_json::Value, cover: Option<Vec<u8>>| {
+        std::fs::create_dir_all(dir.join("launcher_art")).unwrap();
+        let mut card = card;
+        if let Some(bytes) = cover {
+            std::fs::write(dir.join("launcher_art/cover.png"), bytes).unwrap();
+            card["art"] = serde_json::json!({ "cover": "launcher_art/cover.png" });
+        }
+        std::fs::write(dir.join("launcher_media.json"), card.to_string()).unwrap();
+    };
+    let video = |title: &str, favorite: bool| {
+        serde_json::json!({ "format": 1, "kind": "video", "title": title, "file": "v.mp4", "seconds": 754,
+            "favorite": favorite, "source": { "channel": "Cartoon Channel", "link": format!("https://t.me/c/{title}") } })
+    };
+    card(
+        &root.join("Cartoons"),
+        serde_json::json!({ "format": 1, "kind": "group", "title": "Cartoons" }),
+        Some(picture(320, 180, [40, 90, 200], [200, 60, 120])),
+    );
+    card(
+        &root.join("Cartoons/Tom"),
+        video("Tom and the mouse", false),
+        Some(picture(320, 180, [200, 120, 30], [90, 30, 10])),
+    );
+    card(&root.join("Cartoons/Jerry"), video("Jerry's cheese", true), None);
+    // A group with no cover: the theme's cover for groups.
+    card(&root.join("Holidays"), serde_json::json!({ "format": 1, "kind": "group", "title": "Holidays" }), None);
+    card(&root.join("Holidays/Beach"), video("Beach", false), None);
+    let mut sea = video("A day at the sea, with a long title that wraps", true);
+    (sea["width"], sea["height"]) = (1920.into(), 1080.into());
+    card(&root.join("Sea"), sea, Some(picture(320, 180, [20, 160, 180], [10, 40, 90])));
+    std::fs::write(root.join("Sea/v.mp4"), vec![0u8; 1_200_000]).unwrap();
+    let mut hills = video("Hills", false);
+    hills["position"] = serde_json::json!(300.0);
+    card(&root.join("Hills"), hills, None);
+    std::fs::write(root.join("Birthday.mp4"), b"v").unwrap();
+    let dir = home.path().to_path_buf();
+    let mut cats = source("cats", &[(1, 3)]);
+    (cats.videos[0].size, cats.videos[0].width, cats.videos[0].height) = (Some(1_400_000_000), Some(1280), Some(720));
+    let shelf = Shelf::with(vec![cats]);
+    let file = "https://cdn.example/file/cats-1.mp4";
+    shelf.files(
+        "cats/1",
+        vec![launcher_api::VideoFile { url: file.into(), size: Some(400_000), extension: "mp4".into(), pieces: false }],
+    );
+    let mut host = composed_on_current_platform(|h| h.home(&dir).plugin(plugin(shelf.clone())));
+    host.test.http.serve(file, vec![7; 400_000]);
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.library_loaded);
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Media(MediaCmd::Show(launcher_core::LibraryShow::All)));
+        host.dispatch(Command::Navigate(Route::MediaLibrary));
+        // The first card's art fades in behind the page.
+        for _ in 0..4 {
+            follow(&mut host);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-media-library.png")));
+        // Hills, focused: its Resume pill shows over the foot of its cover.
+        for _ in 0..4 {
+            key(&mut host, Key::RightArrow);
+        }
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-media-card-action.png")));
+        for _ in 0..4 {
+            key(&mut host, Key::LeftArrow);
+        }
+        key(&mut host, Key::RightArrow);
+        key(&mut host, Key::Menu);
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-menu.png")));
+        for _ in 0..4 {
+            key(&mut host, Key::DownArrow);
+        }
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-edit.png")));
+        key(&mut host, Key::Escape);
+        key(&mut host, Key::Escape);
+        // Hills, stopped at 5:00: ✕ opens its Media Hub, with Resume and Play from the start.
+        for _ in 0..3 {
+            key(&mut host, Key::RightArrow);
+        }
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-media-hub-resume.png")));
+        key(&mut host, Key::Escape);
+        // The sea, a favorite with a cover, its quality and its size: Back came to Hills.
+        key(&mut host, Key::LeftArrow);
+        key(&mut host, Key::LeftArrow);
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-media-hub.png")));
+        key(&mut host, Key::Escape);
+        let group = host.core().view().media.library_cards[0].id.clone();
+        host.dispatch(Command::Navigate(Route::MediaGroup(group)));
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-media-group.png")));
+        host.dispatch(Command::Navigate(Route::MediaCatalog));
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-media-catalog.png")));
+        // The first card's Media Hub: Download, and Open post.
+        key(&mut host, Key::Return);
+        follow(&mut host);
+        host.load_images();
+        shoot(window, &out.join(format!("{theme}-media-hub-catalog.png")));
+        host.dispatch(Command::Navigate(Route::Home));
+    }
+    // A video downloading, on Downloads: the same card as a game download's.
+    let _held = host.test.http.hold_after(file, 150_000);
+    host.dispatch(Command::Media(MediaCmd::Download { plugin: id("shelf"), video: "cats/1".into() }));
+    run_until(&host, 5_000, |core| core.view().downloads.jobs.iter().any(|j| j.received == 150_000));
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Navigate(Route::Downloads));
+        follow(&mut host);
+        shoot(window, &out.join(format!("{theme}-video-download.png")));
+    }
+    not_blank(
+        out,
+        &[
+            "classic-media-library",
+            "default-media-library",
+            "classic-media-catalog",
+            "default-media-catalog",
+            "classic-media-hub",
+            "default-media-hub",
+        ],
+    );
 }
 
 /// The stick's disks step with no disk offered, in each built-in theme: the installer couldn't
@@ -1828,8 +2344,9 @@ fn library(home: &Path) -> Composed {
 
 /// Fails unless the card that holds the element labelled `inside` has round corners in the
 /// picture `name`: its top-left corner shows what is outside the card, not the card's fill. The
-/// card's edges are found from the element: left from its middle and up from it, the first dark
-/// pixel is outside.
+/// card's edges are found from the element: left from its middle and up from it, the card ends
+/// where the color jumps from one pixel to the next. What shows outside, a dark wash or a dimmed
+/// screen, doesn't move them.
 fn round_corners(host: &Composed, out: &Path, name: &str, inside: &str) {
     round_corners_of(host, out, name, inside, 0);
 }
@@ -1841,11 +2358,35 @@ fn round_corners_of(host: &Composed, out: &Path, name: &str, inside: &str, nth: 
     let element = found.unwrap_or_else(|| panic!("{name}: no {inside} number {nth}"));
     let (at, size) = (element.absolute_position(), element.size());
     let (x, y) = ((at.x as u32).saturating_sub(4), (at.y + size.height / 2.0) as u32);
-    let dark = |p: &image::Rgba<u8>| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) < 45;
-    let left = (0..x).rev().find(|&i| dark(png.get_pixel(i, y))).expect("the card's left edge") + 1;
-    let top = (0..y).rev().find(|&j| dark(png.get_pixel(x, j))).expect("the card's top edge") + 1;
+    let near = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| (0..3).all(|c| a[c].abs_diff(b[c]) <= 12);
+    // The card's first column and row: the pixel past them is not near theirs.
+    let left =
+        (1..=x).rev().find(|&i| !near(png.get_pixel(i, y), png.get_pixel(i - 1, y))).expect("the card's left edge");
+    let top =
+        (1..=y).rev().find(|&j| !near(png.get_pixel(x, j), png.get_pixel(x, j - 1))).expect("the card's top edge");
     let fill = png.get_pixel(left + 8, y);
     // One pixel in: outside even a small card's curve, still in a square card's fill.
+    let corner = png.get_pixel(left + 1, top + 1);
+    // Outside on the corner's own row: a dimmed screen behind can change from row to row.
+    let outside = png.get_pixel(left.saturating_sub(2), top + 1);
+    assert!(
+        near(corner, outside) && !near(corner, fill),
+        "{name}: the corner at ({}, {}) is {corner:?}, the card's fill {fill:?}, outside {outside:?}",
+        left + 1,
+        top + 1
+    );
+}
+
+/// [`round_corners_of`] for an element as big as the card's cover, such as a picture that
+/// fills it: the card's edges are the element's, not found from the pixels, as a dark picture
+/// has no edge to find.
+fn round_corners_at(host: &Composed, out: &Path, name: &str, filling: &str, nth: usize) {
+    let png = image::open(out.join(format!("{name}.png"))).unwrap().to_rgba8();
+    let found = i_slint_backend_testing::ElementHandle::find_by_accessible_label(host.instance(), filling).nth(nth);
+    let element = found.unwrap_or_else(|| panic!("{name}: no {filling} number {nth}"));
+    let (at, size) = (element.absolute_position(), element.size());
+    let (left, top) = (at.x.round() as u32, at.y.round() as u32);
+    let fill = png.get_pixel(left + 8, (at.y + size.height / 2.0) as u32);
     let corner = png.get_pixel(left + 1, top + 1);
     let outside = png.get_pixel(left.saturating_sub(3), top.saturating_sub(3));
     let near = |a: &image::Rgba<u8>, b: &image::Rgba<u8>| (0..3).all(|c| a[c].abs_diff(b[c]) <= 12);
@@ -1921,8 +2462,9 @@ fn a_game_without_a_cover_shows_round_corners_in_each_theme() {
         host.load_images();
         follow(&mut host);
         shoot(&window, &out.join(format!("{theme}-catalog-no-cover.png")));
-        // The second: the first has the focus, and its ring around it in Classic.
-        round_corners_of(&host, &out, &format!("{theme}-catalog-no-cover"), "cover-name", 1);
+        // The second: the first has the focus, and its ring around it in Classic. A game with
+        // no cover shows the theme's cover for games, as big as the card's cover.
+        round_corners_at(&host, &out, &format!("{theme}-catalog-no-cover"), "cover-stand-in", 1);
     }
 }
 
@@ -2189,7 +2731,7 @@ fn the_boot_screen_renders_a_plugin_s_question() {
             h.plugin(
                 launcher_testkit::StubPlugin::from_toml(
                     "id = \"asker\"\nkind = \"service\"\nname = \"Asker\"\nversion = \"1.0.0\"\n\
-                     host_api = \"^0.8\"\ncapabilities = [\"startup\"]",
+                     host_api = \"^0.9\"\ncapabilities = [\"startup\"]",
                 )
                 .provides(|_| {
                     Ok(launcher_api::Provided { startup: Some(std::sync::Arc::new(StartAsker)), ..Default::default() })
@@ -2331,4 +2873,141 @@ fn hide_on_a_game_on_two_consoles_asks_which_versions_in_each_theme() {
         assert_eq!(host.values("card-console"), ["PS5", "PS4"], "{theme}: Astro Drift's PS5 alone, and Quest");
     }
     not_blank(&out, &["classic-hide-versions", "default-hide-versions"]);
+}
+
+/// Telegram Channels' page with the app set, in each built-in theme, as
+/// `<theme>-telegram-account.png`: the App hash as dots, and the Telegram account block.
+#[test]
+fn the_telegram_page_hides_the_app_hash_in_each_theme() {
+    let (window, out) = offscreen();
+    let mut host = composed_on_current_platform(|h| {
+        h.built_in(launcher_api::PluginBox::code(telegram_channels::TelegramChannels::default()))
+    });
+    host.dispatch(Command::SetConfig {
+        plugin: id("telegram-channels"),
+        scope: launcher_api::ConfigScope::Emulator,
+        value: serde_json::json!({ "channels": ["@telegram"], "app_id": 12345, "app_hash": "0123456789abcdef" }),
+    });
+    host.ui.start().unwrap();
+    // The boot screen goes once the library is read.
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    run_until(&host, 2000, |core| !core.view().home.loading);
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Notice(launcher_core::NoticeCmd::DismissAll));
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        follow(&mut host);
+        shoot(&window, &out.join(format!("{theme}-telegram-account.png")));
+    }
+}
+
+/// Telegram's sign-in popup in each built-in theme, from a fake Telegram: on its QR code, as
+/// `<theme>-telegram-qr.png`, and on the phone number with a problem, as
+/// `<theme>-telegram-phone.png`.
+#[test]
+fn the_telegram_sign_in_popup_in_each_theme() {
+    use telegram_channels::sign_in::{PHONE, SIGN_IN, USE_PHONE};
+    let (window, out) = offscreen();
+    let telegram = crate::telegram_account::FakeTelegram::default();
+    let plugin = telegram_channels::TelegramChannels::with_telegram(std::sync::Arc::new(telegram));
+    let mut host = composed_on_current_platform(|h| h.built_in(launcher_api::PluginBox::code(plugin)));
+    host.dispatch(Command::SetConfig {
+        plugin: id("telegram-channels"),
+        scope: launcher_api::ConfigScope::Emulator,
+        value: serde_json::json!({ "channels": [], "app_id": 12345, "app_hash": "0123456789abcdef" }),
+    });
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    run_until(&host, 2000, |core| !core.view().home.loading);
+    let act = |host: &mut Composed, action: &str, text: &str| {
+        host.dispatch(Command::RunAction {
+            plugin: id("telegram-channels"),
+            action: action.into(),
+            game: None,
+            args: serde_json::json!({ "text": text }),
+        });
+    };
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Notice(launcher_core::NoticeCmd::DismissAll));
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        act(&mut host, SIGN_IN, "");
+        run_until(&host, 10_000, |core| {
+            core.view().plugin_page.and_then(|p| p.dialog).is_some_and(|d| !d.qr.is_empty())
+        });
+        follow(&mut host);
+        shoot(&window, &out.join(format!("{theme}-telegram-qr.png")));
+        act(&mut host, USE_PHONE, "");
+        act(&mut host, PHONE, "");
+        follow(&mut host);
+        shoot(&window, &out.join(format!("{theme}-telegram-phone.png")));
+        act(&mut host, telegram_channels::sign_in::CLOSE, "");
+        follow(&mut host);
+    }
+}
+
+/// Whether `window` still asks for frames once its screen has had time to settle: an animation
+/// that never ends (a ring that turns, a clock read where nothing shows) keeps the UI thread
+/// drawing 60 frames a second on a screen at rest.
+fn still_moves(window: &MinimalSoftwareWindow) -> bool {
+    let size = window.size();
+    let mut pixels = vec![PremultipliedRgbaColor::default(); (size.width * size.height) as usize];
+    for _ in 0..6 {
+        pass(Duration::from_millis(700));
+        slint::platform::update_timers_and_animations();
+        window.request_redraw();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, size.width as usize);
+        });
+    }
+    window.has_active_animations()
+}
+
+/// Each main screen of each built-in theme, at rest, draws no more frames: Home, the games'
+/// Library, Downloads, the Media Catalog, the Media Library and a group's page, and Settings.
+#[test]
+fn a_screen_at_rest_draws_no_more_frames_in_every_theme() {
+    use crate::media::{Shelf, plugin, source};
+    use launcher_core::MediaCmd;
+    let (window, _) = offscreen();
+    let home = tempfile::tempdir().unwrap();
+    let tom = home.path().join("Videos/Marah/Cartoons/Tom");
+    std::fs::create_dir_all(&tom).unwrap();
+    std::fs::write(
+        tom.parent().unwrap().join("launcher_media.json"),
+        r#"{"format":1,"kind":"group","title":"Cartoons"}"#,
+    )
+    .unwrap();
+    std::fs::write(tom.join("launcher_media.json"), r#"{"format":1,"kind":"video","title":"Tom","file":"v.mp4"}"#)
+        .unwrap();
+    let dir = home.path().to_path_buf();
+    let shelf = Shelf::with(vec![source("cats", &[(1, 3)])]);
+    let mut host = composed_on_current_platform(|h| h.home(&dir).plugin(plugin(shelf)));
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.library_loaded);
+    let cartoons =
+        host.core().view().media.library_groups.iter().find(|g| g.title == "Cartoons").unwrap().id.to_string();
+    let mut moving = Vec::new();
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Media(MediaCmd::Show(launcher_core::LibraryShow::All)));
+        for (name, route) in [
+            ("home", Route::Home),
+            ("library", Route::Library),
+            ("downloads", Route::Downloads),
+            ("media-catalog", Route::MediaCatalog),
+            ("media-library", Route::MediaLibrary),
+            ("media-group", Route::MediaGroup(cartoons.clone())),
+            ("settings", Route::Settings),
+        ] {
+            host.dispatch(Command::Navigate(route));
+            follow(&mut host);
+            if still_moves(&window) {
+                moving.push(format!("{theme} {name}"));
+            }
+        }
+    }
+    assert!(moving.is_empty(), "these screens still draw at rest: {moving:?}");
 }

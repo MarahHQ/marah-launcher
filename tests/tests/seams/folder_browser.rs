@@ -12,7 +12,7 @@ use launcher_testkit::{FakeHost, FakeSystem, StubPlugin, TestCore};
 /// A plugin that asks for the game folders.
 fn games_plugin() -> StubPlugin {
     StubPlugin::from_toml(
-        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+        "id = \"pc\"\nkind = \"emulator\"\nname = \"PC games\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
          [[permissions.filesystem]]\nfolder = \"games\"",
     )
 }
@@ -66,6 +66,69 @@ async fn use_is_refused_when_the_browser_restores() {
     browse(&t, BrowseCmd::Open { at: Some(at.path().into()), purpose: BrowsePurpose::Restore }).await.unwrap();
     let refused = browse(&t, BrowseCmd::Use).await.unwrap_err().to_string();
     assert!(refused.contains("not to pick a folder"), "{refused}");
+}
+
+/// New folder: a pick makes a folder in the folder shown and opens it, so Use picks it at once.
+#[tokio::test]
+async fn a_new_folder_is_made_in_the_folder_shown_and_opens_for_use() {
+    let at = tempfile::tempdir().unwrap();
+    let t = FakeHost::new().plugin(games_plugin()).boot_core().await;
+    browse(&t, pick(Some(at.path()))).await.unwrap();
+    browse(&t, BrowseCmd::NewFolder(" Roms ".into())).await.unwrap();
+    let made = at.path().join("Roms");
+    assert!(made.is_dir(), "made, its name trimmed");
+    let shown = t.core.view().browser;
+    assert_eq!(shown.shown, made.display().to_string(), "the browser opens it");
+    assert!(shown.entries.is_empty(), "{:?}", shown.entries);
+    browse(&t, BrowseCmd::Use).await.unwrap();
+    assert!(games(&t).as_array().unwrap().iter().any(|p| p == made.to_str().unwrap()), "{}", games(&t));
+}
+
+/// A new folder's name that is empty, holds a path, or is there already, and a folder that
+/// can't be written: each is refused with a notice that says why, and nothing is made.
+#[tokio::test]
+async fn a_new_folder_is_refused_and_says_why_for_a_bad_name_or_a_folder_that_can_t_be_written() {
+    let at = tempfile::tempdir().unwrap();
+    std::fs::create_dir(at.path().join("Roms")).unwrap();
+    let t = FakeHost::new().plugin(games_plugin()).boot_core().await;
+    assert!(browse(&t, BrowseCmd::NewFolder("x".into())).await.is_err(), "nothing open");
+    browse(&t, pick(Some(at.path()))).await.unwrap();
+    for (name, said) in [
+        ("  ", "No new folder: type a name for it"),
+        ("a/b", "No new folder: a folder name can't hold / or \\"),
+        ("..", "No new folder: a folder name can't be . or .."),
+        ("Roms", "No new folder: Roms is here already"),
+    ] {
+        // A refused name is the player's to fix, not a failed command: the notice says why.
+        browse(&t, BrowseCmd::NewFolder(name.into())).await.unwrap();
+        assert!(t.core.view().notices.iter().any(|n| n == said), "{name:?}: {:?}", t.core.view().notices);
+        assert_eq!(t.core.view().browser.shown, at.path().display().to_string(), "{name:?}: it stays");
+    }
+    let names: Vec<_> = std::fs::read_dir(at.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["Roms"], "nothing made");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = at.path().join("Roms");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes anywhere: then this part has nothing to test.
+        let root = std::fs::create_dir(locked.join("probe")).is_ok();
+        if !root {
+            browse(&t, BrowseCmd::Go(locked.clone())).await.unwrap();
+            browse(&t, BrowseCmd::NewFolder("New".into())).await.unwrap();
+            let notices = t.core.view().notices;
+            assert!(notices.iter().any(|n| n == "No new folder: this folder can't be written"), "{notices:?}");
+            assert!(!locked.join("New").exists());
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    // Only a pick makes a folder.
+    browse(&t, BrowseCmd::Open { at: Some(at.path().into()), purpose: BrowsePurpose::Restore }).await.unwrap();
+    let refused = browse(&t, BrowseCmd::NewFolder("Saves".into())).await.unwrap_err().to_string();
+    assert!(refused.contains("not to pick a folder"), "{refused}");
+    assert!(!at.path().join("Saves").exists());
 }
 
 #[tokio::test]
