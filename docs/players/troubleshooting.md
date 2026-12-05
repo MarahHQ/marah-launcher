@@ -27,7 +27,8 @@ settings. It then runs inside gamescope, which must be installed.
 `unar` for some RAR files. The release packages ship libarchive.
 
 **A trailer opens in the browser.** The launcher plays trailers in its window with libmpv.
-Without libmpv, it opens them in the browser.
+Without libmpv, it opens them in the browser. A video of the Media Library opens in your
+system's video player then.
 
 **A backup or a restore doesn't start.** The message says why. See
 [Restore](backup.md#restore).

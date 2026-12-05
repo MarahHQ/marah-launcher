@@ -78,14 +78,20 @@ With a mouse, click an item to open it. The mouse wheel scrolls.
 A text field opens an on-screen keyboard when you reach it with the controller. A physical
 keyboard types into the field, and the on-screen keyboard stays shut.
 
+The on-screen keyboard types English or Arabic. The globe key, or L2, changes the language.
+The keyboard keeps your choice, also after a restart. Until you change it, the keyboard is
+English, or Arabic when the layout is right to left. The Arabic letters follow the standard
+Arabic PC keyboard. Shift gives the harakat and the hamza forms (أ, إ, آ, ئ, ء, ؤ) for one key.
+
 | Controller | What it does |
 | --- | --- |
 | D-pad | Move between keys. In a search, Up from the numbers row reaches the row of matches or last searches. |
 | ✕ | Type the key |
 | □ | Delete |
 | △ | Space |
-| L1 | Shift, for one letter |
+| L1 | Shift, for one letter or one Arabic key |
 | R1 | Symbols |
+| L2 | English or Arabic |
 | R2 or Options | Done |
 | ○ | Close and keep the text |
 

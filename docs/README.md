@@ -11,6 +11,7 @@ one job. To install the launcher, start at the [README](../README.md).
 | [Finding games](players/finding-games.md) | Home, the Library, the search, the Game Hub and the Catalog |
 | [Downloads and installs](players/downloads.md) | Download a release, choose its files, install it, and add a game by hand |
 | [Playing](players/playing.md) | Start and close a game, and rate how it runs |
+| [Media](players/media.md) | Media mode: add Telegram channels and browse their videos |
 | [Emulators](players/emulators.md) | The Emulators screen, and what to know about each emulator |
 | [Settings](players/settings.md) | Every setting, the Themes screen and the power menu |
 | [Backup and restore](players/backup.md) | Back up your settings and saves, and restore them |

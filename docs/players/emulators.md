@@ -5,8 +5,8 @@ about each emulator the launcher ships.
 
 ## The Emulators screen
 
-Emulators lists the emulator plugins, then the service plugins (Game Catalog and PlayStation
-Store). Each row says whether the plugin is installed, and whether it is turned on. Press ✕ to
+Emulators lists the emulator plugins, then the service plugins (Game Catalog, PlayStation
+Store and Telegram Channels). Each row says whether the plugin is installed, and whether it is turned on. Press ✕ to
 open a plugin's page beside the list.
 
 A plugin's page has:

@@ -80,6 +80,34 @@ The launcher updates itself from Settings → Updates → **Marah Launcher updat
 
 [Getting started](docs/players/getting-started.md) has the keys and the next steps.
 
+## Videos from Telegram
+
+The **Telegram Channels** plugin lists the videos of Telegram channels you choose. You watch
+and download them in Media mode: the clapperboard in the top bar.
+
+1. Open **Emulators**, then **Telegram Channels**. Add each channel as `@name` or
+   `t.me/name`.
+2. Without a sign-in, the plugin reads each channel's public web page. Some channels hide it.
+
+To read those channels, and private channels you joined, sign in to your Telegram account.
+Telegram asks each app that signs in for an App ID and an App hash. Make your own, once:
+
+1. Open <https://my.telegram.org> and sign in with your phone number, with its country code.
+   Telegram sends the code to your Telegram app, not by SMS.
+2. Choose **API development tools**.
+3. Fill in the form. **App title** and **Short name** can be any words, for example
+   `My launcher` and `mylauncher`. Leave **URL** empty. For **Platform**, choose **Desktop**.
+4. Choose **Create application**. The page shows **App api_id**, a number, and
+   **App api_hash**, 32 letters and digits.
+5. In the launcher, on the **Telegram Channels** page, put the number in **App ID** and the
+   hash in **App hash**. The hash shows as dots: keep it secret, as it signs in as you.
+6. Under **Telegram account**, choose **Sign in**. Scan the QR code from your phone: in
+   Telegram, open **Settings**, **Devices**, **Link Desktop Device**. Or choose **Use phone
+   number instead**, and type the number, the code and your 2-step password if you have one.
+
+The launcher keeps the sign-in in a file only your user account can read, and backups leave
+it out. **Sign out** removes it. [Media](docs/players/media.md) has the details.
+
 ## Documentation
 
 The [documentation index](docs/README.md) lists every page. Start with the one for you:

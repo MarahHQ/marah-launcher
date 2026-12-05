@@ -44,6 +44,9 @@ component under the name `ScreenId::component` gives (`crates/ui-api/src/contrac
 | `themes` | `screens/themes.slint` | `ThemesScreen` |
 | `plugin` | `screens/plugin.slint` | `PluginScreen` |
 | `game-settings` | `screens/game-settings.slint` | `GameSettingsScreen` |
+| `media-catalog` | `screens/media-catalog.slint` | `MediaCatalogScreen` |
+| `media-library` | `screens/media-library.slint` | `MediaLibraryScreen` |
+| `media-hub` | `screens/media-hub.slint` | `MediaHubScreen` |
 
 `shell.slint` exports `Shell`, which inherits `Window`. The host checks only that each file
 exists and exports its name. A missing file stops the load with `ThemeError::File`, which names
@@ -61,7 +64,8 @@ bottom. `Vm.screen` is the screen on top. A theme keeps no screen of its own. It
 - `Back` closes the screen on top and shows the one under it.
 - Each screen on the stack keeps its own selected game. Home's is `Vm.home.selected`. The
   Library's is `Vm.home.library.selected`: until the Library opens, it is Home's. The Catalog's
-  is in `Vm.catalog`. `Select` selects a game on the screen on top. `OpenGame` also selects the
+  is in `Vm.catalog`. A card doesn't say whether it is selected: the grid's `selected`, an
+  index into its games, does. `Select` selects a game on the screen on top. `OpenGame` also selects the
   game on the screen under its Game Hub, so Back comes back to the game.
 - `Vm.nav-direction` says which way the last move went, `forward` or `back`.
 - A running game is not a screen. `Vm.has-running` and `Vm.running` describe it, and the shell
@@ -128,13 +132,15 @@ and struct holds. Read that file as the reference.
 | Home and the Library | `home` (with `home.library`), `has-detail`, `detail` |
 | The Catalog | `catalog`, `catalog-sources`, `catalog-releases`, `catalog-updated`, `catalog-loading`, `catalog-available`, `catalog-actions`, `catalog-status` |
 | Downloads | `downloads`, `torrents`, `seed-downloads`, `torrents-downloading`, `torrents-sharing` |
-| Settings | `vpn`, `backup`, `settings`, `theme-options`, `themes`, `folders`, `sounds`, `animations`, `fullscreen`, `return-on-exit`, `auto-update`, `auto-install`, `scale`, `can-start-at-login`, `start-at-login`, `start-at-login-error`, `hardware`, `launcher-update`, `system`, `monitors`, `monitor` |
+| Settings | `vpn`, `backup`, `settings`, `theme-options`, `themes`, `folders`, `sounds`, `animations`, `fullscreen`, `return-on-exit`, `auto-update`, `auto-install`, `scale`, `can-start-at-login`, `start-at-login`, `start-at-login-error`, `keyboard-language`, `hardware`, `launcher-update`, `system`, `monitors`, `monitor` |
 | Plugins | `emulators`, `plugins`, `emulator-plugins`, `theme-plugins`, `has-plugin-page`, `plugin-page` |
-| Trailers | `can-play-trailers`, `has-trailer`, `trailer`, `trailer-frame` |
+| Trailers | `can-play-trailers` (trailers and videos play in the window), `has-trailer`, `trailer`, `trailer-frame` |
+| The Media Library's player | `video-playing` (the core's: which video, from where; `id` empty for none), `video-status`, `video-frame` (the host's). |
 | Prompts | `has-install-prompt`, `install-prompt`, `has-result-prompt`, `result-prompt`, `has-question`, `question`, `ratings`, `browser` (the folder browser) |
 | Start | `boot`, `art-ready` |
 | Status | `task`, `clock`, `has-running`, `running`, `closing`, `has-closing-game`, `closing-game`, `notices`, `notice-cards` |
 | The top bar's tray | `tray` (each a `TrayItem`), `tray-bar`, `tray-rows` |
+| Media mode | `media-available`, `video-loaded`, `video-sources`, `video-filter`, `video-chip`, `video-cards`, `video-total`, `video-more`, `video-query`, `video-sort`, `video-qualities`, `video-matches`, `media-recent`, `media-actions`, `media-status`; the Media Library's `library-loaded`, `library-filter`, `library-shows`, `library-group`, `library-group-id`, `library-groups`, `library-cards` (a card's `progress` and `resume` say how far the player got), `library-query`, `library-sort`, `library-qualities`, `library-matches`; the Media Hub's `media-hub` (`kind` empty when no Media Hub shows) |
 | Window and input | `viewport`, `input-mode`, `pad-key`, `power-menu`, `pad-name` |
 
 An optional part comes with a `has-` flag: read `detail` only when `has-detail` is true. Text
@@ -177,7 +183,7 @@ A variant with a sub-enum takes that enum, written as JSON the same way. The doc
 
 | Variant | Payload |
 | --- | --- |
-| `Navigate` | A `Route`: `"Home"`, `"Library"`, `"Catalog"`, `"Downloads"`, `"Settings"`, `"Emulators"`, `"Themes"`, `{"GameDetail": key}`, `{"Plugin": id}`, `{"GameSettings": key}`. See [Where the player is](#where-the-player-is). |
+| `Navigate` | A `Route`: `"Home"`, `"Library"`, `"Catalog"`, `"Downloads"`, `"Settings"`, `"Emulators"`, `"Themes"`, `"MediaCatalog"` and `"MediaLibrary"` (refused while no plugin lists a video source and no video is saved), `{"MediaGroup": id}` (a group of the Media Library, by its card's `id`), `{"MediaHub": {"Library": id}}` and `{"MediaHub": {"Catalog": {"plugin": id, "video": id}}}` (the Media Hub of a Media Library card, or of a Media Catalog video; refused when the video is gone), `{"GameDetail": key}`, `{"Plugin": id}`, `{"GameSettings": key}`. See [Where the player is](#where-the-player-is). |
 | `Back` | None. |
 | `Select`, `OpenGame`, `UninstallGame`, `AskResult` | A game key. |
 | `Library` | `"Refresh"`, `{"Hide": {"game": key, "hidden": bool}}` (every version of the game), or `{"HideVersion": {"game": key, "hidden": bool}}` (that version alone). |
@@ -198,16 +204,19 @@ A variant with a sub-enum takes that enum, written as JSON the same way. The doc
 | `GameInstall` | `{"Download": {"id": id, "folder": path}}` (`folder` optional), `{"Package": {"plugin": id, "source": {"folder": name, "root": n, "path": path}}}` (a `HostPath`), `{"RemoveUnpacked": {"id": id}}`, `{"Cancel": {"id": id}}`. |
 | `Vpn` | `{"SetOnly": bool}`, `{"Choose": name}`, `{"Connect": name}`, `{"Disconnect": name}`, `{"Import": path}`. |
 | `Backup` | `"Refresh"`, `{"BackUp": {"large": bool}}`, `{"Restore": file}`, `{"RestoreFile": path}`, `{"Delete": file}`, `{"Browse": path or null}`, `"CloseBrowser"`, `{"ShowHidden": bool}`, `{"Filter": text}`. `Browse`, `CloseBrowser`, `ShowHidden` and `Filter` drive the folder browser for a restore, as `Browse` does. |
-| `Browse` | The folder browser: `{"Open": {"at": path or null, "purpose": "Restore", {"Pick": folder} or "BackupFolder"}}`, `{"Go": path}`, `"Close"`, `{"ShowHidden": bool}`, `{"Filter": text}`, `{"Mount": drive}` (mounts a drive from the places, then opens it), `"Use"` (a pick: adds the folder shown to the named folder, or makes it the backup folder, and closes). |
+| `Browse` | The folder browser: `{"Open": {"at": path or null, "purpose": "Restore", {"Pick": folder} or "BackupFolder"}}`, `{"Go": path}`, `"Close"`, `{"ShowHidden": bool}`, `{"Filter": text}`, `{"Mount": drive}` (mounts a drive from the places, then opens it), `"Use"` (a pick: adds the folder shown to the named folder, or makes it the backup folder, and closes). `{"NewFolder": name}` (a pick: makes the folder `name` in the folder shown and opens it; a name that is empty, holds `/` or `\`, is `.` or `..`, or is there already, and a folder that can't be written, are refused with a notice, and nothing is made). The purpose `{"Art": {"item": id, "background": bool}}` lists pictures to make a Media Library card's cover or background; `{"Choose": path}` takes the picture and closes. |
 | `Drive` | The drives, by a drive's id (`DriveRow.drive`): `"Refresh"`, `{"Mount": id}`, `{"Unmount": id}`, `{"Eject": id}`. Unmount and Eject are refused while a game runs from the drive, or a download or an install uses it; Eject only for a drive the player can take out. |
 | `Notice` | `"DismissAll"`, `{"Dismiss": id}`, `{"Open": id}`. |
 | `LauncherUpdate` | `"Check"`, `"Download"`. |
 | `System` | `SystemCommand` (`crates/core/src/system.rs`): `"Refresh"`, `"ScanWifi"`, `{"JoinWifi": {"ssid": name, "password": text or null}}`, `{"ForgetWifi": name}`, `{"SetBluetooth": bool}`, `"ScanBluetooth"`, `{"Pair": address}`, `{"ConnectDevice": address}`, `{"DisconnectDevice": address}`, `{"RemoveDevice": address}`, `{"SetOutput": name}`, `{"SetVolume": 0-100}`, `{"SetMuted": bool}`, `"Restart"`, `"ShutDown"`, `"LogOut"`, `"CheckOsUpdate"`, `{"InstallOs": path}`, `"ChoosePartitions"`, `{"CancelJob": id}`. |
-| `Pref` | A pair, such as `["sounds", false]`. The key is a `Pref` in snake case (`crates/core/src/preferences.rs`). The player sets `sounds`, `animations`, `fullscreen`, `return_on_exit`, `scale`, `start_at_login`, `auto_update`, `auto_install`, `monitor`, `welcomed` and `backup_folder`. The core sets the others. |
+| `Pref` | A pair, such as `["sounds", false]`. The key is a `Pref` in snake case (`crates/core/src/preferences.rs`). The player sets `sounds`, `animations`, `fullscreen`, `return_on_exit`, `scale`, `start_at_login`, `auto_update`, `auto_install`, `monitor`, `welcomed`, `backup_folder` and `keyboard_language` (`"en"` or `"ar"`, the on-screen keyboard's letters). The core sets the others. |
 | `Tray` | `{"item": id, "show": "always" or "needed" or "tray"}`: where the top bar's tray item `id` shows. The choice is saved by the id; an id the tray doesn't have is refused. |
 | `SetThemeOption` | `{"key": option, "value": text}`. |
 | `SetConfig` | `{"plugin": id, "scope": scope, "value": json}`. A scope is `{"type": "emulator"}` or `{"type": "game", "game": text}`. Pass a settings panel's `scope` back unchanged. |
 | `SetConfigField` | `{"plugin": id, "scope": scope, "key": field, "value": text}`. |
+| `AddConfigItem` | `{"plugin": id, "scope": scope, "key": field, "value": text}`: adds an item to a `list` field. Empty text is refused. |
+| `RemoveConfigItem` | `{"plugin": id, "scope": scope, "key": field, "index": n}`: removes the item at `n` from a `list` field. |
+| `Media` | `{"Filter": id}` shows one video source's videos on the Media Catalog (`null` for every source); `"More"` shows more cards; `{"Download": {"plugin": id, "video": id}}` downloads a video into the player's videos folder. Refused when the video is saved or downloading already. `{"Stream": {"plugin": id, "video": id}}` plays a video of the Media Catalog in the window now, before it is downloaded (Play now): `video` is the card's `id` and `plugin` its `plugin`. The core serves the file on this computer only, and `Vm.video-playing` names it with the video's title and the `id` `stream:<plugin>:<video>`; it starts where the player last stopped watching its stream. Refused when the video can't be downloaded, when its size is unknown, and while "Download only through a VPN" is on with no VPN connected. Without the player in the window, nothing plays and the player is told why. The Media Library's, each naming a card by its `id`: `{"Show": "All"}`, `"Favorites"` or `"Groups"`; `{"Favorite": {"item": id, "on": bool}}`; `{"SetTitle": {"item": id, "title": text}}` (the card file only, an empty title is refused); `{"MoveToGroup": {"video": id, "group": id or null}}` (`null` takes it out of its group); `{"NewGroup": {"title": text, "video": id or null}}`; `{"DeleteGroup": id}` (its videos move out first); `{"DeleteVideo": id}` deletes a video's file, its card and its pictures from the disk (refused while it plays); `{"Play": id}` plays in the window from where the player stopped (`Vm.video-playing` names it), `{"PlayFromStart": id}` from its start, and `{"Open": id}` in the system's player, for when the window can't play. The host sends `Progress`, `Ended` and `Stop` itself. |
 | `RunAction` | `{"plugin": id, "action": name, "game": key or null, "args": json}`. |
 | `SetPluginEnabled` | `{"plugin": id, "enabled": bool}`. A theme stays on. |
 | `SetFolders` | `{"name": folder, "paths": text}`, the folders separated by `;`, or a list of paths. |
@@ -233,6 +242,7 @@ The other `Host` callbacks never reach the core. They go to the app shell (`UiRe
 | `open-game-folder(key)`, `open-game-log(key)` | Opens a game's folder, or its emulator log. The theme names the game, never a path. |
 | `open-download-folder(id)` | Opens a download's folder, once it is on disk. |
 | `play-trailer(url)`, `pause-trailer()`, `seek-trailer(seconds)`, `close-trailer()` | The trailer player. `play-trailer` takes `https://` only. `seek-trailer` goes back with a negative number. |
+| `pause-video()`, `seek-video(seconds)`, `video-volume(step)`, `video-track(kind)`, `close-video()` | The Media Library's player in the window. The command `Media Play` opens it. `video-volume` takes a step of 100, down when negative; `video-track` takes `audio` or `subtitles`. `close-video` keeps where the video stopped. |
 | `grid-window(grid, first, last)` | Says which cards of a grid (`"library"` or `"catalog"`) are on screen. Only the covers near them load. |
 | `quit()`, `restart()`, `log-out()` | Closes the launcher, starts it again, or ends the launcher's session. |
 
@@ -311,18 +321,22 @@ Tests in `contract.rs` hold every kit file to three rules:
 | `closing.slint` | `Closing`, `ClosingScreen` | Covers the screen while Log out, Restart or Shut down closes what runs. It takes every key: hide your key hints while `Closing.shows`. |
 | `commands.slint` | `Commands` | One function for each thing the player asks of the core. |
 | `cover-wall.slint` | `CoverWall` | A slowly drifting wall of the library's covers, dimmed, as the boot and closing screens show it. |
-| `downloads.slint` | `Dl`, `DownloadsPage` | The Downloads screen, its keys, the download sheet, and the install and remove sheets. |
-| `folder-browser.slint` | `Browser`, `FolderBrowser` | The folder browser, for a restore or to pick a folder: places (a drive that isn't mounted mounts from here), folders and backups, details, its own keys, "Use this folder" when it picks, and one dialog before a restore (an `Ask`). While the dialog is up, its hint line shows the dialog's hints (`AskKeys.hints`). Accessible labels: `hint` (each hint's label), `browser-confirm`, `browser-confirm-title`, `browser-confirm-cancel` and `browser-confirm-restore`. |
+| `downloads.slint` | `Dl`, `DownloadsPage` | The Downloads screen, its keys, the download sheet, and the install and remove sheets. `DownloadsPage.wash` is the page's fill over the screen behind; a theme that draws its own picture behind Downloads sets it to `transparent`. |
+| `folder-browser.slint` | `Browser`, `FolderBrowser` | The folder browser, for a restore or to pick a folder: places (a drive that isn't mounted mounts from here), folders and backups, details, its own keys, "Use this folder" and "New folder" when it picks, and one dialog before a restore (an `Ask`). Up from a pane's first row goes to the buttons at the top (`Browser.pane` 2). When it picks, ☰ (`Key.Menu`) or Ctrl+N opens a dialog that asks a new folder's name in a `TextField`, with the on-screen keyboard on a controller; the browser sends it the keys (`Osk.key`) while it is open, and `ShellKeys` takes the focus back when the dialog closes. While a dialog is up, its hint line shows the dialog's hints (`AskKeys.hints`, `Browser.naming-hints`). Accessible labels: `hint` (each hint's label), `browser-confirm`, `browser-confirm-title`, `browser-confirm-cancel`, `browser-confirm-restore`, `browser-hidden`, `browser-new-folder`, `browser-use`, `browser-close`, `browser-new-folder-dialog`, `browser-new-folder-title`, `browser-folder-name`, `browser-new-folder-cancel` and `browser-new-folder-create`. |
 | `folder-list.slint` | `FolderList`, `FolderListSheet` | A named folder's list, which a `FolderRow` opens: each folder with the free space on its drive and Remove, then Add folder (the folder browser) and Type a path. With `FolderList.show-backup()`, the backup folder's: Choose a folder, Type a path, Use the default folder. |
 | `game-detail.slint` | `Hub`, `GameDetailPage` | The Game Hub: buttons, releases, fact cards, technical details and screenshots. |
 | `game-menu.slint` | `GameMenu`, `MenuRow`, `GameMenuSheet` | A game's menu, with Uninstall asking first. |
 | `game-settings.slint` | `GameSettingsPage` | One game's own settings, on the same frame as Settings (`SettingsFrame`). |
 | `game-stage.slint` | `GameStage` | A game on the whole screen, as its launch and its closing show it: its art, its cover, its title and a turning ring. |
 | `games.slint` | `Games` | The games on screen and the theme's own selection of one. `select` moves it at once, `ShellKeys` sends it to the core `Look.select-after` after the last move, and `select-now` selects at once, for a click. Also the search, filters, sort and next page of the grid on screen, and a card's eye (`hide`) and main action (`act`). |
+| `grid.slint` | `GridScroll`, `GridCell`, `GridProgress`, `GridEmpty` | The parts of a grid of cards, for the games and the videos: the scroll, which starts where the page was left, moves by whole rows to keep the selected row in view, and keeps the focused card's place in `Origin` for a Hub's cover to grow from; a card's place, mirrored right to left, which comes in as a wave, builds its card only near the screen (`near`), and puts its own place in `Origin` on a click (`grow-from`); the bar of how far down all the cards the screen goes (`grid-progress`); and what an empty grid says. |
+| `grid-bar.slint` | `SearchBox`, `MenuButton`, `BarButton`, `BarStatus`, `BarEnds`, `ChipRow` | The parts of a grid's bar, for the games and the videos: the search box, with the best matches or the last searches over the keyboard's keys; a button that opens a list under it (the sort, the genres, the qualities); a plain button, such as a catalog plugin's Refresh (`shown` false takes no room); a short status line in its tone; two lines at the far end, the page's title over its count (`titled`) or a count over a note; and a row of filter chips that scrolls to keep the focused chip in view (each chip calls `show(self.x, self.width)` when the keys come to it), with the mouse wheel, and fades at an edge where more chips are hidden. |
+| `hub-frame.slint` | `HubFrame` | The frame of a Hub, for the Game Hub and the Media Hub: the 2:3 cover, which grows out of the card the player was on (`Origin`) or fades in (`hub-cover` by default, value `grows` or `fades`), with a progress bar at its foot; the column that scrolls, which the page fills (`col-w`, `align`); the reading steps down it (`reading`, `read-y`, `read-ended`); the shade behind it; and the Back button. The page moves the column with `scroll` and `reveal(y, h)`. |
+| `pick-list.slint` | `PickList`, `ListOption`, `ListPanel` | The list a grid's bar opens under one of its buttons (the sorts, the genres, the qualities): it drops in under the button, closes on a click outside it, scrolls to keep the focused option in view, and moves the keys on the mouse wheel. The page puts its own `ListOption`s in it; a theme sets their colors under the keys. |
 | `icon.slint` | `Icon` | The launcher's icons, drawn as paths. |
 | `install-os.slint` | `Setup`, `InstallOs` | The OS's USB stick: welcome, the disks, the question before erasing, progress, and how it ended. While it installs, Cancel (and Esc) asks the installer to stop, once; then the button says "Stopping…" and takes no press. The installer stops if it hasn't started to write the disk. After that it goes on, and its progress text says so. |
 | `install-prompt.slint` | `Prompt`, `InstallPrompt` | The prompt to install an emulator before a first play. |
-| `keyboard.slint` | `Osk`, `TextField`, `OnScreenKeyboard` | A text field, and the on-screen keyboard it opens for a controller. A field with `picking` shows a row of picks over the keys, such as a search's matches or recent searches. |
+| `keyboard.slint` | `Osk`, `TextField`, `OnScreenKeyboard` | A text field, and the on-screen keyboard it opens for a controller. A field with `picking` shows a row of picks over the keys, such as a search's matches or recent searches. The keyboard types English or Arabic: the globe key or L2 changes `Osk.arabic`, and the player's choice is the `keyboard_language` preference. |
 | `lingering.slint` | `Lingering` | Keeps a screen or a sheet on screen while it goes out. |
 | `list-item.slint` | `ListItem` | A row: a label, a line under it, a value at the end. |
 | `loading.slint` | `LoadingLine`, `LoadingSpinner`, `LoadingRow`, `StatusSlot`, `StatusLoading`, `StatusState` | What shows while a system area is read for the first time: a status icon's thin line and its "Checking…" label, a panel's loading row, and the place that keeps a tray item in the top bar and opens or closes, with its gap, as the item comes or goes (`StatusSlot`, `shown` while it is on screen). `StatusState` shows an item's `state` and `reason` over its icon: loading, or disabled with its reason. |
@@ -346,7 +360,7 @@ Tests in `contract.rs` hold every kit file to three rules:
 | `settings-rows.slint` | `Prefs`, `Tab`, `RailTab`, `Header`, `Row`, `Value`, `Editor`, `FieldRow`, `FolderRow` | The rows of a settings sheet, and where the keys are in it. The kit's sheets use the rail (`RailTab`); `Tab` stays for themes that draw tabs. |
 | `settings-sections.slint` | `GamesSection`, `UpdatesSection`, `LauncherSection`, `DownloadsSection`, `PcSection`, `SystemSection`, `BackupSection`, `PowerSection` | The rows of each Settings section. |
 | `sheet-frame.slint` | `SheetFrame` | A side sheet: the wash behind and the panel that slides in. A click on the wash goes back. |
-| `shell.slint` | `Hint`, `ShellHints`, `Screens`, `ShellKeys`, `Overlays` | The shell's keys (`ShellKeys`), the key hints (`ShellHints.pick`; hide them while `ShellHints.hidden`, when no key does anything), what opens over the screens (`Overlays`), which kind of screen is up (`Screens.home`, `.list`, `.sheet`), and the side a screen moves on (`Screens.side(leaving)`). |
+| `shell.slint` | `Hint`, `ShellHints`, `Screens`, `ShellKeys`, `Overlays` | The shell's keys (`ShellKeys`), the key hints (`ShellHints.pick`; hide them while `ShellHints.hidden`, when no key does anything), what opens over the screens (`Overlays`), which kind of screen is up (`Screens.home`, `.list`, `.sheet`), the screen that fills the window (`Screens.base`), whether a player covers the window (`Screens.covered`), and the side a screen moves on (`Screens.side(leaving)`). |
 | `shot-viewer.slint` | `Viewer`, `ShotViewer` | A game's screenshots, full screen. |
 | `slot-actions.slint` | `SlotActions` | Plugin actions as round buttons. |
 | `slot-badges.slint` | `SlotBadges` | Plugin badges as small tags with a dot in their tone. |
@@ -354,8 +368,13 @@ Tests in `contract.rs` hold every kit file to three rules:
 | `status-bar.slint` | `StatusBar`, `StatusButton` | The tray items in the bar now (`Vm.tray`, `in-bar`), in one row, the same in every theme. It names no item: whatever the core puts in the bar shows, and comes and goes with the bar's motion. Put it in your top bar before Settings, and give it `focused`, the item the keys are on (0 to `Tray.bar` - 1, or -1). |
 | `system-panel.slint` | `Sys`, `NetIcon`, `SoundIcon`, `BluetoothIcon`, `StorageIcon`, `BatteryIcon`, `SystemSheet` | The network, sound, Bluetooth and drives panels, wherever the launcher runs, and the battery. `Sys.statuses` is how many panels there are (4). `Sys.toggle` and `Sys.show-status` open a panel, and open nothing for a disabled area. `Sys.panel-named` is the panel a tray item's `target` names. `Sys.loading`, `Sys.disabled` and `Sys.reason` read a panel's area. A notice with a `drive` opens the Drives panel. |
 | `trailer-player.slint` | `Trailers`, `TrailerPlayer` | A trailer in the window, with its keys. |
+| `video-player.slint` | `Player`, `VideoPlayer` | A video of the Media Library in the window, with its keys: ✕ pause, ← → 10 s, L1 R1 a minute, ↑ ↓ volume, □ (A) audio track, △ (S) subtitles, ○ close. A stream (Play now) has a Download button beside the close button, which Options (Menu) or D presses: `Player.download()` sends `Commands.video-download` with `Vm.video-playing.plugin` and `video`. Its text is `Player.save-label`: Download, Saving 45% (from `Vm.video-playing.progress`) or Saved, by `Vm.video-playing.save`. `Player.play(id, from-start)` plays a card, or opens it in the system's player without `can-play-trailers`. `Player.open` while one plays; `Player.controls` while its controls show. Accessible labels: `video-title`, `video-next`, `video-time`, `video-volume`, `video-audio`, `video-subtitles`, `video-progress`, `video-pause`, `video-paused`, `video-close`, `video-download` (value its text). |
 | `tray.slint` | `Tray`, `TrayGlyph`, `TrayButton`, `TraySheet` | The top bar's tray: every tray item in a popover under the ⌃ (`TrayButton`), Status first, then Shortcuts, each with its icon, name, state line and where it shows; its Edit view, with each item's three choices; its keys (`Tray.key`) and hints (`Tray.hints`). `Tray.open-item` opens an item, `Tray.toggle` the tray, `Tray.edit-from` the Edit view next to a row. `Overlays` shows the tray and `ShellKeys` sends it its keys. Accessible labels: `tray` (the ⌃, value `open` or `closed`), `tray-panel` (value `status` or `edit`), `tray-title`, `tray-edit` (Edit or Done), `tray-item` (value the item's id), `tray-text` (its state line), `tray-show:<id>` (value its choice), `tray-group`, `tray-choice:<id>` (value `always`, `needed` or `tray`). |
-| `widgets.slint` | `FocusRing`, `KeyCap`, `BackButton`, `Stars`, `Chip`, `Pill`, `Kicker`, `Switch`, `Shimmer`, `Cover` | Small widgets. |
+| `media-library.slint` | `Lib`, `LibMenu`, `LibraryMenuSheet`, `LibraryTile`, `MediaLibraryPage` | Media mode's Media Library, under the theme's top bar (`top-room`, its height): the All, Continue watching, Favorites and Groups chips (`Vm.library-shows`), and a grid of cards, the groups first. A group's card opens its page, and Back comes back. The focused or pointed video card shows Play, or Resume when it has a saved place, at its cover's foot (`PosterCard.action`). Enter on a video opens its Media Hub (`media-hub.slint`). Options (Menu) opens a card's menu: Resume or Play, Play from the start, Open, Add to or Remove from Favorites, Add to group (with New group), Remove from group, Edit card (title, cover, background), and Delete group, which asks first. `Lib.key` takes the screen's keys, `LibMenu.key` the menu's. Up from the chips sets `Lib.zone` to `top`: the theme's top bar takes the keys, and `Lib.from-top()` gives them back. Accessible labels: `library-title`, `library-chip:all`, `library-chip:continue`, `library-chip:favorites`, `library-chip:groups`, `library-group-card` and `library-video-card` (value its title, description Favorite and a group's count), `library-card-progress` (value where Play resumes), `library-card-play` (a video card's Play or Resume pill, value the words and the title, such as "Resume Tom": a click plays it), `library-empty`, `library-menu-title`, `library-menu:<action>`, `library-group`, `library-new-group`, `library-edit:title`, `library-edit:cover`, `library-edit:background`, `library-delete-choice`. |
+| `media-find.slint` | `Finder` | The search, sort and qualities of Media mode's two pages. A theme that draws its own bar sets `Finder.shown`, and `Finder.quality-row` when it draws the qualities as a row of chips; the keys then move through the zones `top`, `chips`, `bar`, `qualities` and `grid`. `Finder.typing` and `Finder.first-letter` hand the keys to the theme's search box. `Finder.list-open`, `picking-quality` and `list-focus` drive the list under Sort or the quality button. `Finder.search`, `remember`, `forget`, `pick-sort` and `pick-quality` send the commands. |
+| `media-catalog.slint` | `Vids`, `SourceChip`, `PosterCard`, `VideoTile`, `MediaCatalogPage` | Media mode's Media Catalog, under the theme's top bar (`top-room`, its height): a chip for each video source (All first), and a grid of video cards, newest first. Each card shows where its video is: In Telegram only, Downloading… or Saved. The focused or pointed card of a video with a file that is neither saved nor downloading shows Download at its cover's foot, as a game's card shows Play or Download. `PosterCard` draws it from `action`, `action-icon` and `action-label`, and calls `act`. Enter on a card opens its Media Hub (`media-hub.slint`); □ (Insert) plays it now as it streams, and P too while the theme shows no search (`Vids.play-now(index)`, when `Vids.can-stream(index)`: it has a file and `can-play-trailers`), with `Commands.video-stream(plugin, video)`; moving down near the end shows more cards (`video-more`). `Vids.key` takes the screen's keys. Up from the chips sets `Vids.zone` to `top`: the theme's top bar takes the keys, and `Vids.from-top()` gives them back. Accessible labels: `video-chip:` (All) and `video-chip:<id>`, `video-card` (value its title, description its badge), `video-card-download` (a card's Download pill, value "Download" and the title: a click downloads it), `video-total`, `video-problem`, `video-empty`. |
+| `media-hub.slint` | `VideoHub`, `MediaHubPage` | Media mode's Media Hub, the page of one video (`Vm.media-hub`), with no top bar: the cover (`Look.media-cover` with none), the title, the facts known (length, quality, size, channel, date), the buttons and the caption. Draw the video's `background`, else its `cover`, else your Media picture behind it. The buttons are `VideoHub.buttons`, each there while `on`: Play or Resume from mm:ss, Play from the start, Download (Downloading… opens Downloads), Play now (a Media Catalog video not saved yet, also while it downloads, when `Vm.can-play-trailers`: it streams with `Commands.video-stream`), Open post, Add to or Remove from Favorites, and Options, which opens the card's menu (`LibMenu`). The keys start on the first one there. `VideoHub.key` takes the screen's keys: ← → move, ✕ picks, ↑ ↓ scroll the caption, Options (Menu) opens the card's menu. `VideoHub.reset()`, which `ShellKeys` calls, puts the keys of the page under it back on its card after Back. Accessible labels: `media-hub-title`, `media-hub-cover` (value `art` or `stand-in`), `media-hub-fact` (one per fact), `media-hub-caption`, `media-hub:<button>` (value its label). |
+| `widgets.slint` | `FocusRing`, `KeyCap`, `BackButton`, `Stars`, `Chip`, `Pill`, `Fact`, `Kicker`, `Switch`, `Shimmer`, `Cover`, `FilterChip`, `CardAction` | Small widgets. `CardAction` is a card's main action as a small pill at its cover's foot (Play, Resume, Download): it shows while `shown` (the card is focused or pointed) and under the pointer; the page gives its `label` and `value`. `FilterChip` is a filter in a chips' row (a system, a genre, a source, a quality) with its count: lit when it is on (value `on` or `off`, and checked), ringed under the keys; `solid` makes it white. Its label is `filter:<text>` unless the page gives another. |
 
 ### What a shell does for the kit
 
@@ -421,6 +440,11 @@ The shell also does these things:
 - Read the side a screen moves on with `Screens.side(leaving)` when the screen opens and when it
   starts to leave, and keep it for that move. Back then mirrors a forward move.
 - Set `Look.window-height` from the window's height, so the first frame has the right size.
+- To give the cards a cover where a game, a video or a group of videos has none, set
+  `Look.game-cover`, `Look.media-cover` and `Look.media-group-cover` from your images, again
+  when `Assets.loaded` turns true: the host serves the images after the start. Without them, a
+  card shows its title on its colors. The software renderer clips square, so give each picture
+  round corners of its own, at the cards' radius (14 px on a 190 px wide card).
 
 `tests/fixtures/themes/fixture-grid/shell.slint` is a shell with a layout of its own that does
 no more than this.
@@ -522,6 +546,71 @@ Version 0.8.0 put the top bar's items in one list, the tray
 
 A theme built for 0.7 with a top bar of its own puts `TrayButton` after its Settings button,
 counts `Tray.bar` items in place of `Sys.statuses`, then sets `ui_api = "^0.8"`.
+
+Version 0.9.0 added Media mode and list settings:
+
+- A new screen, `media-catalog` (`screens/media-catalog.slint`, `MediaCatalogScreen`). The kit's
+  `MediaCatalogPage` (`kit/media-catalog.slint`) draws it. Its `Vm` properties are `media-available`,
+  `video-loaded`, `video-sources`, `video-filter`, `video-chip`, `video-cards`, `video-total` and
+  `video-more`. `ShellKeys` sends it its keys.
+- The tray has a `media` item that opens the Media Library. It shows only while a plugin lists a
+  video source or a video is saved. In Media mode the same item is **Games** (icon `gamepad`) and
+  opens Home: a theme shows its one top bar in both modes.
+- A new screen, `media-library` (`screens/media-library.slint`, `MediaLibraryScreen`). The kit's
+  `MediaLibraryPage` (`kit/media-library.slint`) draws it, for the whole Library and for one
+  group. Its `Vm` properties are `library-loaded`, `library-filter`, `library-group`,
+  `library-group-id`, `library-groups` and `library-cards`. `ShellKeys` sends it its keys, and
+  `Overlays` shows its card menu (`LibraryMenuSheet`) and the player (`VideoPlayer`, while
+  `Vm.video-playing.id` is set), whose keys `ShellKeys` sends it first.
+- `VideoPlaying` has `plugin`, `video`, `save` (download | saving | saved, empty for a Media
+  Library video) and `progress`, for a stream's Download. These only add fields: a theme on
+  `^0.9.0` still loads.
+- A new screen, `media-hub` (`screens/media-hub.slint`, `MediaHubScreen`): the page of one
+  video, which a video's card opens. The kit's `MediaHubPage` (`kit/media-hub.slint`) draws it.
+  Its `Vm` property is `media-hub` (`MediaHub`). `ShellKeys` sends it its keys. While it shows,
+  `library-cards` and `video-cards` stay those of the page under it.
+- The folder browser has a purpose `art`, which picks a picture for a card.
+- Media mode's pages search, sort and filter by quality. The `Vm` properties are
+  `video-query`, `video-sort`, `video-qualities`, `video-matches`, `media-recent`,
+  `library-shows`, `library-query`, `library-sort`, `library-qualities` and `library-matches`.
+  The commands are `media-search`, `media-sort`, `media-quality`, `media-remember-search` and
+  `media-forget-searches`. `kit/media-find.slint` (`Finder`) has their keys, and the kit's
+  `VideoTile` and `LibraryTile` let a theme draw its own page around the kit's cards.
+- The Media Catalog's bar can end with a `videos` plugin's button, such as Refresh, and show
+  its badge (the `media.action` slot). The `Vm` properties are `media-actions` and
+  `media-status`, as `catalog-actions` and `catalog-status` are the Catalog screen's. `Finder`
+  has the button's place in the bar's keys (`has-button`, `button-at`), and Enter there runs its
+  action. The kit's own Media Catalog page draws no bar, so it shows no button.
+- A settings field can be a `list`: `Field.items` holds its items, which the kit's `FieldRow`
+  draws as chips with ✕ and an Add chip. The commands are `AddConfigItem` and
+  `RemoveConfigItem`.
+- A plugin can show a popup over its page: `Vm.plugin-page.has-dialog` and
+  `Vm.plugin-page.dialog` (`Dialog`), such as Telegram's sign-in. The kit's `Overlays` draws it
+  (`kit/plugin-dialog.slint`), and `ShellKeys` sends it its keys: a theme with both needs
+  nothing more. The QR code comes as `qr`, `qr-size` squares to a row.
+- A settings field can be a secret (`Field.secret`): `value` is dots, never the secret. The
+  kit's `FieldRow` opens its text box empty and showing dots, and an empty line sets nothing.
+- `Screens.covered` is true while a trailer or a video covers the whole window. A shell hides
+  its backdrop and its screens then (`visible: !Screens.covered`), so each video frame draws
+  only the player. `Player.covers` and `Trailers.covers` say the same for each player. When a
+  player closes, the host empties its frame (`video-frame` or `trailer-frame`).
+- `Vm.base` is the screen that fills the window: `Vm.screen`, or under side sheets (Settings,
+  Emulators, Themes, a plugin's page, a game's settings) the screen they opened from. The kit
+  gives it as `Screens.base`, and `Screens.sheet` is now `Vm.screen != Vm.base`. A shell shows
+  its screens and its art for `Screens.base`, so a sheet slides in over the screen it opened
+  from; the keys still go to `Vm.screen`, and `ShellKeys` doesn't call `theme-key` or
+  `screen-key` while a sheet is open. `Games.library`, `Games.catalog` and `Finder.catalog`
+  follow `Vm.base`, so the grid under a sheet keeps its list. A sheet that opens or closes over
+  the same screen leaves that screen's page as it is, on the same card. Put a `TouchArea` over
+  the screens while `Screens.sheet`, so the pointer doesn't reach the screen under the sheet.
+
+A theme built for 0.8 ships `screens/media-catalog.slint`, `screens/media-library.slint` and
+`screens/media-hub.slint`, and shows each in its shell while `Vm.screen` is `media-catalog`,
+`media-library` or `media-hub`. A theme
+whose shell lists its overlays in a property counts `LibMenu.open` and `Player.open` among
+them, and hides its hints with the player's controls as it does with a trailer's. Then it sets
+`ui_api = "^0.9"`. A theme with its own copy of `kit/settings-rows.slint`, `kit/commands.slint`,
+`kit/folder-browser.slint` or `kit/shell.slint` takes the kit's changes to that file too.
 
 #### Status icons
 

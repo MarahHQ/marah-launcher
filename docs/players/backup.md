@@ -24,7 +24,8 @@ hold your console keys. Keep it private.
 A backup holds:
 
 - The launcher's settings: play time, hidden games, your results, game art, the theme, which
-  plugins are on, sounds, size, updates, and each plugin's settings. Your folders, downloads and
+  plugins are on, sounds, size, updates, where you stopped in each video you played now, and
+  each plugin's settings. Your folders, downloads and
   installed games are not in it: they belong to this computer.
 - PS5: "PS5 saves", the KytyPS5 saves folder. The saves of a build without `--data-folder` stay
   in that build's folder, out of the backup.
@@ -87,6 +88,15 @@ It has three panes:
 | □ | Insert or Ctrl+H | Show or hide hidden folders |
 | | Letters | Show only the rows whose name holds the text |
 | | Backspace | Take back the last typed letter. With no text, in the files pane, go up a folder. |
+| Up on the first row | Up on the first row | Go to the buttons at the top. Left and Right move there, ✕ presses, Down or ○ goes back. |
+| ☰ (Options) | Ctrl+N or Menu | When it picks a folder: make a new folder here (see below) |
+
+When the browser picks a folder, **New folder** sits beside **Use this folder**. It asks the
+name of the new folder. With a controller, the on-screen keyboard opens: type the name, then
+choose Done (R2 or ☰). With a keyboard, type the name and press Enter. The browser makes the
+folder in the folder shown and opens it, so **Use this folder** picks it at once. A name that is
+empty, holds `/` or `\`, is `..`, or is there already makes nothing, and a notice says why. So
+does a folder you can't write to. ○ or Escape gives up.
 
 With a mouse, one click opens a place or a folder, and one click on a backup asks to restore it.
 The path at the top is clickable too: click a folder in it to go there. The mouse wheel scrolls.

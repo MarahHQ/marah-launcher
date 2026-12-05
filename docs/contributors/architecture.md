@@ -91,20 +91,31 @@ changed. The shell renders: the view builds from one snapshot and binds into the
    `EventBus`. The core, its tests and the shell read the area.
 4. `main.rs` reads the core's events and calls `AppShell::on_core_events`. An atomic flag keeps
    at most one call waiting on the UI thread. So does the platform for the polls that work which
-   ended asks for.
+   ended asks for. `Event::DownloadProgress` goes to `AppShell::on_download_progress` instead: a
+   download reports many times a second, so its progress shows with the next tick (`TICK`,
+   250 ms), and not while a video or a trailer covers the screens.
 5. The shell renders at most once per `RENDER_GAP` (16 ms) from the end of the last render, or
    as long as that render took when it took longer: renders take at most half the UI thread's
    time. Images that arrive later render on their own, at most once per `IMAGES_GAP` (100 ms).
 6. `ThemeHost::render` calls `Core::view`. That takes a `Snapshot` and runs `view::build` over
    it, which returns an `AppView`. `bind::vm_values` turns the `AppView` into Slint values: each
-   field becomes the `Vm` property of the same name in kebab case. When every change since the
-   last render is in an area that doesn't move the game lists (`view::moves_game_lists`:
-   `System`, `Notices`, `LauncherUpdate`, `Backup`, `Browser`), the shell calls
-   `ThemeHost::render_after`, and `Core::view_after` keeps the last view's game lists (Home, the
-   Game Hub, the Catalog, the downloads) and builds the rest. Any other event builds the whole
-   view.
+   field becomes the `Vm` property of the same name in kebab case. After changes in some areas
+   only, the shell calls `ThemeHost::render_after`, and `Core::view_after` keeps each part of the
+   last view that none of those areas moves (`view::Kept`): the game lists (Home, the Game Hub,
+   the Catalog, the downloads; `view::moves_game_lists`) and Media mode's view
+   (`view::moves_media`). After a move in a grid (`Selection`), it keeps the Catalog too
+   (`view::moves_catalog`), and finds its selected card again: a card doesn't say whether it is
+   selected, the grid's `selected` does. It builds the rest. When every part moves, it builds
+   the whole view.
+   The seam tests turn on `Core::check_partial_views`: each partial view is built whole too, and
+   a difference fails the test, naming the fields a change should have built again.
+7. The binding converts only what changed. For each top-level field of the `AppView`, it keeps
+   a hash of the field's data and the images the field asked for (`values::Seen`). A field
+   whose data hashes the same is left out, and its images are asked for again, so they stay
+   loaded. When an image comes in or fails (`ImageCache::revision`), when a grid's window moves,
+   or for a new theme instance, every field converts again.
 
-The areas (`Area` in `changes.rs`) are `Navigation`, `Library`, `Catalogs`, `Downloads`,
+The areas (`Area` in `changes.rs`) are `Navigation`, `Selection`, `Library`, `Catalogs`, `Downloads`,
 `Installs`, `Torrents`, `Sessions`, `Notices`, `Settings`, `Plugins`, `System`, `Vpn`,
 `Hardware`, `LauncherUpdate`, `Backup`, `Browser` and `Files`.
 
@@ -187,9 +198,12 @@ their changes into `Core::changes()`, and reads them all into one `Snapshot`.
 | `BackupSubsystem` | `backup/` | Settings → Backup. See [Backup and restore](#backup-and-restore). |
 | `Drives` | `drives/` | The drives: the list as last read, the adapter in use, and mounting, unmounting and ejecting. See [Drives](#drives). |
 | `Browsing` | `browser.rs` | The folder browser while it is open. See [The folder browser](#the-folder-browser). |
+| `MediaSubsystem` | `media.rs` | Media mode: every `videos` plugin's sources as last read, the Media Catalog's chip filter and how many cards it shows, the Media Library's shelf (the videos folders as last read) and what it shows, and the video the window plays (`VideoPlaying`, which the app shell opens through its platform). `report` takes the shell's `Progress`, `Stop` and `Ended` one at a time: it keeps the place in the card, and at a group video's end plays the next one. Its flows `refresh` and `watch` read the plugins at the start, after a plugin's settings change, and on `VIDEOS_CHANGED`; `rescan` and `watch_library` read the videos folders. |
 
-The emulator downloads run in `Downloads` (`downloads.rs`): one long-lived task that the core
-feeds through a channel.
+The emulator downloads and the video downloads run in `Downloads` (`downloads.rs`): one
+long-lived task that the core feeds through a channel. A plugin's plan goes into its data folder,
+checked by SHA-256. A video is one file to a full path, checked by its size, and the job asks for
+its address at each start (`Locate`).
 
 A subsystem keeps these rules:
 
@@ -219,6 +233,8 @@ routes a command to a flow when no one subsystem owns it.
 | `library_reads.rs`, `catalog_reads.rs` | Read the plugins for the library and the catalogs. |
 | `emulator_builds.rs` | Reads, installs, updates and removes emulator builds, and checks for updates. Each install claims its emulator first (`BuildsSubsystem::claim`). A taken claim refuses the player's install and skips an automatic one. |
 | `plugin_downloads.rs` | Starts and resumes a plugin's download plans. |
+| `media_library.rs` | Reads the videos folders into groups and videos, and changes them: a favorite, a title, a cover or background, a move into or out of a group, a new group, and deleting a group. |
+| `video_downloads.rs` | Downloads a video into a folder of its own in the videos folder, writes its card file (`media_file.rs`), and resumes the video downloads at the start. |
 | `plugin_settings.rs` | Sets plugin settings and theme options, runs plugin actions, maps host folders, turns plugins on or off. |
 | `release_downloads.rs` | Resolves the Catalog's downloads and installs, and turns torrent and install events into work. |
 | `launch.rs` | Starts games, ends their sessions, and asks "How far did it get?" for "Rate how it runs". |

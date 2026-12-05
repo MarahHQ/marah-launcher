@@ -125,7 +125,7 @@ tones. Both built-in themes ship the same five sound files.
 
 ### libmpv
 
-libmpv plays the trailers. `scripts/bundle-libmpv.sh` copies it and the libraries it needs into
+libmpv plays the trailers and the Media Library's videos. `scripts/bundle-libmpv.sh` copies it and the libraries it needs into
 the package. It leaves out the system's own libraries.
 
 The deb, rpm and Arch packages don't bundle it. They depend on the distribution's libmpv

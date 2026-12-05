@@ -47,6 +47,7 @@ fixture-grid/
   screens/themes.slint
   screens/plugin.slint
   screens/game-settings.slint
+  screens/media-catalog.slint
   screens/running.slint
   components/card.slint
   fonts/Inter-Regular.ttf
@@ -83,14 +84,14 @@ id = "fixture-grid"
 kind = "theme"
 name = "Fixture grid"
 version = "0.1.0"
-host_api = "^0.8"
+host_api = "^0.9"
 capabilities = ["theme"]
 
 [runtime]
 type = "data"
 
 [theme]
-ui_api = "^0.8"
+ui_api = "^0.9"
 ```
 
 - `id`: 1 to 64 lowercase letters, digits or `-`, starting with a letter. It can't be the id of
@@ -100,7 +101,7 @@ ui_api = "^0.8"
 - `capabilities` is exactly `["theme"]`.
 - `[runtime] type = "data"`: a theme has no code.
 - `[theme] ui_api` must include the theme contract's version, `UI_API_VERSION` in
-  `crates/ui-api/src/lib.rs` (now `0.8.0`).
+  `crates/ui-api/src/lib.rs` (now `0.9.0`).
 
 The rest of `[theme]` is optional: input devices, tokens, breakpoints, assets, options and
 system art. Every key is in [reference.md](reference.md#the-theme-section).
