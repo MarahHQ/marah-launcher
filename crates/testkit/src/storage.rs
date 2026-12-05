@@ -15,6 +15,8 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct MemStorage {
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     executable: Mutex<Vec<String>>,
+    /// The files last written with [`Storage::write_private`].
+    private: Mutex<Vec<String>>,
 }
 
 fn inside(path: &str, dir: &str) -> bool {
@@ -38,6 +40,11 @@ impl MemStorage {
     pub fn is_executable(&self, path: &str) -> bool {
         lock(&self.executable).iter().any(|p| p == path)
     }
+
+    /// Whether `path` was last written with [`Storage::write_private`].
+    pub fn is_private(&self, path: &str) -> bool {
+        lock(&self.private).iter().any(|p| p == path)
+    }
 }
 
 #[async_trait]
@@ -50,6 +57,14 @@ impl Storage for MemStorage {
     async fn write(&self, path: &RelPath, data: &[u8]) -> PluginResult<()> {
         tokio::task::yield_now().await;
         self.put(path.as_str(), data);
+        lock(&self.private).retain(|p| p != path.as_str());
+        Ok(())
+    }
+
+    async fn write_private(&self, path: &RelPath, data: &[u8]) -> PluginResult<()> {
+        tokio::task::yield_now().await;
+        self.put(path.as_str(), data);
+        lock(&self.private).push(path.to_string());
         Ok(())
     }
 

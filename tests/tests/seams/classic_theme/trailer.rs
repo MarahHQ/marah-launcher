@@ -55,13 +55,13 @@ fn the_game_hub_has_a_trailer_button_when_the_game_has_a_trailer() {
 
 #[test]
 fn a_trailer_plays_in_the_window_when_the_app_can() {
-    use launcher_ui_host::{TrailerRequest, TrailerStatus, UiRequest};
+    use launcher_ui_host::{PlayerStatus, TrailerRequest, UiRequest};
     use slint::platform::Key;
     let mut host = composed(|h| {
         h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha"]).build())
             .plugin(FakeStore::new("store").knows("CUSA00000", 4.5, "").build())
     });
-    host.ui.set_trailers_available(true);
+    host.ui.set_can_play_in_window(true);
     host.ui.start().unwrap();
     home_line(&mut host);
     host.requests.borrow_mut().clear();
@@ -76,7 +76,13 @@ fn a_trailer_plays_in_the_window_when_the_app_can() {
     assert!(asked, "{:?}", host.requests.borrow());
 
     // The app's player says it plays.
-    host.ui.set_trailer(Some(TrailerStatus { playing: true, loading: false, position: 42.0, duration: 130.0 }));
+    host.ui.set_trailer(Some(PlayerStatus {
+        playing: true,
+        loading: false,
+        position: 42.0,
+        duration: 130.0,
+        ..PlayerStatus::default()
+    }));
     host.ui.render().unwrap();
     host.settle();
     assert_eq!(host.values("trailer-time"), ["playing 0:42 / 2:10"]);
@@ -106,18 +112,24 @@ fn a_trailer_plays_in_the_window_when_the_app_can() {
 
 #[test]
 fn right_to_left_the_trailer_s_progress_fills_from_the_right() {
-    use launcher_ui_host::TrailerStatus;
+    use launcher_ui_host::PlayerStatus;
     let mut host = composed(|h| {
         h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha"]).build())
             .plugin(FakeStore::new("store").knows("CUSA00000", 4.5, "").build())
     });
-    host.ui.set_trailers_available(true);
+    host.ui.set_can_play_in_window(true);
     host.ui.start().unwrap();
     home_line(&mut host);
     host.resize(1600.0, 900.0);
     let text: slint::SharedString = "t".into();
     host.instance().window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text });
-    host.ui.set_trailer(Some(TrailerStatus { playing: true, loading: false, position: 42.0, duration: 130.0 }));
+    host.ui.set_trailer(Some(PlayerStatus {
+        playing: true,
+        loading: false,
+        position: 42.0,
+        duration: 130.0,
+        ..PlayerStatus::default()
+    }));
     host.wait(std::time::Duration::from_millis(100));
     let left = host.first("trailer-progress");
     assert!(left.absolute_position().x < 400.0, "left to right, from the left: {:?}", left.absolute_position());
@@ -133,19 +145,20 @@ fn right_to_left_the_trailer_s_progress_fills_from_the_right() {
 
 #[test]
 fn the_trailer_s_controls_hide_while_it_plays_and_a_key_shows_them() {
-    use launcher_ui_host::TrailerStatus;
+    use launcher_ui_host::PlayerStatus;
     let mut host = composed(|h| {
         h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha"]).build())
             .plugin(FakeStore::new("store").knows("CUSA00000", 4.5, "").build())
     });
-    host.ui.set_trailers_available(true);
+    host.ui.set_can_play_in_window(true);
     host.ui.start().unwrap();
     home_line(&mut host);
     let text: slint::SharedString = "t".into();
     host.instance().window().dispatch_event(slint::platform::WindowEvent::KeyPressed { text });
     // The shell starts the trailer: it opens, then the app's player says it plays.
     host.pump();
-    let playing = TrailerStatus { playing: true, loading: false, position: 42.0, duration: 130.0 };
+    let playing =
+        PlayerStatus { playing: true, loading: false, position: 42.0, duration: 130.0, ..PlayerStatus::default() };
     host.ui.set_trailer(Some(playing.clone()));
     host.wait(std::time::Duration::from_millis(100));
     assert_eq!(host.values("trailer-title"), ["Alpha"], "the controls name the game");
@@ -165,7 +178,7 @@ fn the_trailer_s_controls_hide_while_it_plays_and_a_key_shows_them() {
     assert_eq!(host.values("trailer-title"), ["Alpha"]);
 
     // Paused: the controls stay, with the paused sign.
-    host.ui.set_trailer(Some(TrailerStatus { playing: false, ..playing }));
+    host.ui.set_trailer(Some(PlayerStatus { playing: false, ..playing }));
     for _ in 0..5 {
         host.wait(std::time::Duration::from_millis(1000));
     }

@@ -12,7 +12,7 @@ use launcher_testkit::{FakeHost, StubPlugin, TestCore};
 /// Three consoles: the NES, with keys and BIOS files; the Genesis, with BIOS files; and the
 /// Atari 2600, off until the player turns it on.
 const RETRO: &str = "id = \"retro\"\nkind = \"emulator\"\nname = \"Retro\"\nemulator = \"RetroArch\"\n\
-    version = \"1.0.0\"\nhost_api = \"^0.8\"\ncapabilities = [\"catalog\", \"launcher\"]\n\
+    version = \"1.0.0\"\nhost_api = \"^0.9\"\ncapabilities = [\"catalog\", \"launcher\"]\n\
     [[consoles]]\nconsole = \"NES\"\ninstall_note = \"Installs an NES game.\"\n\
     [consoles.system]\nid = \"NES\"\nname = \"Nintendo Entertainment System\"\n\
     [[consoles.keymap]]\nbutton = \"A\"\nkeys = \"X\"\n\
@@ -87,7 +87,7 @@ fn recording_catalog(asked: Arc<Mutex<Vec<String>>>) -> StubPlugin {
         }
     }
     StubPlugin::from_toml(
-        "id = \"catalogs\"\nkind = \"service\"\nname = \"Catalogs\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+        "id = \"catalogs\"\nkind = \"service\"\nname = \"Catalogs\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
          capabilities = [\"releases\"]",
     )
     .provides(move |_| Ok(Provided { releases: Some(Arc::new(Asked(asked.clone()))), ..Provided::default() }))
@@ -277,7 +277,7 @@ async fn consoles_under_the_plugin_s_own_system_are_one_home_entry_and_one_chip(
     t.core.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh)).await.unwrap();
     assert_eq!(home(&t), ["RETRO"], "one entry, while a console is on");
     let view = t.core.view();
-    let rows: Vec<(&str, usize)> = view.home.groups.iter().map(|g| (g.platform.as_str(), g.games.len())).collect();
+    let rows: Vec<(&str, usize)> = view.home.groups.iter().map(|g| (g.platform.as_str(), g.count)).collect();
     assert_eq!(rows, [("RETRO", 2)], "one row of every console's games");
     let chips: Vec<(&str, usize)> = view.home.library.systems.iter().map(|c| (c.id.as_str(), c.count)).collect();
     assert_eq!(chips, [("", 2), ("RETRO", 2)]);

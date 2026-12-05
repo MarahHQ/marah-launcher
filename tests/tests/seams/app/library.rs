@@ -77,7 +77,7 @@ async fn navigation_and_selection_live_in_the_core() {
     let view = t.core.view();
     assert_eq!(view.screen, ScreenId::Home);
     assert_eq!(view.home.selected, Some(1));
-    assert!(view.home.games[1].selected);
+    assert_eq!(view.home.games[1].key, "emu-a:G1");
 }
 
 #[tokio::test]

@@ -230,4 +230,14 @@ pub trait ThemeDriver {
         self.carry_out();
         self.settle();
     }
+
+    /// A plugin's settings field `key` set by typing, as a player does: its row's default action
+    /// moves the keys there and opens its text box with the value selected, the text types over
+    /// it, and Enter saves it.
+    fn type_setting(&mut self, key: &str, text: &str) {
+        self.press_first(&format!("setting:{key}"));
+        assert_eq!(self.count("editor"), 1, "the row setting:{key} opened no text box");
+        self.type_text(text);
+        self.navigate(Key::Return);
+    }
 }

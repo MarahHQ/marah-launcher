@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::future::BoxFuture;
-use launcher_ui_host::{Platform, TrailerPoll};
+use launcher_ui_host::{Platform, PlayerPoll, PlayerTrack};
 
 /// What the shell asked the platform to do, in order, besides running work and waking.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,11 +19,26 @@ pub enum PlatformCall {
     Restart,
     Announce(String),
     PlaySound(String),
-    MoveToMonitor { monitor: String, fullscreen: bool },
+    MoveToMonitor {
+        monitor: String,
+        fullscreen: bool,
+    },
     PlayTrailer(String),
-    PauseTrailer,
-    SeekTrailer(f64),
-    CloseTrailer,
+    PlayVideo {
+        path: PathBuf,
+        start: f64,
+    },
+    /// A video the core streams, from its address on this computer.
+    StreamVideo {
+        url: String,
+        start: f64,
+    },
+    AddVolume(f64),
+    NextTrack(PlayerTrack),
+    KeepAwake(bool),
+    PausePlayer,
+    SeekPlayer(f64),
+    ClosePlayer,
     ClaimWindow,
 }
 
@@ -35,8 +50,8 @@ struct State {
     monitors: Vec<String>,
     unfocused: bool,
     local_time: String,
-    trailer_refusal: Option<String>,
-    trailer: Option<TrailerPoll>,
+    player_refusal: Option<String>,
+    polled: Option<PlayerPoll>,
     claim_refusals: usize,
 }
 
@@ -102,14 +117,14 @@ impl FakePlatform {
         self.state.borrow_mut().claim_refusals = refusals;
     }
 
-    /// Trailers don't play in the window, with `error`.
-    pub fn refuse_trailers(&self, error: &str) {
-        self.state.borrow_mut().trailer_refusal = Some(error.to_owned());
+    /// Trailers and videos don't play in the window, with `error`.
+    pub fn refuse_player(&self, error: &str) {
+        self.state.borrow_mut().player_refusal = Some(error.to_owned());
     }
 
-    /// What the trailer player says on the next tick.
-    pub fn set_trailer(&self, trailer: Option<TrailerPoll>) {
-        self.state.borrow_mut().trailer = trailer;
+    /// What the player of the trailer or the video says on the next tick.
+    pub fn set_player(&self, polled: Option<PlayerPoll>) {
+        self.state.borrow_mut().polled = polled;
     }
 
     fn record(&self, call: PlatformCall) {
@@ -178,26 +193,54 @@ impl Platform for FakePlatform {
 
     fn play_trailer(&self, url: &str) -> Result<(), String> {
         self.record(PlatformCall::PlayTrailer(url.to_owned()));
-        match self.state.borrow().trailer_refusal.clone() {
+        match self.state.borrow().player_refusal.clone() {
             Some(error) => Err(error),
             None => Ok(()),
         }
     }
 
-    fn pause_trailer(&self) {
-        self.record(PlatformCall::PauseTrailer);
+    fn play_video(&self, path: &Path, start: f64) -> Result<(), String> {
+        self.record(PlatformCall::PlayVideo { path: path.to_path_buf(), start });
+        match self.state.borrow().player_refusal.clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
-    fn seek_trailer(&self, seconds: f64) {
-        self.record(PlatformCall::SeekTrailer(seconds));
+    fn stream_video(&self, url: &str, start: f64) -> Result<(), String> {
+        self.record(PlatformCall::StreamVideo { url: url.to_owned(), start });
+        match self.state.borrow().player_refusal.clone() {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
-    fn close_trailer(&self) {
-        self.record(PlatformCall::CloseTrailer);
-        self.state.borrow_mut().trailer = None;
+    fn pause_player(&self) {
+        self.record(PlatformCall::PausePlayer);
     }
 
-    fn poll_trailer(&self) -> Option<TrailerPoll> {
-        self.state.borrow().trailer.clone()
+    fn add_volume(&self, step: f64) {
+        self.record(PlatformCall::AddVolume(step));
+    }
+
+    fn next_track(&self, kind: PlayerTrack) {
+        self.record(PlatformCall::NextTrack(kind));
+    }
+
+    fn seek_player(&self, seconds: f64) {
+        self.record(PlatformCall::SeekPlayer(seconds));
+    }
+
+    fn keep_awake(&self, on: bool) {
+        self.record(PlatformCall::KeepAwake(on));
+    }
+
+    fn close_player(&self) {
+        self.record(PlatformCall::ClosePlayer);
+        self.state.borrow_mut().polled = None;
+    }
+
+    fn poll_player(&self) -> Option<PlayerPoll> {
+        self.state.borrow().polled.clone()
     }
 }

@@ -1,0 +1,182 @@
+[
+ {
+  "score": 1.3658063,
+  "show": {
+   "id": 72278,
+   "name": "Tom and Jerry",
+   "type": "Animation",
+   "language": null,
+   "premiered": "2023-08-07",
+   "ended": "2023-11-25",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 440302,
+    "imdb": "tt28500997"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/483/1209807.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/483/1209807.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.2413883,
+  "show": {
+   "id": 7358,
+   "name": "Tom and Jerry Tales",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "2006-09-23",
+   "ended": "2008-03-22",
+   "externals": {
+    "tvrage": 10937,
+    "thetvdb": 82837,
+    "imdb": "tt0780438"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/27/67824.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/27/67824.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.2392316,
+  "show": {
+   "id": 65489,
+   "name": "Tom and Jerry Gokko",
+   "type": "Animation",
+   "language": "Japanese",
+   "premiered": "2022-11-11",
+   "ended": null,
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 427104,
+    "imdb": "tt23749170"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/432/1081582.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/432/1081582.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.1370718,
+  "show": {
+   "id": 4296,
+   "name": "The Tom and Jerry Show",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "2014-04-09",
+   "ended": "2021-02-15",
+   "externals": {
+    "tvrage": 41747,
+    "thetvdb": 280446,
+    "imdb": "tt3559124"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/20/51195.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/20/51195.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.1302623,
+  "show": {
+   "id": 4584,
+   "name": "Tom & Jerry Kids Show",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "1990-09-08",
+   "ended": "1993-12-04",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 77973,
+    "imdb": "tt0198254"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/341/853958.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/341/853958.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.1033287,
+  "show": {
+   "id": 53694,
+   "name": "Tom and Jerry Special Shorts",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "2021-02-20",
+   "ended": "2021-02-20",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 397194,
+    "imdb": "tt14095452"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/297/743761.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/297/743761.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.0526108,
+  "show": {
+   "id": 18963,
+   "name": "The New Tom & Jerry Show",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "1975-09-06",
+   "ended": "1975-12-13",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 76206,
+    "imdb": null
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/637/1594273.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/637/1594273.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.0405902,
+  "show": {
+   "id": 55833,
+   "name": "Tom and Jerry in New York",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "2021-07-01",
+   "ended": "2021-11-18",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 390477,
+    "imdb": "tt14833766"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/334/837419.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/334/837419.jpg"
+   }
+  }
+ },
+ {
+  "score": 1.0344354,
+  "show": {
+   "id": 18964,
+   "name": "The Tom and Jerry Comedy Show",
+   "type": "Animation",
+   "language": "English",
+   "premiered": "1980-09-06",
+   "ended": "1982-09-04",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": 83056,
+    "imdb": "tt0282315"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/65/164056.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/65/164056.jpg"
+   }
+  }
+ }
+]

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use launcher_core::{Area, Command, LibraryCmd, Pref, SessionCmd};
 use launcher_testkit::PlatformCall;
-use launcher_ui_host::{RENDER_GAP, TICK, TrailerPoll, TrailerRequest, TrailerStatus, UiRequest};
+use launcher_ui_host::{PlayerPoll, PlayerStatus, RENDER_GAP, TICK, TrailerRequest, UiRequest};
 
 use crate::common::*;
 
@@ -171,7 +171,7 @@ fn a_theme_command_runs_on_the_core_off_the_ui_thread() {
 #[test]
 fn a_trailer_that_can_t_play_in_the_window_opens_in_the_browser_and_says_why() {
     let mut host = shown();
-    host.platform.refuse_trailers("Trailers need libmpv");
+    host.platform.refuse_player("Trailers need libmpv");
     host.on_request(UiRequest::Trailer(TrailerRequest::Play("https://art.example/a.mp4".into()))).unwrap();
     assert_eq!(
         host.platform.calls(),
@@ -189,15 +189,91 @@ fn the_tick_follows_the_trailer_and_closes_it_at_its_end() {
     let mut host = shown();
     host.on_request(UiRequest::Trailer(TrailerRequest::Play("https://art.example/a.mp4".into()))).unwrap();
     assert_eq!(host.ui.trailer().map(|t| t.loading), Some(true), "opening");
-    let playing = TrailerStatus { playing: true, loading: false, position: 42.0, duration: 130.0 };
-    host.platform.set_trailer(Some(TrailerPoll::Playing(playing)));
+    let playing =
+        PlayerStatus { playing: true, loading: false, position: 42.0, duration: 130.0, ..PlayerStatus::default() };
+    host.platform.set_player(Some(PlayerPoll::Playing(playing)));
     host.on_tick();
     assert_eq!(host.ui.trailer().map(|t| t.position), Some(42.0));
 
-    host.platform.set_trailer(Some(TrailerPoll::Ended));
+    host.platform.set_player(Some(PlayerPoll::Ended));
     host.on_tick();
-    assert_eq!(host.platform.calls().last(), Some(&PlatformCall::CloseTrailer));
+    assert_eq!(host.platform.calls().last(), Some(&PlatformCall::ClosePlayer));
     assert_eq!(host.ui.trailer(), None);
+}
+
+/// In every theme, a trailer in the window covers the screens once its shade is in: the game's
+/// Hub under it is hidden, so a frame draws only the trailer. Closed, the Hub shows again.
+#[test]
+fn a_trailer_hides_the_screens_under_it_and_they_come_back_when_it_closes_in_every_theme() {
+    for theme in [theme_classic::ID, theme_default::ID] {
+        let mut host = composed(|h| {
+            h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha"]).build())
+                .plugin(FakeStore::new("store").knows("CUSA00000", 4.5, "").build())
+        });
+        host.ui.set_can_play_in_window(true);
+        host.ui.start_with(Some(id(theme))).unwrap();
+        host.dispatch(Command::Library(LibraryCmd::Refresh));
+        host.until(Area::Library, |core| core.view().detail.is_some_and(|d| !d.trailer_url.is_empty()));
+        host.dispatch(Command::Navigate(launcher_core::Route::GameDetail("emu-a:G0".parse().unwrap())));
+        host.settle();
+        assert_eq!(host.count("hub-trailer"), 1, "{theme}: the Hub shows");
+
+        host.type_text("t");
+        assert!(
+            host.platform.calls().iter().any(|c| matches!(c, PlatformCall::PlayTrailer(_))),
+            "{theme}: {:?}",
+            host.platform.calls()
+        );
+        let playing =
+            PlayerStatus { playing: true, loading: false, position: 4.0, duration: 130.0, ..PlayerStatus::default() };
+        host.platform.set_player(Some(PlayerPoll::Playing(playing)));
+        host.on_tick();
+        host.settle();
+        assert_eq!(host.count("trailer-close"), 1, "{theme}: the trailer shows");
+        assert_eq!(host.count("hub-trailer"), 0, "{theme}: the Hub under the trailer is hidden");
+
+        host.navigate(slint::platform::Key::Escape);
+        host.platform.set_player(None);
+        host.on_tick();
+        host.settle();
+        assert_eq!(host.count("trailer-close"), 0, "{theme}: the trailer closed");
+        assert_eq!(host.count("hub-trailer"), 1, "{theme}: the Hub shows again");
+    }
+}
+
+#[test]
+fn a_download_s_progress_shows_once_a_tick_and_waits_while_a_video_covers_the_screens() {
+    let mut host = shown();
+    host.advance(Duration::from_secs(1));
+    let before = host.renders();
+    for _ in 0..20 {
+        host.on_download_progress();
+    }
+    assert_eq!(host.platform.wakes(), [], "progress asks for no render of its own");
+    host.poll();
+    assert_eq!(host.renders(), before);
+    host.on_tick();
+    assert_eq!(host.renders(), before + 1, "the tick shows it");
+    host.on_tick();
+    assert_eq!(host.renders(), before + 1, "once for all the progress since");
+
+    host.on_request(UiRequest::Trailer(TrailerRequest::Play("https://art.example/a.mp4".into()))).unwrap();
+    let playing = PlayerStatus { playing: true, loading: false, duration: 130.0, ..PlayerStatus::default() };
+    host.platform.set_player(Some(PlayerPoll::Playing(playing)));
+    host.on_tick();
+    let covered = host.renders();
+    for _ in 0..8 {
+        host.on_download_progress();
+        host.advance(TICK);
+        host.on_tick();
+    }
+    assert_eq!(host.renders(), covered, "nothing under the player shows");
+
+    host.platform.set_player(Some(PlayerPoll::Ended));
+    host.on_tick();
+    host.platform.set_player(None);
+    host.on_tick();
+    assert!(host.renders() > covered, "the progress shows once the player closes");
 }
 
 #[test]

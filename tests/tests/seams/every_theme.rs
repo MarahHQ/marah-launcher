@@ -609,7 +609,7 @@ impl launcher_api::StartupWork for Asker {
 /// The asker, as a plugin with the startup capability.
 fn asker(work: std::sync::Arc<Asker>) -> launcher_testkit::StubPlugin {
     launcher_testkit::StubPlugin::from_toml(
-        "id = \"asker\"\nkind = \"service\"\nname = \"Asker\"\nversion = \"1.0.0\"\nhost_api = \"^0.8\"\n\
+        "id = \"asker\"\nkind = \"service\"\nname = \"Asker\"\nversion = \"1.0.0\"\nhost_api = \"^0.9\"\n\
          capabilities = [\"startup\"]",
     )
     .provides(move |_| Ok(launcher_api::Provided { startup: Some(work.clone()), ..Default::default() }))
@@ -664,6 +664,124 @@ fn add_folder_picks_a_folder_in_the_browser_in_every_theme() {
         assert_eq!(host.count("folder-browser"), 0, "{theme}: △ used the folder");
         let games = host.core().kernel().config().get(&["app", "folders", "games"]);
         assert!(games.as_array().unwrap().iter().any(|p| p == picked.path().to_str().unwrap()), "{theme}: {games}");
+    }
+}
+
+/// Ctrl and `letter`, as the window gets them, then carried out.
+fn ctrl(host: &mut Composed, letter: &str) {
+    use slint::platform::WindowEvent;
+    let window = host.instance().window();
+    let control: slint::SharedString = Key::Control.into();
+    window.dispatch_event(WindowEvent::KeyPressed { text: control.clone() });
+    window.dispatch_event(WindowEvent::KeyPressed { text: letter.into() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: letter.into() });
+    window.dispatch_event(WindowEvent::KeyReleased { text: control });
+    host.carry_out();
+    host.settle();
+}
+
+/// The folder browser open to pick a game folder at `at`.
+fn picking(theme: &str, at: &std::path::Path) -> Composed {
+    let mut host = in_theme(theme, |h| h.built_in(launcher_api::PluginBox::code(emu_kyty::KytyPlugin)));
+    let purpose = launcher_core::BrowsePurpose::Pick("games".into());
+    host.dispatch(Command::Browse(launcher_core::BrowseCmd::Open { at: Some(at.into()), purpose }));
+    host.settle();
+    assert_eq!(host.count("folder-browser"), 1, "{theme}");
+    host
+}
+
+/// New folder, with the keyboard: Ctrl+N asks the name, Enter makes the folder, and the browser
+/// opens it, so △ uses it. A name refused leaves the dialog up and makes nothing; Esc gives up.
+/// The keys come back to the browser after each.
+#[test]
+fn a_new_folder_is_made_with_the_keyboard_and_opens_in_every_theme() {
+    for theme in THEMES {
+        let at = tempfile::tempdir().unwrap();
+        std::fs::create_dir(at.path().join("Roms")).unwrap();
+        let mut host = picking(theme, at.path());
+        assert_eq!(host.count("browser-new-folder"), 1, "{theme}: the button shows when it picks");
+        assert!(host.values("hint").iter().any(|h| h == "New folder"), "{theme}: {:?}", host.values("hint"));
+
+        ctrl(&mut host, "n");
+        assert_eq!(host.count("browser-new-folder-dialog"), 1, "{theme}: Ctrl+N asks the name");
+        assert_eq!(host.values("hint"), ["Create", "Cancel"], "{theme}: the dialog's keys");
+        assert_eq!(host.count("osk"), 0, "{theme}: no on-screen keyboard for a physical one");
+
+        // A name that is there already: refused, and the dialog stays for another.
+        text(&mut host, "Roms");
+        host.navigate(Key::Return);
+        assert_eq!(host.count("browser-new-folder-dialog"), 1, "{theme}: the dialog stays");
+        assert!(host.core().view().notices.iter().any(|n| n == "No new folder: Roms is here already"), "{theme}");
+        assert_eq!(host.value("folder-browser"), at.path().display().to_string(), "{theme}");
+
+        // Esc gives up; the keys are the browser's again.
+        host.navigate(Key::Escape);
+        assert_eq!(host.count("browser-new-folder-dialog"), 0, "{theme}: Esc gives up");
+        assert_eq!(host.count("folder-browser"), 1, "{theme}: the browser stays");
+        text(&mut host, "R");
+        assert_eq!(host.value("browser-filter"), "R", "{theme}: the browser has the keys again");
+        host.navigate(Key::Escape);
+
+        // A new name: Enter makes the folder and opens it.
+        ctrl(&mut host, "n");
+        text(&mut host, "Saves");
+        host.navigate(Key::Return);
+        let made = at.path().join("Saves");
+        assert!(made.is_dir(), "{theme}");
+        assert_eq!(host.count("browser-new-folder-dialog"), 0, "{theme}: the dialog closed");
+        assert_eq!(host.value("folder-browser"), made.display().to_string(), "{theme}: in the new folder");
+        // The keys are the browser's: △ uses the new folder.
+        text(&mut host, "/");
+        host.settle();
+        assert_eq!(host.count("folder-browser"), 0, "{theme}: △ used the new folder");
+        let games = host.core().kernel().config().get(&["app", "folders", "games"]);
+        assert!(games.as_array().unwrap().iter().any(|p| p == made.to_str().unwrap()), "{theme}: {games}");
+    }
+}
+
+/// New folder, with the controller: Up from the first folder goes to the buttons at the top,
+/// ✕ on New folder asks the name with the on-screen keyboard, and its Done makes the folder.
+/// Options (☰) asks too.
+#[test]
+fn a_new_folder_is_made_with_the_controller_and_opens_in_every_theme() {
+    for theme in THEMES {
+        let at = tempfile::tempdir().unwrap();
+        std::fs::create_dir(at.path().join("Roms")).unwrap();
+        let mut host = picking(theme, at.path());
+        host.pad(PadButton::Up);
+        assert_eq!(host.focused("browser-use").len(), 1, "{theme}: Up goes to the buttons, on Use this folder");
+        assert!(host.focused("browser-folder").is_empty(), "{theme}");
+        host.pad(PadButton::Left);
+        assert_eq!(host.focused("browser-new-folder").len(), 1, "{theme}: Left goes to New folder");
+        assert!(host.values("hint").iter().any(|h| h == "New folder"), "{theme}: ✕ says what it does");
+        host.pad(PadButton::South);
+        assert_eq!(host.count("browser-new-folder-dialog"), 1, "{theme}: ✕ asks the name");
+        assert_eq!(host.count("osk"), 1, "{theme}: with the on-screen keyboard");
+
+        // ○ closes the keyboard, then gives up.
+        host.pad(PadButton::East);
+        assert_eq!(host.count("osk"), 0, "{theme}");
+        assert_eq!(host.count("browser-new-folder-dialog"), 1, "{theme}: the dialog stays");
+        host.pad(PadButton::East);
+        assert_eq!(host.count("browser-new-folder-dialog"), 0, "{theme}: ○ again gives up");
+        host.pad(PadButton::Down);
+        assert_eq!(host.focused("browser-folder"), ["Roms"], "{theme}: the keys are the browser's again");
+
+        // Options asks; q and w on the keyboard, and its Done makes the folder.
+        host.pad(PadButton::Start);
+        assert_eq!(host.count("osk"), 1, "{theme}: Options asks the name");
+        // The highlight starts on q.
+        host.pad(PadButton::South);
+        host.pad(PadButton::Right);
+        host.pad(PadButton::South);
+        host.pad(PadButton::RightTrigger);
+        let made = at.path().join("qw");
+        assert!(made.is_dir(), "{theme}: {:?}", std::fs::read_dir(at.path()).unwrap().collect::<Vec<_>>());
+        assert_eq!(host.count("browser-new-folder-dialog"), 0, "{theme}");
+        assert_eq!(host.count("osk"), 0, "{theme}");
+        assert_eq!(host.value("folder-browser"), made.display().to_string(), "{theme}: in the new folder");
+        host.pad(PadButton::East);
+        assert_eq!(host.value("folder-browser"), at.path().display().to_string(), "{theme}: ○ goes up again");
     }
 }
 
@@ -892,5 +1010,183 @@ fn the_launcher_draws_the_logo_mark_and_never_the_full_logo_in_every_theme() {
             other => panic!("{theme}: no logo-mark image: {other:?}"),
         }
         assert!(image("logo").is_err(), "{theme}: the full logo is the app icon only");
+    }
+}
+
+/// A list setting, such as Telegram Channels' channels, shows its items as chips in every theme:
+/// a chip's ✕ takes it out, "Add" opens the row's text box, and on the row ← and → move between
+/// the chips and Enter on one takes it out. What the text box adds is the core's
+/// `AddConfigItem`, tested in `telegram.rs`.
+#[test]
+fn a_list_setting_s_chips_add_and_remove_items_in_every_theme() {
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| {
+            h.built_in(launcher_api::PluginBox::code(telegram_channels::TelegramChannels::default()))
+        });
+        host.dispatch(Command::SetConfig {
+            plugin: id("telegram-channels"),
+            scope: launcher_api::ConfigScope::Emulator,
+            value: serde_json::json!({ "channels": ["telegram", "durov"] }),
+        });
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        host.settle();
+        let items = |host: &Composed| host.first("setting:channels").accessible_value().unwrap_or_default().to_string();
+        assert_eq!(items(&host), "telegram, durov", "{theme}");
+        assert_eq!(host.count("remove:telegram"), 1, "{theme}: one chip per channel");
+
+        host.press_first("remove:telegram");
+        host.settle();
+        assert_eq!(items(&host), "durov", "{theme}: ✕ took it out");
+
+        host.press_first("add:channels");
+        host.settle();
+        assert_eq!(host.count("editor"), 1, "{theme}: Add opens the text box");
+        host.navigate(Key::Escape);
+        host.settle();
+        assert_eq!(host.count("editor"), 0, "{theme}: Back closes it");
+        assert_eq!(items(&host), "durov", "{theme}: nothing added");
+        // Enter on "Add", where the keys are, opens the text box too.
+        host.navigate(Key::Return);
+        assert_eq!(host.count("editor"), 1, "{theme}: Enter on Add opens the text box");
+        host.navigate(Key::Escape);
+        host.settle();
+
+        // The keys are on the row, on "Add": ← to the last chip, and Enter takes it out.
+        host.navigate(Key::LeftArrow);
+        host.navigate(Key::Return);
+        host.settle();
+        assert_eq!(items(&host), "", "{theme}: Enter on a chip took it out");
+        assert_eq!(host.count("remove:durov"), 0, "{theme}");
+    }
+}
+
+/// A secret setting, such as Telegram Channels' App hash, shows dots in every theme. Its text
+/// box opens, and an empty line leaves the secret as it is. A typed line is tested in
+/// `a_plugin_s_settings_text_fields_take_typing_in_every_theme`.
+#[test]
+fn a_secret_setting_shows_dots_and_its_text_box_starts_empty_in_every_theme() {
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| {
+            h.built_in(launcher_api::PluginBox::code(telegram_channels::TelegramChannels::default()))
+        });
+        host.dispatch(Command::SetConfig {
+            plugin: id("telegram-channels"),
+            scope: launcher_api::ConfigScope::Emulator,
+            value: serde_json::json!({ "channels": [], "app_id": 12345, "app_hash": "0123456789abcdef" }),
+        });
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        host.settle();
+        let hash = |host: &Composed| {
+            let settings = host.core().kernel().config().get(&["plugins", "telegram-channels", "emulator"]);
+            settings["app_hash"].as_str().unwrap_or_default().to_owned()
+        };
+        let shown = host.first("setting:app_hash").accessible_value().unwrap_or_default().to_string();
+        assert_eq!(shown, "••••••••", "{theme}");
+
+        host.click("setting:app_hash");
+        host.settle();
+        assert_eq!(host.count("editor"), 1, "{theme}: the row opened its text box");
+        assert_eq!(host.first("editor").accessible_value().unwrap_or_default().as_str(), "", "{theme}: empty");
+        host.navigate(Key::Return);
+        host.settle();
+        assert_eq!(hash(&host), "0123456789abcdef", "{theme}: an empty line left it as it was");
+    }
+}
+
+/// A plugin's popup, Telegram's sign-in, in every theme: Sign in shows it on a QR code, its
+/// button goes to the phone number, the line takes the typing and Enter sends it, Down goes to
+/// the buttons, and Back closes it. A fake Telegram answers.
+#[test]
+fn a_plugin_s_popup_takes_the_keys_and_its_line_the_typing_in_every_theme() {
+    use crate::telegram_account::{FakeTelegram, lock};
+    use telegram_channels::sign_in::SIGN_IN;
+    for theme in THEMES {
+        let telegram = FakeTelegram::default();
+        let plugin = telegram_channels::TelegramChannels::with_telegram(std::sync::Arc::new(telegram.clone()));
+        let mut host = in_theme(theme, |h| h.built_in(launcher_api::PluginBox::code(plugin)));
+        host.dispatch(Command::SetConfig {
+            plugin: id("telegram-channels"),
+            scope: launcher_api::ConfigScope::Emulator,
+            value: serde_json::json!({ "channels": [], "app_id": 12345, "app_hash": "0123456789abcdef" }),
+        });
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        host.dispatch(Command::RunAction {
+            plugin: id("telegram-channels"),
+            action: SIGN_IN.into(),
+            game: None,
+            args: serde_json::Value::Null,
+        });
+        for _ in 0..20 {
+            if host.count("plugin-dialog-qr") == 1 {
+                break;
+            }
+            host.advance(telegram_channels::sign_in::QR_POLL);
+            host.settle();
+        }
+        assert_eq!(host.count("plugin-dialog"), 1, "{theme}: the popup shows");
+        assert_eq!(host.count("plugin-dialog-qr"), 1, "{theme}: with its QR code");
+        assert_eq!(host.count("plugin-dialog-input"), 0, "{theme}: no line on the QR code");
+
+        // Enter on its one button: the phone number.
+        host.navigate(Key::Return);
+        host.settle();
+        assert_eq!(host.count("plugin-dialog-input"), 1, "{theme}: the phone number's line");
+        host.type_text("+201001234567");
+        host.navigate(Key::Return);
+        host.settle();
+        assert!(
+            lock(&telegram.0.calls).iter().any(|c| c == "send_code +201001234567"),
+            "{theme}: Enter sent the typed number: {:?}",
+            lock(&telegram.0.calls)
+        );
+        assert!(host.values("plugin-dialog-text").iter().any(|t| t.contains("+201001234567")), "{theme}");
+
+        // Down to the buttons; Enter on the first, then Back closes the popup.
+        host.navigate(Key::DownArrow);
+        host.navigate(Key::RightArrow);
+        host.navigate(Key::Escape);
+        host.settle();
+        assert_eq!(host.count("plugin-dialog"), 0, "{theme}: Back closed it");
+        assert_eq!(host.ui.current(), Some(&id(theme)));
+        assert_eq!(host.count("plugin-dialog-input"), 0, "{theme}");
+    }
+}
+
+/// A plugin's settings text fields take typing in every theme: Telegram Channels' App ID and App
+/// hash. The text box keeps what is typed when a render builds its row again, and typing goes
+/// on at its end. Set, the account block offers Sign in.
+#[test]
+fn a_plugin_s_settings_text_fields_take_typing_in_every_theme() {
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| {
+            h.built_in(launcher_api::PluginBox::code(telegram_channels::TelegramChannels::default()))
+        });
+        host.dispatch(Command::Navigate(Route::Plugin(id("telegram-channels"))));
+        host.settle();
+        let settings =
+            |host: &Composed| host.core().kernel().config().get(&["plugins", "telegram-channels", "emulator"]);
+        assert_eq!(host.count("editor"), 0, "{theme}");
+
+        // The keys are on the page's first row: the App ID's row takes them, and its text box opens.
+        host.type_setting("app_id", "777");
+        assert_eq!(settings(&host)["app_id"], 777, "{theme}");
+        assert_eq!(host.count("editor"), 0, "{theme}: Enter closed the text box");
+        assert_eq!(host.value("setting:app_id"), "777", "{theme}");
+
+        // Typed in two goes, with a render between them: the second goes on after the first.
+        host.press_first("setting:app_id");
+        host.type_text("12");
+        host.type_text("34");
+        assert_eq!(host.value("editor"), "1234", "{theme}");
+        host.navigate(Key::Return);
+        host.settle();
+        assert_eq!(settings(&host)["app_id"], 1234, "{theme}");
+
+        host.type_setting("app_hash", "0123456789abcdef");
+        assert_eq!(settings(&host)["app_hash"], "0123456789abcdef", "{theme}");
+        assert_eq!(host.value("setting:app_hash"), "••••••••", "{theme}: dots, not the hash");
+        let page = host.core().view().plugin_page.expect("the plugin's page");
+        let account = page.blocks.iter().find(|b| b.id == "account").expect("the Telegram account block");
+        assert!(account.rows.iter().any(|r| r.label == "Sign in"), "{theme}: {:?}", account.rows);
     }
 }

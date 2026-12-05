@@ -1,0 +1,22 @@
+[
+ {
+  "score": 0.2625,
+  "show": {
+   "id": 94931,
+   "name": "Lao Gong Qing He Wo Lian Ai Ba",
+   "type": "Scripted",
+   "language": "Chinese",
+   "premiered": "2005-09-20",
+   "ended": "2005-09-20",
+   "externals": {
+    "tvrage": null,
+    "thetvdb": null,
+    "imdb": "tt38427760"
+   },
+   "image": {
+    "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/645/1613635.jpg",
+    "original": "https://static.tvmaze.com/uploads/images/original_untouched/645/1613635.jpg"
+   }
+  }
+ }
+]

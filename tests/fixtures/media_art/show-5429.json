@@ -1,0 +1,17 @@
+{
+ "id": 5429,
+ "name": "Detective Conan",
+ "type": "Animation",
+ "language": "Japanese",
+ "premiered": "1996-01-08",
+ "ended": null,
+ "externals": {
+  "tvrage": 3296,
+  "thetvdb": 72454,
+  "imdb": "tt0131179"
+ },
+ "image": {
+  "medium": "https://static.tvmaze.com/uploads/images/medium_portrait/646/1616242.jpg",
+  "original": "https://static.tvmaze.com/uploads/images/original_untouched/646/1616242.jpg"
+ }
+}
