@@ -10,7 +10,6 @@ license.workspace = true
 [dependencies]
 aes.workspace = true
 emulator-kit.workspace = true
-flate2.workspace = true
 launcher-api.workspace = true
 tokio.workspace = true
 zstd.workspace = true

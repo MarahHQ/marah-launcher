@@ -74,9 +74,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 inventory = "0.3"
 petgraph = "0.8"
 # A plugin popup's QR code, such as Telegram's sign-in: the squares only, the theme draws them.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis"] }
-rsa = { version = "0.9", default-features = false, features = ["std"] }
+rsa = { version = "0.10", default-features = false, features = ["std", "hazmat"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 schemars = "1.2"
 semver = { version = "1", features = ["serde"] }
@@ -92,7 +92,7 @@ tar = "0.4"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1.54", features = ["rt-multi-thread", "sync", "time", "macros", "process", "fs", "io-util", "signal"] }
-toml = "1.1"
+toml = "1.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }

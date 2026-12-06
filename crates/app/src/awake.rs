@@ -35,7 +35,7 @@ pub fn keep(on: bool) {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Screen {
-    bus: Option<zbus::blocking::Connection>,
+    bus: Option<zbus::Connection>,
     /// What the desktop gave to let the screen sleep again; `Some` while it is kept awake.
     cookie: Option<u32>,
 }
@@ -65,18 +65,22 @@ impl Screen {
     }
 
     /// A call to the desktop's screen saver, on the session bus. The connection stays open: the
-    /// desktop lets the screen sleep again when it closes.
+    /// desktop lets the screen sleep again when it closes. Only this thread calls `block_on`, so
+    /// the connection stays on this thread's runtime, which zbus runs on a helper thread between
+    /// calls.
     fn call<B>(&mut self, method: &str, body: &B) -> zbus::Result<zbus::message::Message>
     where
-        B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
+        B: zbus::export::serde::Serialize + zbus::DynamicType,
     {
-        let bus = match self.bus.take() {
-            Some(bus) => bus,
-            None => zbus::blocking::Connection::session()?,
-        };
-        let reply = bus.call_method(Some(Self::NAME), Self::PATH, Some(Self::NAME), method, body);
-        self.bus = Some(bus);
-        reply
+        zbus::block_on(async {
+            let bus = match self.bus.take() {
+                Some(bus) => bus,
+                None => zbus::Connection::session().await?,
+            };
+            let reply = bus.call_method(Some(Self::NAME), Self::PATH, Some(Self::NAME), method, body).await;
+            self.bus = Some(bus);
+            reply
+        })
     }
 }
 

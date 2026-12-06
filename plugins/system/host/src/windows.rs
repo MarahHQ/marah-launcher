@@ -65,7 +65,7 @@ use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
 use windows::Win32::System::WindowsProgramming::{
     DRIVE_CDROM, DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOTE, DRIVE_REMOVABLE,
 };
-use windows::core::{GUID, HRESULT, HSTRING, PCWSTR, Ref};
+use windows::core::{GUID, HSTRING, PCWSTR, Ref, WIN32_ERROR};
 
 use crate::tools::{self, Runner, Tool};
 use crate::winmap;
@@ -653,7 +653,7 @@ fn wlan(code: u32, what: &str) -> PluginResult<()> {
     match code {
         0 => Ok(()),
         ACCESS_DENIED => Err(PluginError::PermissionDenied(WIFI_REFUSED.into())),
-        code => Err(PluginError::Other(format!("{what}: {}", HRESULT::from_win32(code).message()))),
+        code => Err(PluginError::Other(format!("{what}: {}", WIN32_ERROR(code).to_hresult().message()))),
     }
 }
 
@@ -873,11 +873,11 @@ impl Network {
             let name = current.as_ref().map(|(ssid, _)| String::from_utf8_lossy(ssid).into_owned());
             return NetworkStatus {
                 connection: Connection::Wifi,
-                name: name.or_else(|| profile.ProfileName().ok().map(|n| n.to_string())).unwrap_or_default(),
+                name: name.or_else(|| profile.ProfileName().ok().map(|n| n.to_string_lossy())).unwrap_or_default(),
                 signal: current.map(|(_, signal)| signal),
             };
         }
-        let name = profile.ProfileName().map(|n| n.to_string()).unwrap_or_default();
+        let name = profile.ProfileName().map(|n| n.to_string_lossy()).unwrap_or_default();
         NetworkStatus { connection: Connection::Wired, name, signal: None }
     }
 
@@ -1002,7 +1002,7 @@ impl Bluetooth {
             for index in 0..list.Size().unwrap_or(0) {
                 let Ok(info) = list.GetAt(index) else { continue };
                 let Ok(id) = info.Id() else { continue };
-                let name = info.Name().map(|n| n.to_string()).unwrap_or_default();
+                let name = info.Name().map(|n| n.to_string_lossy()).unwrap_or_default();
                 // A device out of reach still opens: it isn't connected.
                 let (address, connected) = if low_energy == 1 {
                     let device = BluetoothLEDevice::FromIdAsync(&id).and_then(|d| d.join()).ok();
@@ -1013,7 +1013,7 @@ impl Bluetooth {
                     let address = device.as_ref().and_then(|d| d.BluetoothAddress().ok());
                     (address, device.and_then(|d| d.ConnectionStatus().ok()))
                 };
-                let id = id.to_string();
+                let id = id.to_string_lossy();
                 let Some(address) = address.map(winmap::bluetooth_address).or_else(|| winmap::address_in_id(&id))
                 else {
                     continue;
@@ -1037,7 +1037,7 @@ impl Bluetooth {
             let seen = found.clone();
             let added = TypedEventHandler::new(move |_: Ref<DeviceWatcher>, info: Ref<DeviceInformation>| {
                 let Some(info) = info.as_ref() else { return Ok(()) };
-                let (id, name) = (info.Id()?.to_string(), info.Name()?.to_string());
+                let (id, name) = (info.Id()?.to_string_lossy(), info.Name()?.to_string_lossy());
                 // A device with no name is a beacon or a phone nearby, not one to pair.
                 if let Some(address) = winmap::address_in_id(&id).filter(|_| !name.is_empty()) {
                     let mut seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

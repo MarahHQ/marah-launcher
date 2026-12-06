@@ -311,6 +311,12 @@ struct Shared {
     state: Mutex<State>,
     /// The window's reports of the video it plays go one at a time: see [`report`].
     reports: tokio::sync::Mutex<()>,
+    /// The reads of the videos folders go one at a time: see [`rescan`].
+    rescans: tokio::sync::Mutex<()>,
+    /// The asks for the plugins' sources go one at a time: see [`refresh`].
+    source_reads: tokio::sync::Mutex<()>,
+    /// The asks for the plugins' buttons go one at a time: see [`refresh_buttons`].
+    button_reads: tokio::sync::Mutex<()>,
     /// The lookups of the cards' art.
     art: Mutex<crate::media_art::Work>,
 }
@@ -334,6 +340,9 @@ impl MediaSubsystem {
                     restored: false,
                 }),
                 reports: tokio::sync::Mutex::new(()),
+                rescans: tokio::sync::Mutex::new(()),
+                source_reads: tokio::sync::Mutex::new(()),
+                button_reads: tokio::sync::Mutex::new(()),
                 art: Mutex::default(),
             }),
         }
@@ -1242,18 +1251,24 @@ pub fn is_media(route: &Route) -> bool {
 
 /// Asks every `videos` plugin for its sources. Then, the first time this run finds some, opens
 /// Media mode when the player left it open; and when none is left, closes Media mode's
-/// screens.
+/// screens. The asks go one at a time, as the reads of [`rescan`] do: two at once could end out
+/// of order, and the older answer would be kept.
 pub(crate) async fn refresh(core: &Core) {
-    let kernel = core.kernel();
-    let mut listed = Vec::new();
-    for (plugin, provided) in core.providers(Capability::Videos).await {
-        let Some(videos) = provided.videos else { continue };
-        match kernel.guard(&plugin, "videos.sources", videos.sources()).await {
-            Ok(sources) => listed.extend(sources.into_iter().map(|source| Listed { plugin: plugin.clone(), source })),
-            Err(e) => tracing::warn!(plugin = %plugin, "could not list the videos: {e}"),
+    {
+        let _one = core.media().inner.source_reads.lock().await;
+        let kernel = core.kernel();
+        let mut listed = Vec::new();
+        for (plugin, provided) in core.providers(Capability::Videos).await {
+            let Some(videos) = provided.videos else { continue };
+            match kernel.guard(&plugin, "videos.sources", videos.sources()).await {
+                Ok(sources) => {
+                    listed.extend(sources.into_iter().map(|source| Listed { plugin: plugin.clone(), source }))
+                }
+                Err(e) => tracing::warn!(plugin = %plugin, "could not list the videos: {e}"),
+            }
         }
+        core.media().set_sources(listed);
     }
-    core.media().set_sources(listed);
     refresh_buttons(core).await;
     crate::media_art::wake(core);
     rescan(core).await;
@@ -1269,8 +1284,10 @@ pub(crate) async fn refresh(core: &Core) {
 }
 
 /// Asks every `videos` plugin for its Media Catalog buttons and badges (`media.action`), such
-/// as a refresh of its sources and what that refresh does.
+/// as a refresh of its sources and what that refresh does. The asks go one at a time: a badge
+/// asked for before the plugin's state changed must not come back after the one asked for since.
 pub(crate) async fn refresh_buttons(core: &Core) {
+    let _one = core.media().inner.button_reads.lock().await;
     let kernel = core.kernel();
     let request = launcher_api::SlotRequest { slot: launcher_api::SlotId::MediaAction, game: None };
     let mut buttons = Vec::new();
@@ -1308,8 +1325,11 @@ async fn library_roots(core: &Core) -> Vec<Root> {
 
 /// Reads the videos folders again. A group the player is in that is gone closes, and Media
 /// mode closes when it has nothing left to show. A change wakes the lookups of art
-/// ([`crate::media_art`]).
+/// ([`crate::media_art`]). The reads go one at a time, each started after the one before ended:
+/// two at once could end out of order, and a read that started before a download wrote its card
+/// would then put back a shelf without that video.
 pub(crate) async fn rescan(core: &Core) {
+    let _one = core.media().inner.rescans.lock().await;
     let roots = library_roots(core).await;
     let mut skip = crate::video_downloads::pending_dirs(core);
     skip.extend(core.media().snapshot().writing);

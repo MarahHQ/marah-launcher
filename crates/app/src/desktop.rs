@@ -399,7 +399,7 @@ mod kwin {
     use std::sync::{Arc, LazyLock, Mutex};
     use std::time::Duration;
 
-    use zbus::blocking::Connection;
+    use zbus::Connection;
 
     /// How long KWin gets to answer.
     const ANSWER_TIME: Duration = Duration::from_millis(500);
@@ -438,11 +438,15 @@ function mine(w, ids) { return w && ids.indexOf(w.pid) >= 0 && (w.normalWindow |
         }
     }
 
+    /// A question for KWin, and where its answer goes.
+    type Question = (String, Sender<Option<String>>);
+
+    /// KWin's scripting, through a session bus connection that one thread of its own holds. zbus
+    /// runs a connection on the runtime of the thread that built it: that thread asks every
+    /// question in `zbus::block_on`, and between questions zbus runs the runtime on a helper thread,
+    /// which hears KWin's answers.
     pub struct Kwin {
-        bus: Connection,
-        waiting: Arc<Mutex<Option<Sender<String>>>>,
-        /// One question at a time: each waits for its own answer.
-        asking: Mutex<()>,
+        questions: Mutex<Sender<Question>>,
     }
 
     impl Kwin {
@@ -458,57 +462,46 @@ function mine(w, ids) { return w && ids.indexOf(w.pid) >= 0 && (w.normalWindow |
             if !wayland || !kde || std::env::var_os("GAMESCOPE_WAYLAND_DISPLAY").is_some() {
                 return None;
             }
-            let waiting = Arc::new(Mutex::new(None));
-            let bus = zbus::blocking::connection::Builder::session()
-                .and_then(|b| b.serve_at("/marah", Answer(waiting.clone())))
-                .and_then(|b| b.build())
-                .inspect_err(|e| tracing::info!(error = %e, "no session bus: KWin can't show games"))
+            let (questions, asked) = channel::<Question>();
+            let (ready, connected) = channel::<bool>();
+            std::thread::Builder::new()
+                .name("kwin".into())
+                .spawn(move || {
+                    let waiting = Arc::new(Mutex::new(None));
+                    let built = zbus::block_on(
+                        zbus::connection::Builder::session().serve_at("/marah", Answer(waiting.clone())).build(),
+                    );
+                    let bus = match built {
+                        Ok(bus) => bus,
+                        Err(e) => {
+                            tracing::info!(error = %e, "no session bus: KWin can't show games");
+                            let _ = ready.send(false);
+                            return;
+                        }
+                    };
+                    let _ = ready.send(true);
+                    for (question, answer) in asked {
+                        let _ = answer.send(ask(&bus, &waiting, &question));
+                    }
+                })
+                .inspect_err(|e| tracing::info!(error = %e, "KWin can't show games"))
                 .ok()?;
-            let kwin = Kwin { bus, waiting, asking: Mutex::new(()) };
+            if !connected.recv().unwrap_or(false) {
+                return None;
+            }
+            let kwin = Kwin { questions: Mutex::new(questions) };
             // KWin there and answering: else the X11 tools stand in.
             kwin.ask("answer(1);")?;
             tracing::info!("games come to the front through KWin");
             Some(kwin)
         }
 
-        /// Runs `question` in KWin and returns what it answered.
+        /// Runs `question` in KWin and returns what it answered. One question at a time: each
+        /// waits for its own answer.
         fn ask(&self, question: &str) -> Option<String> {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let _one = self.asking.lock().unwrap_or_else(|p| p.into_inner());
-            let me = self.bus.unique_name()?.to_string();
-            let name = format!("marah-launcher-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-            let file = std::env::temp_dir().join(format!("{name}.js"));
-            std::fs::write(&file, script(&me, question)).ok()?;
-            let (tx, rx): (Sender<String>, Receiver<String>) = channel();
-            *self.waiting.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
-            let file_path = file.to_string_lossy().into_owned();
-            let ran = self.load(&file_path, &name).and_then(|id| self.run(id));
-            let answer = ran.ok().and_then(|_| rx.recv_timeout(ANSWER_TIME).ok());
-            let _ = self.scripting("unloadScript", &(name.as_str(),));
-            *self.waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
-            let _ = std::fs::remove_file(&file);
-            answer
-        }
-
-        /// A call to KWin's scripting object.
-        fn scripting<B>(&self, method: &str, body: &B) -> zbus::Result<zbus::message::Message>
-        where
-            B: zbus::export::serde::Serialize + zbus::zvariant::DynamicType,
-        {
-            self.bus.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, body)
-        }
-
-        /// Loads the script in `file` as `name`; KWin gives its id.
-        fn load(&self, file: &str, name: &str) -> zbus::Result<i32> {
-            self.scripting("loadScript", &(file, name))?.body().deserialize()
-        }
-
-        /// Runs script `id`: its object is `/Scripting/Script<id>` on KWin 6, `/<id>` on KWin 5.
-        fn run(&self, id: i32) -> zbus::Result<()> {
-            let run = |path: String| {
-                self.bus.call_method(Some("org.kde.KWin"), path.as_str(), Some("org.kde.kwin.Script"), "run", &())
-            };
-            run(format!("/Scripting/Script{id}")).or_else(|_| run(format!("/{id}"))).map(|_| ())
+            let (tx, rx) = channel();
+            self.questions.lock().unwrap_or_else(|p| p.into_inner()).send((question.to_owned(), tx)).ok()?;
+            rx.recv().ok().flatten()
         }
 
         pub fn front(&self) -> Option<u32> {
@@ -528,6 +521,48 @@ function mine(w, ids) { return w && ids.indexOf(w.pid) >= 0 && (w.normalWindow |
                 self::ids(ids)
             );
             self.ask(&question).as_deref() == Some("1")
+        }
+    }
+
+    /// Runs `question` in KWin on the thread that holds `bus`, and returns what it answered.
+    fn ask(bus: &Connection, waiting: &Mutex<Option<Sender<String>>>, question: &str) -> Option<String> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let me = bus.unique_name()?.to_string();
+        let name = format!("marah-launcher-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let file = std::env::temp_dir().join(format!("{name}.js"));
+        std::fs::write(&file, script(&me, question)).ok()?;
+        let (tx, rx): (Sender<String>, Receiver<String>) = channel();
+        *waiting.lock().unwrap_or_else(|p| p.into_inner()) = Some(tx);
+        let file_path = file.to_string_lossy().into_owned();
+        let ran = zbus::block_on(async {
+            let id: i32 =
+                scripting(bus, "loadScript", &(file_path.as_str(), name.as_str())).await?.body().deserialize()?;
+            run(bus, id).await
+        });
+        // KWin answers through a call to `Answer`, which the helper thread hears.
+        let answer = ran.ok().and_then(|_| rx.recv_timeout(ANSWER_TIME).ok());
+        let _ = zbus::block_on(scripting(bus, "unloadScript", &(name.as_str(),)));
+        *waiting.lock().unwrap_or_else(|p| p.into_inner()) = None;
+        let _ = std::fs::remove_file(&file);
+        answer
+    }
+
+    /// A call to KWin's scripting object.
+    async fn scripting<B>(bus: &Connection, method: &str, body: &B) -> zbus::Result<zbus::message::Message>
+    where
+        B: zbus::export::serde::Serialize + zbus::DynamicType,
+    {
+        bus.call_method(Some("org.kde.KWin"), "/Scripting", Some("org.kde.kwin.Scripting"), method, body).await
+    }
+
+    /// Runs script `id`: its object is `/Scripting/Script<id>` on KWin 6, `/<id>` on KWin 5.
+    async fn run(bus: &Connection, id: i32) -> zbus::Result<()> {
+        let run = async |path: String| {
+            bus.call_method(Some("org.kde.KWin"), path.as_str(), Some("org.kde.kwin.Script"), "run", &()).await
+        };
+        match run(format!("/Scripting/Script{id}")).await {
+            Ok(_) => Ok(()),
+            Err(_) => run(format!("/{id}")).await.map(|_| ()),
         }
     }
 }
