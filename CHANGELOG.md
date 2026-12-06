@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/MarahHQ/marah-launcher/compare/v0.24.0...v0.24.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **deps:** go back to rsa 0.9, which the PS4 package reader builds with ([2bbe74d](https://github.com/MarahHQ/marah-launcher/commit/2bbe74d7a43e571adf0ca78a5497b3bd918a171f))
+
 ## [0.24.0](https://github.com/MarahHQ/marah-launcher/compare/v0.23.1...v0.24.0) (2026-12-05)
 
 
