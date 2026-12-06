@@ -17,7 +17,8 @@ use emulator_kit::fail::{Context, Result};
 use emulator_kit::read_at::ReadAt;
 use emulator_kit::{bail, ensure};
 use hmac::{Hmac, Mac};
-use rsa::{BigUint, Pkcs1v15Encrypt, RsaPrivateKey};
+use rsa::traits::PublicKeyParts;
+use rsa::{BoxedUint, PrivateKey};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, io::Read};
 
@@ -151,16 +152,63 @@ fn read_at(file: &(impl ReadAt + ?Sized), len: u64, at: u64, size: u64) -> Resul
     Ok(buf)
 }
 
-fn rsa_key(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8]) -> RsaPrivateKey {
-    let b = BigUint::from_bytes_be;
-    RsaPrivateKey::from_components(b(n), b(e), b(d), vec![b(p), b(q)]).expect("built-in RSA key is valid")
+fn rsa_key(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8]) -> PrivateKey {
+    let b = BoxedUint::from_be_slice_vartime;
+    PrivateKey::from_components(b(n), b(e), b(d), vec![b(p), b(q)]).expect("built-in RSA key is valid")
 }
 
-/// RSA-2048 PKCS#1 v1.5 decryption; the first 32 bytes of the message are the key.
-fn rsa_key32(key: &RsaPrivateKey, cipher: &[u8]) -> Option<[u8; 32]> {
-    let plain = key.decrypt(Pkcs1v15Encrypt, cipher).ok()?;
-    plain.get(..32)?.try_into().ok()
+/// RSA-2048 PKCS#1 v1.5 decryption (RFC 8017, 7.2.2); the first 32 bytes of the message are the
+/// key. `None` when the padding is wrong: that is how a package that isn't fake shows. The padding
+/// is checked here because rsa's `Pkcs1v15Encrypt` answers a wrong padding with a made-up message
+/// (implicit rejection), which hides a secret key's timing. These keys are the published fake
+/// keys: they have no secret to hide.
+fn rsa_key32(key: &PrivateKey, cipher: &[u8]) -> Option<[u8; 32]> {
+    let size = key.size();
+    if cipher.len() != size {
+        return None;
+    }
+    let c = BoxedUint::from_be_slice(cipher, key.n_bits_precision()).ok()?;
+    let m = rsa::hazmat::rsa_decrypt_and_check(key, None::<&mut Unblinded>, &c).ok()?;
+    let block = be_bytes(&m, size)?;
+    // 0x00 0x02, at least 8 bytes of padding that aren't zero, 0x00, then the message.
+    let (head, rest) = block.split_at(2);
+    let end = rest.iter().position(|&b| b == 0)?;
+    if head != [0, 2] || end < 8 {
+        return None;
+    }
+    rest[end + 1..].get(..32)?.try_into().ok()
 }
+
+/// `n` as exactly `size` big-endian bytes; `None` if it needs more.
+fn be_bytes(n: &BoxedUint, size: usize) -> Option<Vec<u8>> {
+    let bytes = n.to_be_bytes();
+    let extra = bytes.len().saturating_sub(size);
+    if bytes[..extra].iter().any(|&b| b != 0) {
+        return None;
+    }
+    let mut out = vec![0u8; size.saturating_sub(bytes.len())];
+    out.extend_from_slice(&bytes[extra..]);
+    Some(out)
+}
+
+/// Stands for "no blinding" in rsa's raw decryption, which takes an `Option` of a random source.
+/// Blinding hides a secret key's timing, and these keys are public. It is never called.
+struct Unblinded;
+
+impl rsa::rand_core::TryRng for Unblinded {
+    type Error = std::convert::Infallible;
+    fn try_next_u32(&mut self) -> std::result::Result<u32, Self::Error> {
+        unreachable!("rsa reads no randomness without blinding")
+    }
+    fn try_next_u64(&mut self) -> std::result::Result<u64, Self::Error> {
+        unreachable!("rsa reads no randomness without blinding")
+    }
+    fn try_fill_bytes(&mut self, _: &mut [u8]) -> std::result::Result<(), Self::Error> {
+        unreachable!("rsa reads no randomness without blinding")
+    }
+}
+
+impl rsa::rand_core::TryCryptoRng for Unblinded {}
 
 /// SHA-256 of an entry's table record and DK3: IV (first half) and AES key (second half).
 fn entry_iv_key(record: &[u8; 32], dk3: &[u8; 32]) -> ([u8; 16], [u8; 16]) {
@@ -558,8 +606,6 @@ impl<R: ReadAt> Package<R> {
 #[cfg(any(test, feature = "fixtures"))]
 pub mod build {
     use super::*;
-    use rsa::rand_core::{CryptoRng, RngCore};
-    use rsa::traits::PublicKeyParts;
 
     pub struct Spec<'a> {
         pub files: &'a [(&'a str, &'a [u8])],
@@ -580,29 +626,22 @@ pub mod build {
         }
     }
 
-    /// Deterministic bytes for RSA padding; tests need no real randomness.
-    struct Fixed(u64);
-    impl RngCore for Fixed {
-        fn next_u32(&mut self) -> u32 {
-            self.next_u64() as u32
-        }
-        fn next_u64(&mut self) -> u64 {
-            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            self.0 >> 11
-        }
-        fn fill_bytes(&mut self, dest: &mut [u8]) {
-            dest.iter_mut().for_each(|b| *b = (self.next_u64() as u8) | 1);
-        }
-        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> std::result::Result<(), rsa::rand_core::Error> {
-            self.fill_bytes(dest);
-            Ok(())
-        }
-    }
-    impl CryptoRng for Fixed {}
-
-    fn rsa_encrypt(key: &RsaPrivateKey, msg: &[u8]) -> Vec<u8> {
-        let out = key.to_public_key().encrypt(&mut Fixed(7), Pkcs1v15Encrypt, msg).unwrap();
-        assert_eq!(out.len(), key.size());
+    /// RSA with PKCS#1 v1.5 padding (RFC 8017, 7.2.1), the inverse of `rsa_key32`. The padding
+    /// bytes are fixed: tests need no real randomness.
+    fn rsa_encrypt(key: &PrivateKey, msg: &[u8]) -> Vec<u8> {
+        let size = key.size();
+        let mut block = vec![0u8, 2];
+        let mut seed = 7u64;
+        block.extend((0..size - 3 - msg.len()).map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((seed >> 11) as u8) | 1
+        }));
+        block.push(0);
+        block.extend_from_slice(msg);
+        let m = BoxedUint::from_be_slice(&block, key.n_bits_precision()).unwrap();
+        let c = rsa::hazmat::rsa_encrypt(&key.to_public_key(), &m).unwrap();
+        let out = be_bytes(&c, size).unwrap();
+        assert_eq!(rsa_key32(key, &out).as_ref().map(|k| &k[..]), msg.get(..32), "round trip");
         out
     }
 
@@ -948,6 +987,17 @@ mod tests {
         let mut pkg = open(&package(&Spec { files: &files, many: 3000, ..Default::default() })).unwrap();
         let nodes = pkg.list(&|| Ok(())).unwrap();
         assert_eq!(nodes.iter().filter(|n| n.path.starts_with("many/")).count(), 3000);
+    }
+
+    #[test]
+    fn a_key_with_wrong_padding_is_no_key() {
+        let key = rsa_key(&data::FAKE_N, &data::FAKE_E, &data::FAKE_D, &data::FAKE_P, &data::FAKE_Q);
+        let size = key.size();
+        // Bytes made with no key: their padding is wrong, so there is no key, not a made-up one.
+        let noise: Vec<u8> = (0..size).map(|i| (i * 31 % 251) as u8).collect();
+        assert_eq!(rsa_key32(&key, &noise), None);
+        assert_eq!(rsa_key32(&key, &noise[1..]), None, "a cipher of the wrong length");
+        assert_eq!(rsa_key32(&key, &vec![0xff; size]), None, "a cipher past the modulus");
     }
 
     #[test]
