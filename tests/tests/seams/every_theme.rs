@@ -903,6 +903,38 @@ fn a_click_outside_a_sheet_closes_it_and_one_inside_does_not_in_every_theme() {
     }
 }
 
+/// A click outside a side sheet goes back, as Back does: Settings and the Emulators list close,
+/// and a plugin's page closes first, leaving the list it opened from. A click on the sheet, off
+/// its rows, keeps it.
+#[test]
+fn a_click_outside_a_side_sheet_goes_back_in_every_theme() {
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| h.built_in(launcher_api::PluginBox::code(emu_kyty::KytyPlugin)));
+        host.dispatch(Command::Navigate(Route::Library));
+        host.settle();
+        for (route, screen) in [(Route::Settings, ScreenId::Settings), (Route::Emulators, ScreenId::Emulators)] {
+            host.dispatch(Command::Navigate(route.clone()));
+            host.settle();
+            // The sheet slides in from its first frame on.
+            host.wait(std::time::Duration::from_secs(1));
+            assert_eq!(host.core().view().screen, screen, "{theme}");
+            // The panel is at the right edge: a click on it, off its rows, keeps it.
+            host.click_at(1590.0, 450.0);
+            assert_eq!(host.core().view().screen, screen, "{theme}: a click inside keeps {screen:?}");
+            host.click_at(4.0, 450.0);
+            assert_eq!(host.core().view().screen, ScreenId::Library, "{theme}: a click outside closes {screen:?}");
+        }
+        host.dispatch(Command::Navigate(Route::Emulators));
+        host.dispatch(Command::Navigate(Route::Plugin(id("emu-kyty"))));
+        host.settle();
+        host.wait(std::time::Duration::from_secs(1));
+        host.click_at(4.0, 450.0);
+        assert_eq!(host.core().view().screen, ScreenId::Emulators, "{theme}: the plugin's page closes first");
+        host.click_at(4.0, 450.0);
+        assert_eq!(host.core().view().screen, ScreenId::Library, "{theme}: then the list");
+    }
+}
+
 /// A drive button's name shows on key focus or on hover, not all the time: the Drives panel
 /// opened with the mouse shows none; Right shows the next button's.
 #[test]
