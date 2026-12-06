@@ -696,10 +696,15 @@ async fn sign_out_removes_the_session_even_when_telegram_never_answers() {
 
     let args = serde_json::json!({ "text": "" });
     let sign_out = t.core.dispatch(Command::RunAction { plugin: plugin(), action: SIGN_OUT.into(), game: None, args });
+    // Telegram never answers, so the sign-out may never end: wait for what it leaves instead,
+    // the file gone and then the page saying so.
+    let signed_out = || !session_file(&t).exists() && block(&t).rows[0].value == "Not signed in";
     tokio::select! {
         _ = sign_out => {}
-        _ = t.until_clock(Duration::from_millis(100), 100, || !session_file(&t).exists()) => {}
+        _ = t.until_clock(Duration::from_millis(100), 100, signed_out) => {}
     }
+    // The sign-out may end first: the page then says so a moment later.
+    t.until_clock(Duration::from_millis(100), 100, signed_out).await;
     assert!(!session_file(&t).exists(), "the session is gone from this computer");
     assert_eq!(block(&t).rows[0].value, "Not signed in");
 }
