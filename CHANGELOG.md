@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.2](https://github.com/MarahHQ/marah-launcher/compare/v0.24.1...v0.24.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **media:** read the videos folders, the sources and the badges one at a time ([24bdb3b](https://github.com/MarahHQ/marah-launcher/commit/24bdb3b14f08f2030b88141d6e1e0c7cf14aafc0))
+
 ## [0.24.1](https://github.com/MarahHQ/marah-launcher/compare/v0.24.0...v0.24.1) (2026-12-06)
 
 
