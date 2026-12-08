@@ -954,6 +954,8 @@ export global Host {
     callback open-game-log(string);
     // A download's id: opens its folder with the system's opener, once the folder is on disk.
     callback open-download-folder(string);
+    // A Media Library video's or group's id: opens its folder with the system's opener.
+    callback open-media-folder(string);
     // The trailer player: an https:// video address to play; pause or go on; seconds to seek
     // (back when negative); close.
     callback play-trailer(string);

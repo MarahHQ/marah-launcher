@@ -474,6 +474,16 @@ pub(crate) fn delete_video(shelf: &Shelf, id: &str) -> CoreResult<()> {
     Ok(())
 }
 
+/// The folder of the item `id`, to open: a group's or a video's own, else the folder a loose
+/// video file is in.
+pub(crate) fn folder_of(shelf: &Shelf, id: &str) -> CoreResult<PathBuf> {
+    let item = shelf.find(id)?;
+    if item.place != Place::Loose {
+        return Ok(item.path.clone());
+    }
+    Ok(item.path.parent().map_or_else(|| shelf.roots[item.root].path.clone(), Path::to_path_buf))
+}
+
 /// The file of the video `id`, to play.
 pub(crate) fn file_of(shelf: &Shelf, id: &str) -> CoreResult<PathBuf> {
     let video = shelf.find(id)?;

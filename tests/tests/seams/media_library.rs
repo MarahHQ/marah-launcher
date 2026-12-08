@@ -327,6 +327,21 @@ async fn a_new_title_changes_only_the_card_and_deleting_a_group_keeps_its_videos
 }
 
 #[tokio::test]
+async fn a_video_s_or_a_group_s_folder_is_its_own_and_a_loose_file_s_the_one_it_is_in() {
+    let home = tempfile::tempdir().unwrap();
+    shelf_folder(home.path());
+    let root = folder(home.path());
+    std::fs::write(root.join("Birthday party.mkv"), b"video").unwrap();
+    let t = boot(home.path()).await;
+    open_library(&t).await;
+
+    assert_eq!(t.core.media_folder(&card(&t, "Apple").id), Some(root.join("Apple")));
+    assert_eq!(t.core.media_folder(&card(&t, "Cartoons").id), Some(root.join("Cartoons")));
+    assert_eq!(t.core.media_folder(&card(&t, "Birthday party").id), Some(root.clone()));
+    assert_eq!(t.core.media_folder("no such video"), None);
+}
+
+#[tokio::test]
 async fn files_the_player_adds_show_and_get_their_card_the_first_time_they_change() {
     let home = tempfile::tempdir().unwrap();
     let root = folder(home.path());

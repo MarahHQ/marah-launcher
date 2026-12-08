@@ -836,6 +836,8 @@ impl ThemeHost {
             "open-download-folder",
             Box::new(move |a| downloads.download_folder(&arg(a, 0)).map(UiRequest::OpenPath)),
         )?;
+        let media = self.core.clone();
+        callback("open-media-folder", Box::new(move |a| media.media_folder(&arg(a, 0)).map(UiRequest::OpenPath)))?;
         let logs = self.core.clone();
         callback(
             "open-game-log",

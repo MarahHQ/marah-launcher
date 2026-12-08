@@ -154,6 +154,9 @@ date of the post a video came from, or else the date of the file.
     moves the video back out.
   - **Edit card**: change the title, or choose a cover or a background picture (PNG, JPEG or
     WebP) in the folder browser.
+  - **Open folder** opens the video's or the group's folder in your file manager. A video
+    file you put loose in the videos folder opens that folder. It doesn't show while the
+    launcher fills the whole screen.
   - **Delete group** moves its videos out first. No video is deleted.
   - **Delete video** deletes the video's file from your videos folder, with its card and its
     pictures. It asks first, and **Not now** is ready. A file you put in its folder stays. It
