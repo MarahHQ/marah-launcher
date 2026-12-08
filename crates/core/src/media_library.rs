@@ -426,6 +426,21 @@ pub(crate) fn delete_group(shelf: &Shelf, id: &str) -> CoreResult<()> {
     for video in shelf.members(id) {
         move_to(shelf, &video.id, None)?;
     }
+    take_away(group)
+}
+
+/// Deletes the videos of the group `id` from the disk ([`delete_video`]), then takes away the
+/// group as [`delete_group`] does.
+pub(crate) fn delete_group_with_videos(shelf: &Shelf, id: &str) -> CoreResult<()> {
+    let group = shelf.find_group(id)?;
+    for video in shelf.members(id) {
+        delete_video(shelf, &video.id)?;
+    }
+    take_away(group)
+}
+
+/// Takes away the group's card and its art. Its folder goes when nothing else is in it.
+fn take_away(group: &Item) -> CoreResult<()> {
     for art in [&group.card.art.cover, &group.card.art.background].into_iter().flatten() {
         remove_ours(&group.path.join(art));
     }

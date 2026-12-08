@@ -5,7 +5,8 @@ import { Games } from "games.slint";
 import { Hub } from "game-detail.slint";
 import { Dl } from "downloads.slint";
 import { Vids } from "media-catalog.slint";
-import { Lib, LibMenu, LibraryMenuSheet } from "media-library.slint";
+import { Lib, LibMenu, LibraryMenuSheet, Groups } from "media-library.slint";
+import { GroupsSheet } from "media-groups.slint";
 import { VideoHub } from "media-hub.slint";
 import { Finder } from "media-find.slint";
 import { Prefs } from "settings-rows.slint";
@@ -83,6 +84,11 @@ export global ShellHints {
         : LibMenu.open ? [
             { pad: "✕", key: "Enter", label: Prefs.editing ? "Done" : "Pick" },
             { pad: "○", key: "Esc", label: LibMenu.mode == "actions" || LibMenu.mode == "resume" ? "Close" : "Back" },
+        ]
+        : Groups.open ? [
+            { pad: "⮜  ⮞", key: "← →", label: "Move" },
+            { pad: "✕", key: "Enter", label: "Pick" },
+            { pad: "○", key: "Esc", label: "Close" },
         ]
         : sort-open || (Finder.list-open && (Vm.screen == "media-catalog" || Vm.screen == "media-library")) ? [
             { pad: "✕", key: "Enter", label: "Pick" },
@@ -298,6 +304,7 @@ export component ShellKeys inherits FocusScope {
     changed screen => {
         root.reset-pages();
         LibMenu.close();
+        Groups.open = false;
         Viewer.open = false;
         GameMenu.close();
         Prefs.reset();
@@ -399,6 +406,7 @@ export component ShellKeys inherits FocusScope {
         if (Vm.has-result-prompt) { Ask.key(event.text); return accept; }
         if (GameMenu.open) { GameMenu.key(event.text); return accept; }
         if (LibMenu.open) { LibMenu.key(event.text); return accept; }
+        if (Groups.open) { Groups.key(event.text); return accept; }
         if (Viewer.open) { Viewer.key(event.text); return accept; }
         if (root.sort-open) { root.sort-key(event.text); return accept; }
         // Options on a pad, or the Menu key: the shown game's menu.
@@ -455,7 +463,7 @@ export component ShellKeys inherits FocusScope {
 }
 
 // What opens over the screens, each while it is open, the later over the earlier: the top bar's
-// tray, the install prompt, the screenshot viewer, a trailer, a video of the Media Library, the game menu, the result prompt, Send ratings, the
+// tray, the install prompt, the screenshot viewer, a trailer, a video of the Media Library, the game menu, Manage groups and the card menu of the Media Library, the result prompt, Send ratings, the
 // folder browser, Install OS, the power menu, the dialog before Restart or Shut down on a desktop,
 // and the closing screen over everything. Put it over
 // your screens, the size of the window. `ShellKeys` sends each one its keys.
@@ -470,6 +478,9 @@ export component Overlays inherits Rectangle {
     if Vm.has-trailer : TrailerPlayer { width: parent.width; height: parent.height; }
     if Player.open : VideoPlayer { width: parent.width; height: parent.height; }
     if GameMenu.open : GameMenuSheet { width: parent.width; height: parent.height; }
+    // Manage groups stays while it fades out; the card menu opens over it.
+    grouping := Leaving { open: Groups.open; time: Motion.sheet-out; }
+    if grouping.shown : GroupsSheet { width: parent.width; height: parent.height; open: Groups.open; }
     if LibMenu.open : LibraryMenuSheet { width: parent.width; height: parent.height; }
     if PluginDialog.open : PluginDialogSheet { width: parent.width; height: parent.height; }
     if Vm.has-result-prompt : ResultPrompt { width: parent.width; height: parent.height; }

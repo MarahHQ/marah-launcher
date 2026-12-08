@@ -17,7 +17,7 @@ import { ChipRow } from "grid-bar.slint";
 // The Media Library, the same in every theme: the videos saved in the player's videos folder,
 // with the groups first. A group opens to a page of its own, and Back comes back. The keys move
 // in zones, top to bottom: `top`, `chips` (`Vm.library-shows`: All, Continue watching,
-// Favorites, Groups; none in a group), then the search and sort's `bar` and the `qualities`
+// Favorites, Groups, then Manage groups, which opens `Groups`; none in a group), then the search and sort's `bar` and the `qualities`
 // when the theme draws them (`Finder`), and `grid`. In `top` the theme's top bar has them: the
 // page takes only Down (`from-top`). On a card, ✕ (Enter) opens a video's Media Hub or a
 // group's page, and Options (Menu) opens the card's menu (`LibMenu`).
@@ -40,7 +40,8 @@ export global Lib {
     // The group the page showed at the last reset; "" for the Library's top.
     property <string> group-shown;
     out property <bool> in-group: Vm.library-group-id != "";
-    out property <int> chips: root.in-group ? 0 : Vm.library-shows.length;
+    // The chips, then Manage groups.
+    out property <int> chips: root.in-group ? 0 : Vm.library-shows.length + 1;
     out property <int> cards: Vm.library-cards.length;
     // The chip of what the Library shows. Continue watching is the second chip while it shows.
     property <bool> continues: Vm.library-shows.length > 3;
@@ -106,6 +107,7 @@ export global Lib {
     }
 
     public function activate-chip(index: int) {
+        if (index == Vm.library-shows.length) { Groups.show(); return; }
         if (index < 0 || index >= Vm.library-shows.length) { return; }
         Host.play-sound("select");
         Commands.video-show(Vm.library-shows[index].id);
@@ -195,6 +197,84 @@ export global Lib {
     }
 }
 
+// Manage groups: every group of the Media Library in one list, over the Library while `open`
+// (`GroupsSheet`). "New group" first; then each group, with how many videos it has and its
+// actions as icons: Rename, Open folder (not while the app is the whole screen) and Delete. A
+// click on a group opens its page. New group, Rename and Delete open the card menu's own list
+// over it (`LibMenu.ask`), and back from that list the sheet has the keys again. The Library's
+// Manage groups chip opens it.
+// Keys: Up and Down move between the rows; Left and Right between a group and its icons; ✕
+// (Enter) acts; ○ (Escape) closes.
+export global Groups {
+    in-out property <bool> open;
+    // 0 is New group; the group `row - 1` after it.
+    in-out property <int> row;
+    // On a group's row: 0 is the group, then its actions (`acts`).
+    in-out property <int> col;
+    out property <int> rows: Vm.library-groups.length + 1;
+    // Nothing outside the app is on screen when it's the whole screen: no file manager.
+    out property <[string]> acts: Vm.system.whole-screen ? ["rename", "delete"] : ["rename", "folder", "delete"];
+
+    public function show() {
+        root.row = 0;
+        root.col = 0;
+        root.open = true;
+        Host.play-sound("select");
+    }
+    public function close() {
+        root.open = false;
+        Host.play-sound("back");
+    }
+    // The group `i` as the card menu takes it.
+    pure function card(i: int) -> LibraryCard {
+        { id: Vm.library-groups[i].id, kind: "group", title: Vm.library-groups[i].title, count: Vm.library-groups[i].count }
+    }
+    // What ✕ does on the row `row`, at `col`.
+    public function act(row: int, col: int) {
+        root.row = row;
+        root.col = col;
+        if (row == 0) {
+            LibMenu.ask({ kind: "group" }, "new-group");
+            return;
+        }
+        let i = row - 1;
+        if (col == 0) {
+            root.open = false;
+            Host.play-sound("select");
+            Commands.open-media-group(Vm.library-groups[i].id);
+            return;
+        }
+        let act = root.acts[col - 1];
+        if (act == "rename") { LibMenu.ask(root.card(i), "title"); }
+        if (act == "delete") { LibMenu.ask(root.card(i), "delete"); }
+        if (act == "folder") {
+            Host.play-sound("select");
+            Host.open-media-folder(Vm.library-groups[i].id);
+        }
+    }
+    // A key while the sheet is open: it takes every key, so nothing behind it moves.
+    public function key(text: string) {
+        let forward = Look.rtl ? Key.LeftArrow : Key.RightArrow;
+        let backward = Look.rtl ? Key.RightArrow : Key.LeftArrow;
+        if (text == Key.Escape || text == Key.Backspace || text == Key.Menu) {
+            root.close();
+        } else if (text == Key.DownArrow || text == Key.UpArrow) {
+            let next = Math.clamp(root.row + (text == Key.DownArrow ? 1 : -1), 0, root.rows - 1);
+            if (next != root.row) {
+                root.row = next;
+                root.col = next == 0 ? 0 : Math.min(root.col, root.acts.length);
+                Host.play-sound("move");
+            }
+        } else if (text == forward || text == backward) {
+            let last = root.row == 0 ? 0 : root.acts.length;
+            let next = Math.clamp(root.col + (text == forward ? 1 : -1), 0, last);
+            if (next != root.col) { root.col = next; Host.play-sound("move"); }
+        } else if (text == Key.Return || text == " ") {
+            root.act(root.row, root.col);
+        }
+    }
+}
+
 // A card's menu on the Media Library: play or open it (a video stopped part way: resume it, or
 // play it from the start), mark it a favorite, put a video into a
 // group or take it out, edit the card (its title, cover and background), and delete a group or
@@ -221,12 +301,17 @@ export global LibMenu {
         { id: "folder", label: "Open folder", icon: "folder", on: !Vm.system.whole-screen },
         { id: "delete", label: root.group ? "Delete group" : "Delete video", icon: "close", on: true },
     ];
+    // Manage groups (`Groups`) opened one list of the menu: back from it closes the menu.
+    in-out property <bool> from-groups;
+    // Delete group asks what to do with its videos: keep them, or delete them too.
+    out property <bool> keeps: root.group && root.item.count > 0;
     // The groups a video can move to: every one but its own (`shown`), then New group.
     out property <int> groups: Vm.library-groups.length;
     out property <[string]> edits: ["title", "cover", "background"];
 
     public function show(card: LibraryCard) {
         root.item = card;
+        root.from-groups = false;
         root.mode = "actions";
         root.focus = 0;
         root.open = true;
@@ -240,6 +325,20 @@ export global LibMenu {
         root.focus = 0;
         root.open = true;
     }
+    // From Manage groups: one list for `card`, "new-group", "title" or "delete".
+    public function ask(card: LibraryCard, mode: string) {
+        root.item = card;
+        root.from-groups = true;
+        root.open = true;
+        Host.play-sound("select");
+        if (mode == "delete") {
+            root.to("delete", root.keeps ? 2 : 1);
+        } else {
+            Prefs.edit-text = mode == "title" ? card.title : "";
+            Prefs.editing = true;
+            root.mode = mode;
+        }
+    }
     public function close() {
         if (Prefs.editing) { Prefs.editing = false; }
         root.open = false;
@@ -250,7 +349,8 @@ export global LibMenu {
         root.mode == "actions" ? root.actions.length
             : root.mode == "groups" ? root.groups + 1
             : root.mode == "edit" ? 3
-            : root.mode == "delete" || root.mode == "resume" ? 2 : 0
+            : root.mode == "delete" ? (root.keeps ? 3 : 2)
+            : root.mode == "resume" ? 2 : 0
     }
     // Whether the row `i` of the list shown is there to pick.
     public pure function shown(i: int) -> bool {
@@ -291,7 +391,7 @@ export global LibMenu {
             if (id == "remove") { Commands.video-move(root.item.id, ""); root.close(); }
             if (id == "edit") { root.to("edit", 0); }
             if (id == "folder") { root.close(); Host.open-media-folder(root.item.id); }
-            if (id == "delete") { root.to("delete", 1); }
+            if (id == "delete") { root.to("delete", root.keeps ? 2 : 1); }
         } else if (root.mode == "groups") {
             if (i < root.groups) {
                 Commands.video-move(root.item.id, Vm.library-groups[i].id);
@@ -311,7 +411,9 @@ export global LibMenu {
                 root.close();
             }
         } else if (root.mode == "delete") {
+            // A group with videos: Keep the videos (0), Delete the videos too (1), Not now (2).
             if (i == 0 && root.group) { Commands.video-delete-group(root.item.id); }
+            if (i == 1 && root.keeps) { Commands.video-delete-group-with-videos(root.item.id); }
             if (i == 0 && !root.group) { Commands.video-delete(root.item.id); }
             root.close();
         } else if (root.mode == "resume") {
@@ -329,7 +431,8 @@ export global LibMenu {
     // Back a list: from a list a pick opened, the one it came from, on the action that opened it.
     function back() {
         Host.play-sound("back");
-        if (root.mode == "new-group") { Prefs.editing = false; root.to("groups", root.groups); }
+        if (root.from-groups) { root.close(); }
+        else if (root.mode == "new-group") { Prefs.editing = false; root.to("groups", root.groups); }
         else if (root.mode == "title") { Prefs.editing = false; root.to("edit", 0); }
         else if (root.mode == "groups") { root.to("actions", root.row-of("add")); }
         else if (root.mode == "edit") { root.to("actions", root.row-of("edit")); }
@@ -359,6 +462,8 @@ export component LibraryMenuSheet inherits Pop {
         spacing: 0;
         Text {
             text: LibMenu.mode == "delete" ? (LibMenu.group ? "Delete the group " : "Delete ") + Look.part(LibMenu.item.title) + "?"
+                : LibMenu.mode == "new-group" && LibMenu.from-groups ? "New group"
+                : LibMenu.mode == "title" && LibMenu.from-groups ? "Rename " + Look.part(LibMenu.item.title)
                 : LibMenu.mode == "groups" || LibMenu.mode == "new-group" ? "Add " + Look.part(LibMenu.item.title) + " to a group"
                 : LibMenu.mode == "edit" || LibMenu.mode == "title" ? "Edit card" : LibMenu.item.title;
             font-size: LibMenu.mode == "delete" ? 26 * Look.px : 20 * Look.px;
@@ -373,7 +478,9 @@ export component LibraryMenuSheet inherits Pop {
         }
         Rectangle { height: 14 * Look.px; }
         if LibMenu.mode == "delete" : Text {
-            text: LibMenu.group ? "Its videos move out to the Media Library. No video is deleted."
+            text: LibMenu.keeps ? (LibMenu.item.count == 1 ? "It has 1 video. " : "It has " + LibMenu.item.count + " videos. ")
+                    + "Keep them in the Media Library, or delete them from your videos folder too. Deleted videos can't be brought back."
+                : LibMenu.group ? "The group is empty. Its folder goes with it."
                 : "Its file is deleted from your videos folder, with its card and pictures. This can't be undone.";
             font-size: 18 * Look.px;
             color: Tokens.color-text-muted;
@@ -472,11 +579,14 @@ export component LibraryMenuSheet inherits Pop {
             Rectangle { height: 8 * Look.px; }
         }
         if LibMenu.mode == "delete" : VerticalLayout {
-            for choice in [0, 1] : MenuRow {
-                label: choice == 0 ? (LibMenu.group ? "Delete group" : "Delete video") : "Not now";
-                icon: choice == 0 ? "close" : "chevl";
+            for choice in LibMenu.keeps ? [0, 1, 2] : [0, 1] : MenuRow {
+                property <bool> last: choice == (LibMenu.keeps ? 2 : 1);
+                label: self.last ? "Not now"
+                    : LibMenu.keeps ? (choice == 0 ? "Keep the videos" : "Delete the videos too")
+                    : LibMenu.group ? "Delete group" : "Delete video";
+                icon: self.last ? "chevl" : LibMenu.keeps && choice == 0 ? "folder" : "close";
                 boxed: true;
-                danger: choice == 0;
+                danger: !self.last && !(LibMenu.keeps && choice == 0);
                 focused: LibMenu.focus == choice;
                 name: "library-delete-choice";
                 picked => { LibMenu.focus = choice; LibMenu.pick(choice); }
@@ -583,6 +693,14 @@ export component MediaLibraryPage inherits Rectangle {
         if !Lib.in-group : chip-row := ChipRow {
             height: 44 * Look.px;
             label: "library-chips";
+            // Manage groups, after the chips: before them right to left.
+            if Look.rtl : SourceChip {
+                text: "Manage groups";
+                label: "library-manage-groups";
+                focused: Lib.zone == "chips" && Lib.chip == Vm.library-shows.length;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = Vm.library-shows.length; Lib.activate-chip(Lib.chip); }
+            }
             for j in Vm.library-shows.length : SourceChip {
                 property <int> i: Look.rtl ? Vm.library-shows.length - 1 - j : j;
                 text: Vm.library-shows[self.i].label;
@@ -591,6 +709,13 @@ export component MediaLibraryPage inherits Rectangle {
                 focused: Lib.zone == "chips" && Lib.chip == self.i;
                 changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
                 clicked => { Lib.zone = "chips"; Lib.chip = self.i; Lib.activate-chip(self.i); }
+            }
+            if !Look.rtl : SourceChip {
+                text: "Manage groups";
+                label: "library-manage-groups";
+                focused: Lib.zone == "chips" && Lib.chip == Vm.library-shows.length;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = Vm.library-shows.length; Lib.activate-chip(Lib.chip); }
             }
         }
     }

@@ -69,6 +69,9 @@ pub enum MediaCmd {
     NewGroup { title: String, video: Option<String> },
     /// Moves a group's videos out of it, then takes the group away.
     DeleteGroup(String),
+    /// Deletes a group's videos from the disk, then takes the group away. Refused while one of
+    /// them plays.
+    DeleteGroupWithVideos(String),
     /// Deletes a video from the disk: its file, its card and the card's pictures. Refused
     /// while it plays.
     DeleteVideo(String),
@@ -647,6 +650,17 @@ pub(crate) async fn handle(core: &Core, command: MediaCmd) -> CoreResult<()> {
             blocking(move || media_library::new_group(&shelf, &title, video.as_deref())).await
         }
         MediaCmd::DeleteGroup(group) => blocking(move || media_library::delete_group(&shelf, &group)).await,
+        MediaCmd::DeleteGroupWithVideos(group) => {
+            if videos.playing().is_some_and(|p| shelf.members(&group).any(|v| v.id == p.id)) {
+                return Err(CoreError::Invalid("Close the video before you delete its group".into()));
+            }
+            let title = shelf.group(&group).map(|g| crate::display::part(&g.title())).unwrap_or_default();
+            let deleted = blocking(move || media_library::delete_group_with_videos(&shelf, &group)).await;
+            if deleted.is_ok() {
+                core.notices().info(format!("Deleted {title} and its videos"));
+            }
+            deleted
+        }
         MediaCmd::DeleteVideo(video) => {
             if videos.playing().is_some_and(|p| p.id == video) {
                 return Err(CoreError::Invalid("Close the video before you delete it".into()));
@@ -1139,7 +1153,14 @@ fn library_vm(s: &MediaSnapshot, route: &Route, downloads: &[Job]) -> launcher_u
         library_shows: shows,
         library_group: group.map(|g| g.title()).unwrap_or_default(),
         library_group_id: group.map(|g| g.id.clone()).unwrap_or_default(),
-        library_groups: all_groups.into_iter().map(|g| LibraryGroupVm { id: g.id.clone(), title: g.title() }).collect(),
+        library_groups: all_groups
+            .into_iter()
+            .map(|g| LibraryGroupVm {
+                id: g.id.clone(),
+                title: g.title(),
+                count: i32::try_from(shelf.members(&g.id).count()).unwrap_or(i32::MAX),
+            })
+            .collect(),
         library_query: find.query.clone(),
         library_sort: find.sort.as_str().into(),
         library_qualities: qualities,

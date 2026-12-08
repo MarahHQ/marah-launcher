@@ -1,0 +1,163 @@
+import { Vm } from "../types.slint";
+import { Tokens } from "../tokens.slint";
+import { Look } from "look.slint";
+import { Icon } from "icon.slint";
+import { Sheet, Motion } from "motion.slint";
+import { Groups } from "media-library.slint";
+
+// A round icon button on a group's row: Rename, Open folder or Delete.
+component RowIcon inherits Rectangle {
+    in property <string> icon;
+    // What it does, for tests and screen readers: "rename", "folder" or "delete".
+    in property <string> act;
+    in property <string> group;
+    in property <bool> focused;
+    callback clicked();
+    width: 48 * Look.px;
+    height: 48 * Look.px;
+    border-radius: self.height / 2;
+    background: root.focused ? Tokens.color-tint : ta.has-hover ? Tokens.color-tint.with-alpha(0.18) : Tokens.color-tint.with-alpha(0.078);
+    border-width: 1px;
+    border-color: Look.line;
+    transform-scale: ta.pressed ? 0.94 : 1;
+    animate background { duration: Motion.focus; easing: Motion.enter; }
+    animate transform-scale { duration: Motion.press; }
+    accessible-role: button;
+    accessible-label: "groups-" + root.act;
+    accessible-value: root.group;
+    accessible-description: root.act == "rename" ? "Rename" : root.act == "folder" ? "Open folder" : "Delete";
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        name: root.icon;
+        width: 22 * Look.px;
+        height: 22 * Look.px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        color: root.focused ? Look.ink : root.act == "delete" ? Tokens.color-danger : Tokens.color-text;
+    }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One row: New group, or a group with its count and its icons.
+component GroupRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <string> detail;
+    // The row itself has the keys, not one of its icons.
+    in property <bool> focused;
+    in property <string> name;
+    in property <string> value;
+    callback clicked();
+    height: 64 * Look.px;
+    border-radius: 12 * Look.px;
+    background: root.focused ? Tokens.color-focus : ta.has-hover ? Look.fill : transparent;
+    animate background { duration: Motion.focus; easing: Motion.enter; }
+    accessible-role: button;
+    accessible-label: root.name;
+    accessible-value: root.value;
+    accessible-description: root.detail;
+    accessible-item-selected: root.focused;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 16 * Look.px;
+        padding-right: 8 * Look.px;
+        spacing: 12 * Look.px;
+        VerticalLayout {
+            alignment: center;
+            Icon { name: root.icon; width: 24 * Look.px; height: 24 * Look.px; color: root.focused ? Look.ink : Tokens.color-text-muted; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.label;
+                font-size: 19 * Look.tpx;
+                font-weight: root.focused ? 600 : 400;
+                color: root.focused ? Look.ink : Tokens.color-text;
+                horizontal-alignment: Look.rtl ? right : left;
+                overflow: elide;
+            }
+            if root.detail != "" : Text {
+                text: root.detail;
+                font-size: 15 * Look.tpx;
+                color: root.focused ? Look.ink : Look.text3;
+                horizontal-alignment: Look.rtl ? right : left;
+            }
+        }
+        @children
+    }
+}
+
+// Manage groups (`Groups`), as a card over everything. A click outside it closes it.
+export component GroupsSheet inherits Rectangle {
+    // False while it fades out.
+    in property <bool> open: true;
+    accessible-role: groupbox;
+    accessible-label: "groups-sheet";
+    // A group renamed, added or deleted: the keys stay on a row that is there.
+    property <int> count: Vm.library-groups.length;
+    changed count => {
+        Groups.row = Math.min(Groups.row, Groups.rows - 1);
+        if (Groups.row == 0) { Groups.col = 0; }
+    }
+
+    Sheet {
+        width: parent.width;
+        height: parent.height;
+        open: root.open;
+        card-width: Math.min(root.width - 96 * Look.px, 760 * Look.tpx);
+        card-height: Math.min(root.height - 96 * Look.px, body.preferred-height);
+        outside => { Groups.close(); }
+        body := VerticalLayout {
+            padding: 24 * Look.px;
+            spacing: 6 * Look.px;
+            Text {
+                text: "Manage groups";
+                font-size: 26 * Look.tpx;
+                font-weight: 700;
+                color: Tokens.color-text;
+                horizontal-alignment: Look.rtl ? right : left;
+                accessible-role: text;
+                accessible-label: "groups-title";
+                accessible-value: self.text;
+            }
+            Text {
+                text: Vm.library-groups.length == 0 ? "No groups yet. A group keeps videos together, such as the episodes of a show."
+                    : "Open a group, rename it, or delete it.";
+                font-size: 16 * Look.tpx;
+                color: Tokens.color-text-muted;
+                wrap: word-wrap;
+                horizontal-alignment: Look.rtl ? right : left;
+            }
+            Rectangle { height: 10 * Look.px; }
+            GroupRow {
+                icon: "plus";
+                label: "New group";
+                focused: Groups.row == 0;
+                name: "groups-new";
+                clicked => { Groups.act(0, 0); }
+            }
+            for group[i] in Vm.library-groups : GroupRow {
+                icon: "folder";
+                label: group.title;
+                detail: group.count == 1 ? "1 video" : group.count + " videos";
+                focused: Groups.row == i + 1 && Groups.col == 0;
+                name: "groups-group";
+                value: group.title;
+                clicked => { Groups.act(i + 1, 0); }
+                for act[a] in Groups.acts : VerticalLayout {
+                    alignment: center;
+                    RowIcon {
+                        icon: act == "rename" ? "tag" : act == "folder" ? "folder" : "close";
+                        act: act;
+                        group: group.title;
+                        focused: Groups.row == i + 1 && Groups.col == a + 1;
+                        clicked => { Groups.act(i + 1, a + 1); }
+                    }
+                }
+            }
+        }
+    }
+}

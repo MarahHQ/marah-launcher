@@ -1564,11 +1564,13 @@ pub struct LibraryCardVm {
     pub resume: String,
 }
 
-/// One group, for the "Add to group" list.
+/// One group, for the "Add to group" list and Manage groups.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LibraryGroupVm {
     pub id: String,
     pub title: String,
+    /// How many videos it has.
+    pub count: i32,
 }
 
 /// One source of videos, such as a channel: a chip of the Media Catalog.
