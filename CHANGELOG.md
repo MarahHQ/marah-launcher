@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/MarahHQ/marah-launcher/compare/v0.24.2...v0.25.0) (2026-12-08)
+
+
+### Features
+
+* **media:** open folder for media, and manage groups in one place ([#149](https://github.com/MarahHQ/marah-launcher/issues/149)) ([2402278](https://github.com/MarahHQ/marah-launcher/commit/24022785ee8293687f61db75899dce1c95bcc2ce))
+
 ## [0.24.2](https://github.com/MarahHQ/marah-launcher/compare/v0.24.1...v0.24.2) (2026-12-06)
 
 
