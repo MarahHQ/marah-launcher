@@ -15,7 +15,9 @@ Only watch and download content you are allowed to get.
 3. Leave **Follow links** on to also list the videos of the other public channels that your
    channels link to, each with a chip of its own. Invite links to private channels are left out.
 
-The plugin reads public channels only. It refuses a private link, such as `t.me/+…`.
+Signed out, the plugin reads public channels only. To add a private channel, first sign in
+(see below). Then type its invite link, such as `t.me/+AbCdEfGh123`, or a link to one of its
+posts, such as `t.me/c/1234567890/5`. Your account must be in that channel: the plugin joins none.
 
 The first read of a large channel takes a few minutes: the plugin reads it back to its first
 post, a part at a time. After that it reads only the new posts, about once an hour.

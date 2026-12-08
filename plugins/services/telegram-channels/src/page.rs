@@ -16,9 +16,38 @@ pub fn post_url(channel: &str, post: u64) -> String {
     format!("https://t.me/{channel}/{post}?embed=1&mode=tme")
 }
 
-/// A post's link, as Telegram shares it.
+/// A post's link, as Telegram shares it: `t.me/c/<id>/<post>` in a private channel.
 pub fn post_link(channel: &str, post: u64) -> String {
-    format!("https://t.me/{channel}/{post}")
+    match channel.strip_prefix("-100") {
+        Some(id) => format!("https://t.me/c/{id}/{post}"),
+        None => format!("https://t.me/{channel}/{post}"),
+    }
+}
+
+/// Whether `key` is a private channel's: `-100<id>`, its id as Telegram's bots write it, or
+/// `+<hash>`, the hash of an invite link to it. Only the account reads those: Telegram has no
+/// web page for them. Neither can be a public channel's name, which starts with a letter.
+pub fn is_private(key: &str) -> bool {
+    key.starts_with('-') || key.starts_with('+')
+}
+
+/// The key of the private channel whose id is `id`, as `t.me/c/<id>` gives it.
+fn id_key(id: &str, typed: &str) -> Result<String, String> {
+    match id.parse::<u64>() {
+        Ok(id) if id > 0 => Ok(format!("-100{id}")),
+        _ => Err(format!("\"{typed}\" isn't a link to a private channel, such as t.me/c/1234567890")),
+    }
+}
+
+/// The key of the private channel an invite link's `hash` opens. Its case stays: the hash is
+/// read as written.
+fn invite_key(hash: &str, typed: &str) -> Result<String, String> {
+    let valid =
+        (8..=64).contains(&hash.len()) && hash.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !valid {
+        return Err(format!("\"{typed}\" isn't an invite link, such as t.me/+AbCdEfGh123"));
+    }
+    Ok(format!("+{hash}"))
 }
 
 /// A page as read.
@@ -199,7 +228,7 @@ pub fn linked_channel(href: &str) -> Option<String> {
     if TELEGRAM_PAGES.contains(&first.to_ascii_lowercase().as_str()) {
         return None;
     }
-    channel_name(href).ok().filter(|name| !is_bot(name))
+    channel_name(href).ok().filter(|name| !is_bot(name) && !is_private(name))
 }
 
 /// The first parts of `t.me` links that are Telegram's own pages, not a channel.
@@ -237,12 +266,14 @@ pub fn post_of_link(href: &str) -> Option<(String, u64)> {
     if parts.next().is_some() {
         return None;
     }
-    let channel = channel_name(channel).ok()?;
+    let channel = channel_name(channel).ok().filter(|name| !is_private(name))?;
     Some((channel, number.parse().ok()?))
 }
 
-/// A channel's name from what the player typed: `name`, `@name`, `t.me/name`,
-/// `https://t.me/s/name`, or a link to one of its posts. `Err` with words for the player.
+/// A channel's key from what the player typed: a public channel's `name`, `@name`,
+/// `t.me/name`, `https://t.me/s/name` or a link to one of its posts; or a private channel's
+/// invite link (`t.me/+…`, `t.me/joinchat/…`), link (`t.me/c/<id>`, or one of its posts) or id
+/// (`-100<id>`): see [`is_private`]. `Err` with words for the player.
 /// A channel as the player typed it: the channel, then any name of their own for it, as in
 /// `@name My name`. The name, when given, is the channel's title in the launcher.
 pub fn channel_entry(typed: &str) -> Result<(String, Option<String>), String> {
@@ -260,18 +291,28 @@ pub fn channel_name(typed: &str) -> Result<String, String> {
         Some(path) => {
             let mut parts = path.split(['?', '#']).next().unwrap_or("").split('/').filter(|p| !p.is_empty());
             let first = parts.next().unwrap_or("");
-            if first.starts_with('+') || first == "joinchat" || first == "c" {
-                return Err("that is a private channel: the launcher can read public channels only".into());
+            if let Some(hash) = first.strip_prefix('+') {
+                return invite_key(hash, typed);
             }
-            if first == "s" { parts.next().unwrap_or("") } else { first }
+            match first {
+                "joinchat" => return invite_key(parts.next().unwrap_or(""), typed),
+                "c" => return id_key(parts.next().unwrap_or(""), typed),
+                "s" => parts.next().unwrap_or(""),
+                _ => first,
+            }
         }
-        None => typed.strip_prefix('@').unwrap_or(typed),
+        None => match typed.strip_prefix("-100") {
+            Some(id) => return id_key(id, typed),
+            None => typed.strip_prefix('@').unwrap_or(typed),
+        },
     };
     let valid = (4..=32).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !valid {
-        return Err(format!("\"{typed}\" isn't a public channel's name or link, such as @name or t.me/name"));
+        return Err(format!(
+            "\"{typed}\" isn't a channel's name or link, such as @name, t.me/name or t.me/+AbCdEfGh123"
+        ));
     }
     // Telegram's names are the same in any case: one form, so a channel is never listed twice.
     Ok(name.to_ascii_lowercase())
@@ -445,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn a_channel_reads_from_a_name_or_a_public_link() {
+    fn a_channel_reads_from_a_name_or_a_link() {
         for typed in ["telegram", "@telegram", "t.me/telegram", "https://t.me/s/telegram", "https://t.me/Telegram/441"]
         {
             assert_eq!(channel_name(typed).as_deref(), Ok("telegram"), "{typed}");
@@ -453,11 +494,27 @@ mod tests {
     }
 
     #[test]
-    fn a_private_link_or_a_bad_name_is_refused_with_words() {
-        for typed in ["https://t.me/+AbCdEf", "t.me/joinchat/AbCd", "https://t.me/c/123/4"] {
-            let error = channel_name(typed).unwrap_err();
-            assert!(error.contains("private channel"), "{typed}: {error}");
+    fn a_private_link_gives_its_key_and_a_bad_name_is_refused() {
+        // A private channel: an invite link keeps its case, a link to it gives its id.
+        for (typed, key) in [
+            ("https://t.me/+AbCdEfGh123", "+AbCdEfGh123"),
+            ("t.me/joinchat/AbCd_Ef-12", "+AbCd_Ef-12"),
+            ("https://t.me/c/1234567890/4", "-1001234567890"),
+            ("t.me/c/1234567890", "-1001234567890"),
+            ("-1001234567890", "-1001234567890"),
+        ] {
+            assert_eq!(channel_name(typed).as_deref(), Ok(key), "{typed}");
+            assert!(is_private(key), "{key}");
         }
+        for typed in ["https://t.me/+short", "t.me/joinchat/", "https://t.me/c/abc/4", "t.me/c/0", "-100x"] {
+            assert!(channel_name(typed).is_err(), "{typed}");
+        }
+        assert!(!is_private("telegram"));
+        assert_eq!(post_link("-1001234567890", 7), "https://t.me/c/1234567890/7");
+        assert_eq!(post_link("telegram", 7), "https://t.me/telegram/7");
+        // Links in a post to a private channel are not followed: they are another's to open.
+        assert_eq!(linked_channel("https://t.me/+AbCdEfGh123"), None);
+        assert_eq!(linked_channel("https://t.me/c/1234567890/4"), None);
         for typed in ["", "ab", "1abc", "bad name", "t.me/"] {
             assert!(channel_name(typed).is_err(), "{typed}");
         }

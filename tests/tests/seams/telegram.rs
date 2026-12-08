@@ -193,10 +193,10 @@ async fn a_name_typed_after_the_channel_is_its_title_even_when_its_read_fails() 
 }
 
 #[tokio::test]
-async fn a_private_link_or_a_channel_twice_is_refused() {
+async fn signed_out_a_private_link_is_refused_and_a_channel_twice_always_is() {
     let t = boot().await;
-    let error = set(&t, serde_json::json!({ "channels": ["https://t.me/+abcdef"] })).await.unwrap_err();
-    assert!(error.to_string().contains("private channel"), "{error}");
+    let error = set(&t, serde_json::json!({ "channels": ["https://t.me/+AbCdEfGh123"] })).await.unwrap_err();
+    assert!(error.to_string().contains("sign in to Telegram to read a private channel"), "{error}");
     let error = set(&t, serde_json::json!({ "channels": ["telegram", "@Telegram"] })).await.unwrap_err();
     assert!(error.to_string().contains("in the list already"), "{error}");
 }
@@ -224,10 +224,10 @@ async fn a_channel_is_added_with_its_name_to_settings_that_have_no_channels_key(
     assert_eq!(channels_field(&t).await.items, ["@disney_misr Disney Misr"]);
 
     // A channel refused says why where the player sees it, not only to the caller.
-    let refused = t.core.dispatch(item("AddConfigItem", serde_json::json!({ "value": "t.me/+private" }))).await;
+    let refused = t.core.dispatch(item("AddConfigItem", serde_json::json!({ "value": "t.me/+AbCdEfGh123" }))).await;
     assert!(refused.is_err());
     let notices = t.core.view().notices;
-    assert!(notices.iter().any(|n| n.starts_with("Not saved: ") && n.contains("private channel")), "{notices:?}");
+    assert!(notices.iter().any(|n| n.starts_with("Not saved: ") && n.contains("sign in to Telegram")), "{notices:?}");
 }
 
 #[tokio::test]

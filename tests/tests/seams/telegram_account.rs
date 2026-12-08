@@ -544,6 +544,70 @@ async fn signed_in_a_channel_that_hides_its_page_is_read_through_the_account_wit
 }
 
 #[tokio::test]
+async fn signed_in_a_private_channel_is_saved_and_read_through_the_account() {
+    let telegram = FakeTelegram::default();
+    // Telegram finds a private channel by its invite link, and gives its posts under its id.
+    let id = "-1001234567890";
+    lock(&telegram.0.channels)
+        .insert("+AbCdEfGh123".into(), ("Family Videos".into(), vec![video_post(id, 5, "The trip", Vec::new())]));
+    lock(&telegram.0.files).insert(format!("{id}/5"), vec![7; 1000]);
+    let channels = telegram_channels::TelegramChannels::with_telegram(Arc::new(telegram.clone()));
+    let t = art_knows_nothing(signed_in_host(&[])).built_in(launcher_api::PluginBox::code(channels)).boot_core().await;
+
+    // Signed in, the list takes the invite link: the account reads what its member sees.
+    let value = serde_json::json!({
+        "channels": ["https://t.me/+AbCdEfGh123"], "app_id": 12345, "app_hash": "0123456789abcdef"
+    });
+    t.core.dispatch(Command::SetConfig { plugin: plugin(), scope: ConfigScope::Emulator, value }).await.unwrap();
+
+    let provided = t.core.kernel().provided(&plugin()).await.unwrap();
+    let videos = provided.videos.unwrap();
+    let mut read = Vec::new();
+    for _ in 0..300 {
+        read = videos.sources().await.unwrap();
+        if read.first().is_some_and(|s| s.updated.is_some()) {
+            break;
+        }
+        t.clock.advance(Duration::from_millis(10)).await;
+    }
+    let [family] = read.as_slice() else { panic!("one source: {read:?}") };
+    assert_eq!((family.title.as_str(), family.problem.as_deref()), ("Family Videos", None));
+    let listed: Vec<(&str, &str, &str)> =
+        family.videos.iter().map(|v| (v.id.as_str(), v.title.as_str(), v.link.as_str())).collect();
+    assert_eq!(listed, [("-1001234567890/5", "The trip", "https://t.me/c/1234567890/5")]);
+    assert!(family.videos[0].downloadable);
+
+    // The video's file is asked for by the channel's id, which the video's id names.
+    let file = videos.file("-1001234567890/5").await.unwrap();
+    assert!(file.pieces && file.url.is_empty(), "{file:?}");
+    assert_eq!(file.size, Some(1000));
+    let calls = lock(&telegram.0.calls).clone();
+    assert!(calls.contains(&"posts +AbCdEfGh123 None".to_owned()), "{calls:?}");
+    assert!(calls.contains(&"file -1001234567890 5".to_owned()), "{calls:?}");
+    assert!(t.http.unserved().is_empty(), "asked the web: {:?}", t.http.unserved());
+}
+
+#[tokio::test]
+async fn signed_out_a_private_channel_from_before_leaves_the_list_editable() {
+    let host = FakeHost::new();
+    let app = serde_json::json!({ "channels": ["t.me/+AbCdEfGh123"], "app_id": 12345, "app_hash": "0123456789abcdef" });
+    let config = serde_json::json!({ "plugins": { "telegram-channels": { "emulator": app } } });
+    std::fs::write(host.data_dir().join("config.json"), config.to_string()).unwrap();
+    let channels = telegram_channels::TelegramChannels::with_telegram(Arc::new(FakeTelegram::default()));
+    let t = host.built_in(launcher_api::PluginBox::code(channels)).boot_core().await;
+    let set = |channels: serde_json::Value| {
+        let value = serde_json::json!({ "channels": channels, "app_id": 12345, "app_hash": "0123456789abcdef" });
+        t.core.dispatch(Command::SetConfig { plugin: plugin(), scope: ConfigScope::Emulator, value })
+    };
+
+    // The private channel added while signed in stays, and a public one is added next to it.
+    set(serde_json::json!(["t.me/+AbCdEfGh123", "@telegram"])).await.unwrap();
+    // A private channel new to the list still asks for a sign-in.
+    let error = set(serde_json::json!(["t.me/+AbCdEfGh123", "t.me/+ZyXwVuTs987"])).await.unwrap_err();
+    assert!(error.to_string().contains("sign in to Telegram to read a private channel"), "{error}");
+}
+
+#[tokio::test]
 async fn signed_in_a_video_downloads_through_the_account_a_piece_at_a_time() {
     let home = tempfile::tempdir().unwrap();
     let telegram = FakeTelegram::default();

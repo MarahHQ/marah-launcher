@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use grammers_client::media::{Document, Downloadable, Media, PhotoSize};
 use grammers_client::message::Message;
+use grammers_client::peer::Peer;
 use grammers_client::sender::SenderPoolHandle;
 use grammers_client::session::types::{ChannelState, DcOption, PeerId, PeerInfo, PeerRef, UpdateState, UpdatesState};
 use grammers_client::session::{Session, SessionData};
@@ -65,7 +66,7 @@ struct Connection {
     /// The 2-step password's parameters: what [`Account::check_password`] needs.
     password: Mutex<Option<PasswordToken>>,
     /// Each channel looked up, with its title: Telegram allows few lookups by name.
-    channels: Mutex<HashMap<String, (PeerRef, String)>>,
+    channels: Mutex<HashMap<String, Found>>,
     /// Each video file asked for, by channel and post: a download asks for many pieces.
     files: Mutex<HashMap<(String, u64), Document>>,
 }
@@ -142,17 +143,79 @@ fn moved_to(e: &InvocationError) -> Option<i32> {
     }
 }
 
+/// A channel as looked up: how to reach it, its title, and the key its posts go by.
+#[derive(Clone)]
+struct Found {
+    peer: PeerRef,
+    title: String,
+    /// The key itself, but a private channel's id (`-100<id>`) for one looked up by an invite
+    /// link: its posts' links name the channel by id, `t.me/c/<id>/<post>`.
+    key: String,
+}
+
+/// What a private channel the account isn't in says.
+const NOT_JOINED: &str = "join that private channel in Telegram first: the launcher reads the private channels your account is in, and joins none";
+/// What an invite link to a small group says: its posts have no channel's id or links.
+const NOT_A_CHANNEL: &str = "that invite link opens a small group, not a channel: the launcher reads channels only";
+
 impl Connection {
-    /// The channel `name`, looked up once.
-    async fn channel(&self, name: &str) -> Result<(PeerRef, String), String> {
-        if let Some(found) = lock(&self.channels).get(name) {
+    /// The channel `key`, looked up once: a public channel's name, or a private channel's
+    /// invite link or id ([`page::is_private`]).
+    async fn channel(&self, key: &str) -> Result<(PeerRef, String), String> {
+        self.found(key).await.map(|f| (f.peer, f.title))
+    }
+
+    async fn found(&self, key: &str) -> Result<Found, String> {
+        if let Some(found) = lock(&self.channels).get(key) {
             return Ok(found.clone());
         }
-        let peer = self.client.resolve_username(name).await.map_err(said)?.ok_or("no such channel on Telegram")?;
-        let title = peer.name().unwrap_or(name).to_owned();
+        let peer = if let Some(hash) = key.strip_prefix('+') {
+            self.invited(hash).await?
+        } else if key.starts_with('-') {
+            self.joined(key).await?
+        } else {
+            self.client.resolve_username(key).await.map_err(said)?.ok_or("no such channel on Telegram")?
+        };
+        let title = peer.name().unwrap_or(key).to_owned();
+        let posts_key = match peer.id().bot_api_dialog_id() {
+            Some(id) if page::is_private(key) => id.to_string(),
+            _ => key.to_owned(),
+        };
         let peer = peer.to_ref().await.map_err(said)?.ok_or("Telegram didn't say how to reach the channel")?;
-        lock(&self.channels).insert(name.to_owned(), (peer, title.clone()));
-        Ok((peer, title))
+        let found = Found { peer, title, key: posts_key.clone() };
+        let mut channels = lock(&self.channels);
+        channels.insert(key.to_owned(), found.clone());
+        // Its posts' key finds it too, as a video's id names it by that.
+        channels.entry(posts_key).or_insert_with(|| found.clone());
+        Ok(found)
+    }
+
+    /// The private channel an invite link's `hash` opens, if the account is in it. Checking the
+    /// link joins nothing.
+    async fn invited(&self, hash: &str) -> Result<Peer, String> {
+        let invite = tl::functions::messages::CheckChatInvite { hash: hash.to_owned() };
+        let chat = match self.client.invoke(&invite).await.map_err(said)? {
+            tl::enums::ChatInvite::Already(already) => already.chat,
+            // A look in for a while, not a member: it is gone from the chats once that ends.
+            tl::enums::ChatInvite::Peek(_) | tl::enums::ChatInvite::Invite(_) => return Err(NOT_JOINED.into()),
+        };
+        match Peer::from_raw(&self.client, chat) {
+            // A supergroup has a channel's id and posts too.
+            Peer::Group(group) if !group.is_megagroup() => Err(NOT_A_CHANNEL.into()),
+            peer => Ok(peer),
+        }
+    }
+
+    /// The private channel `key` (`-100<id>`), among the account's chats.
+    async fn joined(&self, key: &str) -> Result<Peer, String> {
+        let id = key.parse().ok().and_then(PeerId::from_bot_api_dialog_id).ok_or("that isn't a channel's id")?;
+        let mut dialogs = self.client.iter_dialogs();
+        while let Some(dialog) = dialogs.next().await.map_err(said)? {
+            if dialog.peer.id() == id {
+                return Ok(dialog.peer);
+            }
+        }
+        Err(NOT_JOINED.into())
     }
 
     /// The video file of the post `number` of `channel`, from the ones asked for before unless
@@ -345,14 +408,14 @@ impl Account for Connection {
     }
 
     async fn posts(&self, channel: &str, before: Option<u64>, limit: usize) -> Result<Page, String> {
-        let (peer, title) = self.channel(channel).await?;
+        let Found { peer, title, key } = self.found(channel).await?;
         let mut messages = self.client.iter_messages(peer).limit(limit);
         if let Some(before) = before {
             messages = messages.offset_id(i32::try_from(before).map_err(said)?);
         }
         let mut posts = Vec::new();
         while let Some(message) = messages.next().await.map_err(said)? {
-            posts.push(post_of(channel, &message));
+            posts.push(post_of(&key, &message));
         }
         // Newest first from Telegram; oldest first as a web page lists them.
         posts.reverse();
@@ -361,10 +424,10 @@ impl Account for Connection {
     }
 
     async fn post(&self, channel: &str, number: u64) -> Result<Option<Post>, String> {
-        let (peer, _) = self.channel(channel).await?;
+        let Found { peer, key, .. } = self.found(channel).await?;
         let id = i32::try_from(number).map_err(said)?;
         let found = self.client.get_messages_by_id(peer, &[id]).await.map_err(said)?;
-        Ok(found.into_iter().flatten().next().map(|m| post_of(channel, &m)))
+        Ok(found.into_iter().flatten().next().map(|m| post_of(&key, &m)))
     }
 
     async fn file(&self, channel: &str, number: u64) -> Result<Option<File>, String> {
