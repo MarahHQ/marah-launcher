@@ -665,7 +665,7 @@ export struct LibraryCard {
 }
 
 // One group, for "Add to group".
-export struct LibraryGroup { id: string, title: string }
+export struct LibraryGroup { id: string, title: string, count: int }
 
 // The video the window plays (the command Media Play); `id` is empty when none plays. `file` is
 // its full path, `start` the second it starts at, and `serial` one more for each play. `next`
@@ -954,6 +954,8 @@ export global Host {
     callback open-game-log(string);
     // A download's id: opens its folder with the system's opener, once the folder is on disk.
     callback open-download-folder(string);
+    // A Media Library video's or group's id: opens its folder with the system's opener.
+    callback open-media-folder(string);
     // The trailer player: an https:// video address to play; pause or go on; seconds to seek
     // (back when negative); close.
     callback play-trailer(string);

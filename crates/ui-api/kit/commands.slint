@@ -81,6 +81,7 @@ export global Commands {
         Host.command("Media", "{\"NewGroup\":{\"title\":" + Json.text(title) + ",\"video\":" + Json.text-or-null(video) + "}}");
     }
     public function video-delete-group(id: string) { Host.command("Media", "{\"DeleteGroup\":" + Json.text(id) + "}"); }
+    public function video-delete-group-with-videos(id: string) { Host.command("Media", "{\"DeleteGroupWithVideos\":" + Json.text(id) + "}"); }
     public function video-delete(id: string) { Host.command("Media", "{\"DeleteVideo\":" + Json.text(id) + "}"); }
     public function video-play(item: string) { Host.command("Media", "{\"Play\":" + Json.text(item) + "}"); }
     public function video-play-from-start(item: string) { Host.command("Media", "{\"PlayFromStart\":" + Json.text(item) + "}"); }

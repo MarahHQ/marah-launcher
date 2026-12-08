@@ -327,6 +327,43 @@ async fn a_new_title_changes_only_the_card_and_deleting_a_group_keeps_its_videos
 }
 
 #[tokio::test]
+async fn deleting_a_group_with_its_videos_deletes_them_and_keeps_the_player_s_files() {
+    let home = tempfile::tempdir().unwrap();
+    shelf_folder(home.path());
+    let root = folder(home.path());
+    std::fs::write(root.join("Cartoons/Tom/notes.txt"), b"mine").unwrap();
+    let t = boot(home.path()).await;
+    open_library(&t).await;
+    let groups: Vec<(String, i32)> =
+        t.core.view().media.library_groups.into_iter().map(|g| (g.title, g.count)).collect();
+    assert_eq!(groups, [("Cartoons".to_owned(), 2)]);
+
+    t.core.dispatch(videos(MediaCmd::DeleteGroupWithVideos(card(&t, "Cartoons").id))).await.unwrap();
+    assert_eq!(titles(&t), ["Apple", "Zebra"]);
+    assert!(!root.join("Cartoons/Jerry").exists());
+    assert!(!root.join("Cartoons/Tom/tom.mp4").exists() && !root.join("Cartoons/launcher_media.json").exists());
+    // A file of the player's stays, and the folders it is in.
+    assert!(root.join("Cartoons/Tom/notes.txt").is_file());
+    let notices = t.core.view().notices;
+    assert!(notices.iter().any(|n| n == "Deleted \u{2068}Cartoons\u{2069} and its videos"), "{notices:?}");
+}
+
+#[tokio::test]
+async fn a_video_s_or_a_group_s_folder_is_its_own_and_a_loose_file_s_the_one_it_is_in() {
+    let home = tempfile::tempdir().unwrap();
+    shelf_folder(home.path());
+    let root = folder(home.path());
+    std::fs::write(root.join("Birthday party.mkv"), b"video").unwrap();
+    let t = boot(home.path()).await;
+    open_library(&t).await;
+
+    assert_eq!(t.core.media_folder(&card(&t, "Apple").id), Some(root.join("Apple")));
+    assert_eq!(t.core.media_folder(&card(&t, "Cartoons").id), Some(root.join("Cartoons")));
+    assert_eq!(t.core.media_folder(&card(&t, "Birthday party").id), Some(root.clone()));
+    assert_eq!(t.core.media_folder("no such video"), None);
+}
+
+#[tokio::test]
 async fn files_the_player_adds_show_and_get_their_card_the_first_time_they_change() {
     let home = tempfile::tempdir().unwrap();
     let root = folder(home.path());
@@ -504,6 +541,117 @@ fn the_media_library_works_with_the_keys_in_every_theme() {
         host.until(Area::Media, |core| {
             core.view().media.library_cards.iter().any(|c| c.title == "Apple" && c.cover.is_some())
         });
+    }
+}
+
+/// In every theme: a card's menu opens its folder, and Manage groups lists every group with its
+/// count, makes a new one, renames one, opens its folder, and deletes one, keeping its videos or
+/// deleting them too. Back from the card menu it opened, the sheet has the keys again.
+#[test]
+fn manage_groups_adds_renames_opens_and_deletes_groups_in_every_theme() {
+    use crate::common::{composed_first_run, id};
+    use launcher_testkit::ThemeDriver;
+    use slint::platform::Key;
+    for theme in [theme_classic::ID, theme_default::ID] {
+        let home = tempfile::tempdir().unwrap();
+        shelf_folder(home.path());
+        let root = folder(home.path());
+        put(&root.join("Old"), group("Old"));
+        put(&root.join("Old/Clip"), video("Clip", "clip.mp4"));
+        let dir = home.path().to_path_buf();
+        let mut host =
+            composed_first_run(|h| h.home(&dir).plugin(plugin(Shelf::with(vec![source("cats", &[(1, 3)])]))));
+        host.ui.start_with(Some(id(theme))).unwrap();
+        host.resize(1600.0, 900.0);
+        host.until(Area::Media, |core| core.view().media.library_loaded);
+        host.settle();
+        host.press_first("tray");
+        host.press("tray-item", "media");
+        // How many times the system's opener opened `path`.
+        let opened = |host: &crate::common::Composed, path: &Path| {
+            let calls = host.platform.calls();
+            calls.iter().filter(|c| matches!(c, launcher_testkit::PlatformCall::OpenPath(p) if p == path)).count()
+        };
+
+        // A card's menu: Open folder.
+        host.navigate(Key::Menu);
+        assert_eq!(host.value("library-menu-title"), "Cartoons", "{theme}");
+        host.press_first("library-menu:folder");
+        assert_eq!(opened(&host, &root.join("Cartoons")), 1, "{theme}: {:?}", host.platform.calls());
+
+        // Manage groups: New group first, then each group with its count.
+        host.press_first("library-manage-groups");
+        assert_eq!(host.value("groups-title"), "Manage groups", "{theme}");
+        assert_eq!(host.values("groups-group"), ["Cartoons", "Old"], "{theme}");
+        let counts: Vec<String> =
+            host.all("groups-group").iter().filter_map(|e| e.accessible_description()).map(Into::into).collect();
+        assert_eq!(counts, ["2 videos", "1 video"], "{theme}");
+        assert!(host.lit("groups-new"), "{theme}: the keys start on New group");
+
+        // The keys: down to Cartoons, right to its icons, Enter on Open folder.
+        host.navigate(Key::DownArrow);
+        assert_eq!(host.focused("groups-group"), ["Cartoons"], "{theme}");
+        host.navigate(Key::RightArrow);
+        assert_eq!(host.focused("groups-rename"), ["Cartoons"], "{theme}");
+        host.navigate(Key::RightArrow);
+        host.navigate(Key::Return);
+        assert_eq!(opened(&host, &root.join("Cartoons")), 2, "{theme}: {:?}", host.platform.calls());
+
+        // New group, its title typed: the sheet shows it.
+        host.navigate(Key::UpArrow);
+        host.navigate(Key::Return);
+        assert_eq!(host.value("library-menu-title"), "New group", "{theme}");
+        host.type_text("Shows");
+        host.navigate(Key::Return);
+        host.until(Area::Media, |core| core.view().media.library_groups.len() == 3);
+        host.settle();
+        assert_eq!(host.values("groups-group"), ["Cartoons", "Old", "Shows"], "{theme}");
+
+        // Rename, and Back from it: the sheet has the keys again.
+        host.press("groups-rename", "Shows");
+        host.navigate(Key::Escape);
+        assert_eq!(host.count("library-menu-title"), 0, "{theme}: the card menu closed");
+        assert_eq!(host.count("groups-title"), 1, "{theme}: the sheet stays");
+        host.press("groups-rename", "Shows");
+        host.type_text("Series");
+        host.navigate(Key::Return);
+        host.until(Area::Media, |core| core.view().media.library_groups.iter().any(|g| g.title == "Series"));
+        host.settle();
+        assert_eq!(host.values("groups-group"), ["Cartoons", "Old", "Series"], "{theme}");
+
+        // Delete Cartoons and keep its videos: they move out to the Media Library.
+        host.press("groups-delete", "Cartoons");
+        let choices: Vec<String> =
+            host.all("library-delete-choice").iter().filter_map(|e| e.accessible_value()).map(Into::into).collect();
+        assert_eq!(choices, ["Keep the videos", "Delete the videos too", "Not now"], "{theme}");
+        assert!(
+            host.all("library-delete-choice")[2].accessible_item_selected().unwrap_or_default(),
+            "{theme}: on Not now"
+        );
+        host.all("library-delete-choice")[0].invoke_accessible_default_action();
+        host.pump();
+        host.until(Area::Media, |core| core.view().media.library_groups.len() == 2);
+        host.settle();
+        assert!(root.join("Jerry/jerry.mkv").is_file() && root.join("Tom/tom.mp4").is_file(), "{theme}");
+
+        // Delete Old with its video.
+        host.press("groups-delete", "Old");
+        host.all("library-delete-choice")[1].invoke_accessible_default_action();
+        host.pump();
+        host.until(Area::Media, |core| core.view().media.library_groups.len() == 1);
+        host.settle();
+        assert!(!root.join("Old/Clip/clip.mp4").exists() && !root.join("Clip").exists(), "{theme}");
+
+        // An empty group asks only to delete it.
+        host.press("groups-delete", "Series");
+        assert_eq!(host.count("library-delete-choice"), 2, "{theme}");
+        host.navigate(Key::Escape);
+
+        // Escape closes the sheet.
+        host.navigate(Key::Escape);
+        host.wait(std::time::Duration::from_secs(1));
+        assert_eq!(host.count("groups-title"), 0, "{theme}");
+        assert_eq!(host.values("groups-group"), Vec::<String>::new(), "{theme}");
     }
 }
 

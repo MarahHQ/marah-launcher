@@ -71,6 +71,7 @@ pub const KIT: &[(&str, &str)] = &[
     ("look.slint", include_str!("../kit/look.slint")),
     ("media-catalog.slint", include_str!("../kit/media-catalog.slint")),
     ("media-find.slint", include_str!("../kit/media-find.slint")),
+    ("media-groups.slint", include_str!("../kit/media-groups.slint")),
     ("media-hub.slint", include_str!("../kit/media-hub.slint")),
     ("media-library.slint", include_str!("../kit/media-library.slint")),
     ("motion.slint", include_str!("../kit/motion.slint")),

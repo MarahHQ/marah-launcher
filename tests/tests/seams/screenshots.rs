@@ -3011,3 +3011,45 @@ fn a_screen_at_rest_draws_no_more_frames_in_every_theme() {
     }
     assert!(moving.is_empty(), "these screens still draw at rest: {moving:?}");
 }
+
+/// Manage groups over the Media Library in each built-in theme, as `<theme>-manage-groups.png`,
+/// and its question before a group with videos is deleted, as `<theme>-delete-group.png`.
+#[test]
+fn manage_groups_and_its_delete_question_in_each_theme() {
+    use crate::media::{Shelf, plugin, source};
+    use crate::media_library::{folder, group, put, shelf_folder, video};
+    let (window, out) = offscreen();
+    let home = tempfile::tempdir().unwrap();
+    shelf_folder(home.path());
+    let root = folder(home.path());
+    put(&root.join("Nature"), group("Nature"));
+    put(&root.join("Nature/Sea"), video("The sea at night", "sea.mp4"));
+    let dir = home.path().to_path_buf();
+    let mut host =
+        composed_on_current_platform(|h| h.home(&dir).plugin(plugin(Shelf::with(vec![source("cats", &[(1, 3)])]))));
+    host.ui.start().unwrap();
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.until(Area::Library, |core| core.view().boot.ready);
+    host.until(Area::Media, |core| core.view().media.library_loaded);
+    for theme in [theme_classic::ID, theme_default::ID] {
+        host.ui.switch(&id(theme)).unwrap();
+        host.dispatch(Command::Navigate(Route::MediaLibrary));
+        follow(&mut host);
+        host.first("library-manage-groups").invoke_accessible_default_action();
+        follow(&mut host);
+        key(&mut host, slint::platform::Key::DownArrow);
+        key(&mut host, slint::platform::Key::RightArrow);
+        shoot(&window, &out.join(format!("{theme}-manage-groups.png")));
+        host.first("groups-delete").invoke_accessible_default_action();
+        follow(&mut host);
+        shoot(&window, &out.join(format!("{theme}-delete-group.png")));
+        key(&mut host, slint::platform::Key::Escape);
+        key(&mut host, slint::platform::Key::Escape);
+        host.dispatch(Command::Navigate(Route::Home));
+        follow(&mut host);
+    }
+    not_blank(
+        &out,
+        &["classic-manage-groups", "default-manage-groups", "classic-delete-group", "default-delete-group"],
+    );
+}

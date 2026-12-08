@@ -52,6 +52,9 @@ const MANIFEST: &str = include_str!("../plugin.toml");
 
 /// The Media Catalog's **Refresh**: every channel is read now.
 pub const REFRESH: &str = "refresh";
+
+/// What a private channel needs: Telegram shows one to its members only, through their account.
+const PRIVATE_SIGNED_OUT: &str = "sign in to Telegram to read a private channel: Telegram shows it to its members only";
 /// How long a channel's copy is used before it is read again, in seconds.
 pub const FRESH: u64 = 3600;
 /// How long a read that failed waits before it tries again, in seconds.
@@ -528,6 +531,7 @@ impl Channels {
     async fn page(&self, name: &str, before: Option<u64>) -> Result<page::Page, String> {
         match self.account().await {
             Some(account) => account.posts(name, before, ACCOUNT_PAGE).await,
+            None if page::is_private(name) => Err(PRIVATE_SIGNED_OUT.into()),
             None => Ok(page::parse(&self.get(&page::channel_url(name, before)).await?)),
         }
     }
@@ -674,6 +678,9 @@ impl Channels {
                 PluginError::NotFound(format!("the post {} has no video now", page::post_link(&channel, number)))
             })?;
             return Ok(VideoFile { url: String::new(), size: file.size, extension: file.extension, pieces: true });
+        }
+        if page::is_private(&channel) {
+            return Err(PluginError::PermissionDenied(PRIVATE_SIGNED_OUT.into()));
         }
         let html = self.get(&page::post_url(&channel, number)).await.map_err(PluginError::Network)?;
         let page = page::parse(&html);
@@ -868,7 +875,8 @@ impl Configurator for Channels {
         Ok(serde_json::to_value(Settings::default())?)
     }
 
-    /// Each channel must be a public channel's name or link, and each only once.
+    /// Each channel must be a channel's name or link, and each only once. A private channel's
+    /// needs the player signed in: only the account reads it.
     async fn validate(&self, _scope: &ConfigScope, value: &Value) -> PluginResult<()> {
         let settings: Settings =
             serde_json::from_value(value.clone()).map_err(|e| PluginError::InvalidInput(e.to_string()))?;
@@ -878,6 +886,13 @@ impl Configurator for Channels {
             if !seen.insert(name.clone()) {
                 return Err(PluginError::InvalidInput(format!("the channel {name} is in the list already")));
             }
+        }
+        // Only a private channel new to the list: one there already stays, signed in or not, so
+        // the list can still be changed after a sign-out.
+        let had = self.settings().await.names();
+        let added = seen.iter().any(|name| page::is_private(name) && !had.contains(name));
+        if added && self.account().await.is_none() {
+            return Err(PluginError::InvalidInput(PRIVATE_SIGNED_OUT.into()));
         }
         // The channels changed: the task reads the new ones.
         self.wake.notify_one();

@@ -193,7 +193,14 @@ export component MediaView inherits Rectangle {
                 changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
                 clicked => { Vids.zone = "chips"; Vids.chip = self.i; Vids.activate-chip(self.i); }
             }
-            // The Library's: what it shows.
+            // The Library's: what it shows, then Manage groups (before them right to left).
+            if !root.catalog && !Lib.in-group && Look.rtl : FilterChip {
+                text: "Manage groups";
+                label: "library-manage-groups";
+                focused: root.keys && Lib.zone == "chips" && Lib.chip == Vm.library-shows.length;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = Vm.library-shows.length; Lib.activate-chip(Lib.chip); }
+            }
             for j in (root.catalog ? 0 : Vm.library-shows.length) : FilterChip {
                 property <int> i: Look.rtl ? Vm.library-shows.length - 1 - j : j;
                 text: Vm.library-shows[self.i].label;
@@ -203,6 +210,13 @@ export component MediaView inherits Rectangle {
                 focused: root.keys && Lib.zone == "chips" && Lib.chip == self.i;
                 changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
                 clicked => { Lib.zone = "chips"; Lib.chip = self.i; Lib.activate-chip(self.i); }
+            }
+            if !root.catalog && !Lib.in-group && !Look.rtl : FilterChip {
+                text: "Manage groups";
+                label: "library-manage-groups";
+                focused: root.keys && Lib.zone == "chips" && Lib.chip == Vm.library-shows.length;
+                changed focused => { if (self.focused) { chip-row.show(self.x, self.width); } }
+                clicked => { Lib.zone = "chips"; Lib.chip = Vm.library-shows.length; Lib.activate-chip(Lib.chip); }
             }
         }
 

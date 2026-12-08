@@ -975,6 +975,13 @@ impl Core {
         resolve_game_folder(&self.inner.kernel, game, &folder)
     }
 
+    /// The folder of the Media Library's video or group `id`, for its Open folder: its own, or
+    /// for a loose video file the folder it is in. `None` when the Library has no `id`.
+    pub fn media_folder(&self, id: &str) -> Option<std::path::PathBuf> {
+        let shelf = self.media().snapshot().shelf;
+        crate::media_library::folder_of(&shelf, id).ok().filter(|p| p.is_dir())
+    }
+
     /// The folder of the download `id`, for its Open folder: once it installed, the installed
     /// game's folder. `None` before the folder is on disk.
     pub fn download_folder(&self, id: &str) -> Option<std::path::PathBuf> {

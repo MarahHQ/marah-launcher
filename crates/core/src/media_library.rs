@@ -426,6 +426,21 @@ pub(crate) fn delete_group(shelf: &Shelf, id: &str) -> CoreResult<()> {
     for video in shelf.members(id) {
         move_to(shelf, &video.id, None)?;
     }
+    take_away(group)
+}
+
+/// Deletes the videos of the group `id` from the disk ([`delete_video`]), then takes away the
+/// group as [`delete_group`] does.
+pub(crate) fn delete_group_with_videos(shelf: &Shelf, id: &str) -> CoreResult<()> {
+    let group = shelf.find_group(id)?;
+    for video in shelf.members(id) {
+        delete_video(shelf, &video.id)?;
+    }
+    take_away(group)
+}
+
+/// Takes away the group's card and its art. Its folder goes when nothing else is in it.
+fn take_away(group: &Item) -> CoreResult<()> {
     for art in [&group.card.art.cover, &group.card.art.background].into_iter().flatten() {
         remove_ours(&group.path.join(art));
     }
@@ -472,6 +487,16 @@ pub(crate) fn delete_video(shelf: &Shelf, id: &str) -> CoreResult<()> {
         tracing::debug!(video = %video.id, error = %e, "the video's folder stays, with the player's files");
     }
     Ok(())
+}
+
+/// The folder of the item `id`, to open: a group's or a video's own, else the folder a loose
+/// video file is in.
+pub(crate) fn folder_of(shelf: &Shelf, id: &str) -> CoreResult<PathBuf> {
+    let item = shelf.find(id)?;
+    if item.place != Place::Loose {
+        return Ok(item.path.clone());
+    }
+    Ok(item.path.parent().map_or_else(|| shelf.roots[item.root].path.clone(), Path::to_path_buf))
 }
 
 /// The file of the video `id`, to play.

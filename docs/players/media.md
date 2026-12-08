@@ -15,7 +15,9 @@ Only watch and download content you are allowed to get.
 3. Leave **Follow links** on to also list the videos of the other public channels that your
    channels link to, each with a chip of its own. Invite links to private channels are left out.
 
-The plugin reads public channels only. It refuses a private link, such as `t.me/+…`.
+Signed out, the plugin reads public channels only. To add a private channel, first sign in
+(see below). Then type its invite link, such as `t.me/+AbCdEfGh123`, or a link to one of its
+posts, such as `t.me/c/1234567890/5`. Your account must be in that channel: the plugin joins none.
 
 The first read of a large channel takes a few minutes: the plugin reads it back to its first
 post, a part at a time. After that it reads only the new posts, about once an hour.
@@ -154,10 +156,24 @@ date of the post a video came from, or else the date of the file.
     moves the video back out.
   - **Edit card**: change the title, or choose a cover or a background picture (PNG, JPEG or
     WebP) in the folder browser.
-  - **Delete group** moves its videos out first. No video is deleted.
+  - **Open folder** opens the video's or the group's folder in your file manager. A video
+    file you put loose in the videos folder opens that folder. It doesn't show while the
+    launcher fills the whole screen.
+  - **Delete group** asks what to do with its videos. **Keep the videos** moves them out to the
+    Media Library first. **Delete the videos too** deletes them from your videos folder, as
+    **Delete video** does. **Not now** is ready. An empty group asks only to delete it.
   - **Delete video** deletes the video's file from your videos folder, with its card and its
     pictures. It asks first, and **Not now** is ready. A file you put in its folder stays. It
     can't delete a video while it plays.
+
+To manage all your groups in one place, choose the **Manage groups** chip after the Library's
+chips. It lists every group with its number of videos:
+
+- **New group** makes an empty group. Type its title, then press Enter.
+- Press Enter on a group, or click it, to open it.
+- Each group has three buttons: **Rename**, **Open folder** and **Delete**. Press Right and Left
+  to move to them. Delete asks first, as the card's menu does.
+- Press ○ (Escape), or click outside the list, to close it.
 
 A group is a folder, and each of its videos is a folder in it. The title you type goes into the
 card file only: the folder keeps its name.

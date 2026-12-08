@@ -450,7 +450,7 @@ fn full_view() -> AppView {
             library_matches: vec![s()],
             library_group: s(),
             library_group_id: s(),
-            library_groups: vec![LibraryGroupVm { id: s(), title: s() }],
+            library_groups: vec![LibraryGroupVm { id: s(), title: s(), count: 1 }],
             library_cards: vec![library_card()],
             video_playing: VideoPlayingVm {
                 id: s(),
