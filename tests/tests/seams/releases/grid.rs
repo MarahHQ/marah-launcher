@@ -652,3 +652,27 @@ async fn the_catalog_s_search_runs_once_a_change_and_never_for_a_page_a_move_or_
     titles.sort();
     assert_eq!(titles[..2], ["Game 12".to_owned(), "Game 120".to_owned()], "{titles:?}");
 }
+
+/// The Catalog's search goes when the player goes to another part of the app: Home, the
+/// Library or Media mode. A game's Game Hub, or Downloads, keeps it for Back.
+#[tokio::test]
+async fn the_catalog_s_search_clears_when_the_player_leaves_it_for_another_part() {
+    use launcher_core::Route;
+    for away in [Route::Home, Route::Library] {
+        let topics = serde_json::json!([named(1, "Astro", "PS5", "", 'a'), named(2, "Bolt", "PS5", "", 'b')]);
+        let t = offering("emu-kyty", "PS5", topics, false).await;
+        t.core.dispatch(Command::CatalogSearch("Bolt".into())).await.unwrap();
+        let bolt = t.core.view().catalog.games.games[0].key.parse().unwrap();
+        t.core.dispatch(Command::OpenGame(bolt)).await.unwrap();
+        t.core.dispatch(Command::Back).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::Downloads)).await.unwrap();
+        t.core.dispatch(Command::Back).await.unwrap();
+        assert_eq!(t.core.view().catalog.games.query, "Bolt", "the Game Hub and Downloads keep the search");
+        assert_eq!(sorted_titles(&t), ["Bolt"]);
+
+        t.core.dispatch(Command::Navigate(away.clone())).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::Catalog)).await.unwrap();
+        assert_eq!(t.core.view().catalog.games.query, "", "{away:?}: the search went");
+        assert_eq!(sorted_titles(&t), ["Astro", "Bolt"], "{away:?}: every game again");
+    }
+}

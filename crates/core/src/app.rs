@@ -67,6 +67,21 @@ impl Route {
     pub fn is_sheet(&self) -> bool {
         matches!(self, Route::Settings | Route::Emulators | Route::Themes | Route::Plugin(_) | Route::GameSettings(_))
     }
+
+    /// A part of the app the player goes to, not a page one opens for Back: Home, the Library,
+    /// the Catalog and Media mode's two pages (a Media Library group is the Media Library's).
+    /// A Catalog's search lasts while the player stays in its part ([`crate::stack::Stack::part`]).
+    pub fn is_part(&self) -> bool {
+        matches!(
+            self,
+            Route::Home
+                | Route::Library
+                | Route::Catalog
+                | Route::MediaCatalog
+                | Route::MediaLibrary
+                | Route::MediaGroup(_)
+        )
+    }
 }
 
 /// A grid of game cards that tells the core how many columns it shows.
@@ -792,14 +807,25 @@ impl Core {
     /// Catalog off the top. The stack moves first, so a catalog read that ends meanwhile sees the
     /// Catalog off the top and keeps its grid too.
     pub(crate) fn move_stack(&self, change: impl FnOnce(&mut crate::stack::Stack)) {
-        let (left, downloads) = {
+        let (left, downloads, left_media_catalog) = {
             let mut state = self.state();
             let was_on_top = state.stack.route() == &Route::Catalog;
             let was_downloads = state.stack.route() == &Route::Downloads;
+            let part = state.stack.part().clone();
             change(&mut state.stack);
             let downloads = was_downloads || state.stack.route() == &Route::Downloads;
-            (was_on_top && state.stack.route() != &Route::Catalog, downloads)
+            // The player went to another part of the app: the Catalog they left forgets its
+            // search, and shows its first page again.
+            let moved = state.stack.part() != &part;
+            if moved && part == Route::Catalog && !state.catalog_view.query.is_empty() {
+                state.catalog_view.query.clear();
+                state.catalog_view.shown = crate::GRID_PAGE;
+            }
+            (was_on_top && state.stack.route() != &Route::Catalog, downloads, moved && part == Route::MediaCatalog)
         };
+        if left_media_catalog {
+            self.media().clear_catalog_search();
+        }
         if left {
             self.keep_catalog_grid();
         }

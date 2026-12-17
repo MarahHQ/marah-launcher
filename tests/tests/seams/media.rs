@@ -282,11 +282,12 @@ async fn the_media_catalog_s_search_runs_once_a_change_and_never_for_a_render() 
     t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
     t.core.dispatch(find(MediaPage::Catalog, "clip")).await.unwrap();
     let after_search = searches();
-    t.core.dispatch(Command::Navigate(Route::Home)).await.unwrap();
+    // Downloads keeps the Media Catalog under it: its search stays.
+    t.core.dispatch(Command::Navigate(Route::Downloads)).await.unwrap();
     for _ in 0..10 {
         t.core.view();
     }
-    assert_eq!(searches(), after_search, "the renders on Home searched again");
+    assert_eq!(searches(), after_search, "the renders on Downloads searched again");
 
     t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
     for _ in 0..10 {
@@ -303,6 +304,26 @@ async fn the_media_catalog_s_search_runs_once_a_change_and_never_for_a_render() 
     shelf.set(vec![source("dogs", &[(7, 4), (8, 6)])]);
     t.until(Area::Media, |core| core.view().media.video_cards.len() == 2).await;
     assert_eq!(cards(&t), ["dogs/8", "dogs/7"], "new videos listed: it finds again");
+}
+
+/// The Media Catalog's search goes when the player goes to another part of the app: the
+/// games, or the Media Library. A page it opens, such as Downloads, keeps it for Back.
+#[tokio::test]
+async fn the_media_catalog_s_search_clears_when_the_player_leaves_it_for_another_part() {
+    for away in [Route::Home, Route::Library, Route::MediaLibrary] {
+        let t = boot(&Shelf::with(two_sources())).await;
+        t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
+        t.core.dispatch(find(MediaPage::Catalog, "dogs")).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::Downloads)).await.unwrap();
+        t.core.dispatch(Command::Back).await.unwrap();
+        assert_eq!(t.core.view().media.video_query, "dogs", "Back from Downloads keeps the search");
+        assert_eq!(cards(&t), ["dogs/7"]);
+
+        t.core.dispatch(Command::Navigate(away.clone())).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
+        assert_eq!(t.core.view().media.video_query, "", "{away:?}: the search went");
+        assert_eq!(cards(&t), ["cats/2", "dogs/7", "cats/1"], "{away:?}: every video again");
+    }
 }
 
 #[tokio::test]
@@ -363,7 +384,7 @@ async fn the_media_catalog_s_quality_chips_show_only_the_qualities_present_and_f
 }
 
 #[tokio::test]
-async fn media_searches_are_kept_apart_from_the_games_and_the_choices_stay_while_the_player_is_away() {
+async fn media_searches_are_kept_apart_from_the_games_and_the_sort_stays_while_the_player_is_away() {
     let t = boot(&Shelf::with(two_sources())).await;
     t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
     t.core.dispatch(find(MediaPage::Catalog, "dogs")).await.unwrap();
@@ -377,9 +398,10 @@ async fn media_searches_are_kept_apart_from_the_games_and_the_choices_stay_while
 
     t.core.dispatch(Command::Navigate(Route::Home)).await.unwrap();
     t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
+    // The search went with the player; the sort stays.
     let media = t.core.view().media;
-    assert_eq!((media.video_query.as_str(), media.video_sort.as_str()), ("dogs", "title"));
-    assert_eq!(cards(&t), ["dogs/7"]);
+    assert_eq!((media.video_query.as_str(), media.video_sort.as_str()), ("", "title"));
+    assert_eq!(cards(&t).len(), 3, "every video again: {:?}", cards(&t));
 
     t.core.dispatch(Command::Media(MediaCmd::ForgetSearches)).await.unwrap();
     assert!(t.core.view().media.media_recent.is_empty());

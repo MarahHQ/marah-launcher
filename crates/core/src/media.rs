@@ -508,6 +508,14 @@ impl MediaSubsystem {
         self.inner.notifier.changed(Area::Media);
     }
 
+    /// The Media Catalog forgets its search, and shows its first cards again: the player left
+    /// it for another part of the app.
+    pub(crate) fn clear_catalog_search(&self) {
+        if !self.state().snapshot.catalog_find.query.is_empty() {
+            self.choose(|s| s.find(MediaPage::Catalog).query.clear());
+        }
+    }
+
     /// Keeps the grid's window. Says so only when it changed: the grid says it each time its
     /// rows on screen change.
     fn set_window(&self, first: usize, count: usize) {
