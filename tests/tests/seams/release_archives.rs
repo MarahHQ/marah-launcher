@@ -52,6 +52,7 @@ impl Setup {
                 offer,
                 release: HASH.into(),
                 folder: None,
+                start: false,
             }))
             .await
             .unwrap();

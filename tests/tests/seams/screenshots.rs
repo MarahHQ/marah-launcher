@@ -298,6 +298,7 @@ fn shoot_default_files_sheet(host: &mut Composed, window: &MinimalSoftwareWindow
         offer: offer.key.parse().unwrap(),
         release: release.id.clone(),
         folder: None,
+        start: false,
     }));
     run_until(host, 1000, |core| core.view().downloads.torrents.iter().any(|t| t.state == "ready"));
     host.dispatch(Command::Navigate(Route::Downloads));
@@ -330,6 +331,7 @@ fn shoot_resolving(host: &mut Composed, window: &MinimalSoftwareWindow, out: &Pa
         offer: offer.key.parse().unwrap(),
         release: release.id.clone(),
         folder: None,
+        start: false,
     }));
     host.dispatch(Command::Navigate(Route::Downloads));
     host.load_images();
@@ -2129,6 +2131,7 @@ fn shoot_tray(window: &MinimalSoftwareWindow, out: &Path) {
             offer: "release-catalog:emu-kyty/PPSA01234".parse().unwrap(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }));
         run_until(&host, 1000, |core| core.view().downloads.torrents.first().is_some_and(|t| t.state == "ready"));
         host.dispatch(Command::Torrent(launcher_core::TorrentCmd::Act {

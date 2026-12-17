@@ -269,6 +269,7 @@ impl Setup {
             skip: Vec::new(),
             parts_kept: false,
             install_after: None,
+            start_when_read: false,
             error: String::new(),
             download_rate: 0,
             upload_rate: 0,

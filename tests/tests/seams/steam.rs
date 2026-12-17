@@ -611,6 +611,7 @@ async fn install_asks_steam_to_install_the_game_and_downloads_nothing() {
             offer: key,
             release: release.id,
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();

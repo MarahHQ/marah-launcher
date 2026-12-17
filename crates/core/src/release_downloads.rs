@@ -55,9 +55,9 @@ pub(crate) fn console(kernel: &Kernel, emulator: &PluginId, platform: &str) -> S
 /// Runs the player's command on the catalogs' downloads.
 pub(crate) async fn torrent(core: &Core, command: TorrentCmd) -> CoreResult<()> {
     match command {
-        TorrentCmd::Download { offer, release, folder } => {
+        TorrentCmd::Download { offer, release, folder, start } => {
             core.torrents().set_download_error(None);
-            let started = download_release(core, &offer, &release, folder.as_deref()).await;
+            let started = download_release(core, &offer, &release, folder.as_deref(), start).await;
             crate::disks::refresh(core).await;
             // The sheet that asked says why nothing downloads, and so does a notice, for
             // when the player closed the sheet.
@@ -241,8 +241,14 @@ async fn install_in_store(core: &Core, offer: &GameKey, release: &launcher_api::
 }
 
 /// The player asked to download `release` of the offered game `offer`: the subsystem reads
-/// the torrent's files, and waits for the player to start it.
-async fn download_release(core: &Core, offer: &GameKey, release: &str, folder: Option<&Path>) -> CoreResult<()> {
+/// the torrent's files, then starts it (`start`) or waits for the player to start it.
+async fn download_release(
+    core: &Core,
+    offer: &GameKey,
+    release: &str,
+    folder: Option<&Path>,
+    start: bool,
+) -> CoreResult<()> {
     let found = core
         .library()
         .snapshot()
@@ -298,6 +304,7 @@ async fn download_release(core: &Core, offer: &GameKey, release: &str, folder: O
             source,
             folder,
             total: release.size_bytes.unwrap_or(0),
+            start,
         })
         .await
 }

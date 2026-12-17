@@ -151,7 +151,7 @@ async fn setup_with(files: &[(&str, &[u8])], build: impl FnOnce(FakeHost, &Path)
     serve_catalog(&t, &[("ps5", topics)]).await;
     let offer = "release-catalog:emu-kyty/PPSA01234".parse().unwrap();
     t.core
-        .dispatch(Command::Torrent(TorrentCmd::Download { offer, release: HASH.into(), folder: None }))
+        .dispatch(Command::Torrent(TorrentCmd::Download { offer, release: HASH.into(), folder: None, start: false }))
         .await
         .unwrap();
     until(&t, |r| r.state == "ready").await;

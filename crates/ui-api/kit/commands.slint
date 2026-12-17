@@ -160,9 +160,11 @@ export global Commands {
     public function resume-download(id: int) { Host.command("ResumeDownload", "" + id); }
     public function cancel-download(id: int) { Host.command("CancelDownload", "" + id); }
     public function remove-download(id: int) { Host.command("RemoveDownload", "" + id); }
+    // The player agreed on the Game Hub: the download starts with every file checked once its
+    // files are read.
     public function download-release(key: string, release: string, folder: string) {
         Host.command("Torrent", "{\"Download\":{\"offer\":" + Json.text(key) + ",\"release\":" + Json.text(release)
-            + ",\"folder\":" + Json.text(folder) + "}}");
+            + ",\"folder\":" + Json.text(folder) + ",\"start\":true}}");
     }
     public function install-download(id: string, folder: string) {
         Host.command("GameInstall", "{\"Download\":{\"id\":" + Json.text(id) + ",\"folder\":" + Json.text(folder) + "}}");
