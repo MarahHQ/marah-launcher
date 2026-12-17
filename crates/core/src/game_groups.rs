@@ -222,7 +222,7 @@ pub(crate) enum Speed {
 }
 
 /// What the best pick knows about one emulator, from its manifest and this PC.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EmulatorFit {
     pub speed: Speed,
     /// What it recommends (`[requires.recommended]`): GPU memory, memory, threads. A plugin that
@@ -246,7 +246,7 @@ impl EmulatorFit {
 }
 
 /// What this PC is, for the best pick: its system and each emulator's fit.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct ThisPc {
     pub system: Option<Platform>,
     pub emulators: HashMap<PluginId, EmulatorFit>,

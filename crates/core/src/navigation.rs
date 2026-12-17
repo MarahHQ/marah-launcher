@@ -144,12 +144,10 @@ pub(crate) async fn select_game(core: &Core, game: GameKey) -> CoreResult<()> {
     if !still {
         return Ok(());
     }
-    match crate::library_reads::load_detail(core, &game).await {
-        Ok(()) => core.changed(Area::Library),
-        Err(e) => {
-            core.library().detail_failed(&game);
-            core.notices().problem(e.to_string());
-        }
+    // The details say they changed: the library tells the app.
+    if let Err(e) = crate::library_reads::load_detail(core, &game).await {
+        core.library().detail_failed(&game);
+        core.notices().problem(e.to_string());
     }
     Ok(())
 }

@@ -5,6 +5,8 @@
 //! same way.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use launcher_api::{CompatLevel, GameKey};
 use launcher_ui_api::{FilterVm, LibraryVm};
@@ -157,7 +159,10 @@ impl GridQuery {
 
     /// The grid's games, searched, filtered and sorted, with the filters' chips.
     pub fn games<'a>(&self, data: &GridData<'a>) -> GridGames<'a> {
-        games(self, data)
+        match data.catalog_games.filter(|_| self.grid == Grid::Catalog) {
+            Some(kept) => kept.games(self, data),
+            None => games(self, data),
+        }
     }
 
     /// The games on the shown pages, in order.
@@ -177,18 +182,173 @@ pub(crate) struct GridData<'a> {
     pub hidden_filter: bool,
     /// What this PC runs, for each game's best version.
     pub pc: ThisPc,
+    /// The Catalog's games as its last query found them; `None` to search every time.
+    pub catalog_games: Option<&'a CatalogGames>,
+}
+
+/// The Catalog's games as its last query found them, for the next query over the same inputs:
+/// a new page, a move or a render reads them, and only a change of what the Catalog shows
+/// searches its thousands of games again.
+#[derive(Debug, Default)]
+pub(crate) struct CatalogGames {
+    kept: Mutex<Option<Arc<(Asked, Found)>>>,
+    /// How many times the Catalog's query ran ([`crate::CoreTimings::catalog_searches`]).
+    pub searches: AtomicU64,
+    /// For tests: each answer kept is checked against a new query, which must find the same
+    /// ([`crate::Core::check_partial_views`]). It finds an input [`Asked`] misses.
+    pub check: AtomicBool,
+}
+
+/// Everything the Catalog's query reads, except how many pages show. The same `Asked` finds
+/// the same games. The shared parts compare by identity, the rest by value; a game's details count through
+/// [`LibrarySnapshot::games_rev`], which a new Library counts too.
+#[derive(Debug)]
+struct Asked {
+    query: GridQuery,
+    offers: Arc<crate::library::Offers>,
+    groups: Arc<GameGroups>,
+    community: Arc<HashMap<GameKey, launcher_api::CompatInfo>>,
+    games_rev: u64,
+    hidden: HashSet<GameKey>,
+    results: HashMap<GameKey, CompatLevel>,
+    /// Of each download, what says which game it installed: its id, offer, emulator and source.
+    jobs: Vec<(String, GameKey, launcher_api::PluginId, launcher_api::HostPath)>,
+    /// Of each game install, its installer, source and the game it installed once done.
+    installs: Vec<(launcher_api::PluginId, launcher_api::HostPath, Option<String>)>,
+    /// Only the Played sort reads them.
+    plays: Option<PlayTimes>,
+    hidden_filter: bool,
+    system_of: HashMap<String, String>,
+    pc: ThisPc,
+}
+
+impl Asked {
+    fn new(query: &GridQuery, data: &GridData) -> Self {
+        let library = data.library;
+        let owned = data.ownership;
+        Asked {
+            query: GridQuery { shown: 0, ..query.clone() },
+            offers: library.offers.clone(),
+            groups: library.groups.clone(),
+            community: library.community.clone(),
+            games_rev: library.games_rev,
+            hidden: library.hidden.clone(),
+            results: library.results.clone(),
+            jobs: owned
+                .jobs()
+                .values()
+                .map(|j| (j.id.clone(), j.offer.clone(), j.emulator.clone(), j.source.clone()))
+                .collect(),
+            installs: owned
+                .installs()
+                .jobs
+                .values()
+                .map(|g| {
+                    let done = g.installed.as_ref().filter(|_| g.phase == crate::game_installs::GamePhase::Done);
+                    (g.plugin.clone(), g.source.clone(), done.map(|i| i.title.clone()))
+                })
+                .collect(),
+            plays: (query.sort == Sort::Played).then(|| data.plays.clone()),
+            hidden_filter: data.hidden_filter,
+            system_of: data.system_of.0.as_ref().clone(),
+            pc: data.pc.clone(),
+        }
+    }
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.query == other.query
+            && Arc::ptr_eq(&self.offers, &other.offers)
+            && Arc::ptr_eq(&self.groups, &other.groups)
+            && Arc::ptr_eq(&self.community, &other.community)
+            && self.games_rev == other.games_rev
+            && self.hidden == other.hidden
+            && self.results == other.results
+            && self.jobs == other.jobs
+            && self.installs == other.installs
+            && self.plays == other.plays
+            && self.hidden_filter == other.hidden_filter
+            && self.system_of == other.system_of
+            && self.pc == other.pc
+    }
+}
+
+/// The Catalog's games as a query found them, by key: [`GridGames`] without the borrows.
+#[derive(Debug, PartialEq)]
+struct Found {
+    shown: Vec<GameKey>,
+    versions: Vec<(GameKey, Vec<GameKey>)>,
+    all: usize,
+    systems: Vec<FilterVm>,
+    genres: Vec<FilterVm>,
+}
+
+impl Found {
+    fn of(games: &GridGames) -> Self {
+        let keys = |offers: &[&Offer]| offers.iter().map(|o| o.entry.key.clone()).collect();
+        let mut versions: Vec<(GameKey, Vec<GameKey>)> =
+            games.versions.iter().map(|(k, offers)| ((*k).clone(), keys(offers))).collect();
+        versions.sort_by(|a, b| a.0.cmp(&b.0));
+        Found {
+            shown: games.shown.iter().map(|e| e.key.clone()).collect(),
+            versions,
+            all: games.all,
+            systems: games.systems.clone(),
+            genres: games.genres.clone(),
+        }
+    }
+
+    /// The games found, read from `library`'s offers, which they were found in.
+    fn games<'a>(&self, library: &'a LibrarySnapshot) -> GridGames<'a> {
+        let offers = &library.offers;
+        GridGames {
+            shown: self.shown.iter().filter_map(|k| offers.get(k)).map(|o| &o.entry).collect(),
+            versions: self
+                .versions
+                .iter()
+                .filter_map(|(k, list)| {
+                    let card = offers.get(k)?;
+                    Some((&card.entry.key, list.iter().filter_map(|k| offers.get(k)).collect()))
+                })
+                .collect(),
+            all: self.all,
+            systems: self.systems.clone(),
+            genres: self.genres.clone(),
+        }
+    }
+}
+
+impl CatalogGames {
+    /// The Catalog's games for `query` over `data`: the ones found last while nothing they
+    /// were found from changed, else a new query's.
+    fn games<'a>(&self, query: &GridQuery, data: &GridData<'a>) -> GridGames<'a> {
+        let asked = Asked::new(query, data);
+        let kept = self.kept.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(kept) = kept.filter(|kept| kept.0 == asked) {
+            if self.check.load(Ordering::Relaxed) {
+                let found = Found::of(&games(query, data));
+                assert_eq!(kept.1, found, "the Catalog's kept games aren't what its query finds now");
+            }
+            return kept.1.games(data.library);
+        }
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let found = games(query, data);
+        *self.kept.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new((asked, Found::of(&found))));
+        found
+    }
 }
 
 /// The system a game's platform shows under in the grids' chips and Home: the system of its
 /// plugin for a console of an emulator that groups several (`RETRO` for `NES`), else the
 /// platform itself.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SystemOf(std::sync::Arc<HashMap<String, String>>);
+pub(crate) struct SystemOf(Arc<HashMap<String, String>>);
 
 impl SystemOf {
     /// From each platform of a group, and the group's system.
     pub fn new(groups: HashMap<String, String>) -> Self {
-        Self(std::sync::Arc::new(groups))
+        Self(Arc::new(groups))
     }
 
     pub fn of<'a>(&'a self, platform: &'a str) -> &'a str {
@@ -672,6 +832,7 @@ mod tests {
             plays: &plays,
             hidden_filter: true,
             pc,
+            catalog_games: None,
         };
         let games = query.games(&data);
         let keys = games.shown.iter().map(|e| e.key.local.clone()).collect();
@@ -683,7 +844,15 @@ mod tests {
         let (jobs, installs) = (BTreeMap::new(), InstallsSnapshot::default());
         let ownership = Ownership::new(library, &jobs, &installs);
         let system_of = SystemOf::default();
-        read(&GridData { library, system_of, ownership: &ownership, plays, hidden_filter: true, pc: ThisPc::default() })
+        read(&GridData {
+            library,
+            system_of,
+            ownership: &ownership,
+            plays,
+            hidden_filter: true,
+            pc: ThisPc::default(),
+            catalog_games: None,
+        })
     }
 
     fn keys(library: &LibrarySnapshot, query: &GridQuery) -> Vec<String> {

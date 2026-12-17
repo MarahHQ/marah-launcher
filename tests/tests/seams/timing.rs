@@ -494,3 +494,69 @@ fn a_media_catalog_scrolled_far_down_renders_in_time() {
         ms(home)
     );
 }
+
+/// Opt-in, as above: a fast scroll down the game Catalog with the bundled catalogs, as a held
+/// key does: each step's time and how many times the Catalog searched; then, scrolled to the
+/// end, what a game's details cost with every card shown.
+#[test]
+fn a_fast_scroll_down_the_catalog_keeps_each_step_fast() {
+    if std::env::var_os("MARAH_TIMING").is_none() {
+        return;
+    }
+    use launcher_ui_host::PadButton;
+    let mut host = composed_first_run(|h| {
+        h.plugin(FakeCatalog::new("emu-kyty").system("PS5").games(["Alpha"]).build().console("PS5"))
+            .plugin(FakeCatalog::new("emu-shadps4").system("PS4").games(["Beta"]).build().console("PS4"))
+            .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+    });
+    host.ui.start().unwrap();
+    host.core().check_partial_views(false);
+    host.resize(1600.0, 900.0);
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.dispatch(Command::Navigate(Route::Catalog));
+    rest(&mut host);
+    let total = host.core().view().catalog.games.total;
+    let (ui, core) = (host.shell.timings(), host.core().timings());
+    let steps = 60;
+    let mut worst = Duration::ZERO;
+    let started = Instant::now();
+    for _ in 0..steps {
+        let step = Instant::now();
+        host.pad(PadButton::Down);
+        worst = worst.max(step.elapsed());
+    }
+    let took = started.elapsed();
+    let (ui_after, core_after) = (host.shell.timings(), host.core().timings());
+    let renders = ui_after.renders.since(&ui.renders);
+    let views = core_after.views.since(&core.views);
+    eprintln!(
+        "{total} games, {steps} steps down: {:.2} ms a step, worst {:.2} ms; {} renders mean {:.2} ms; {} views mean {:.2} ms; the Catalog searched {} times",
+        ms(took / steps),
+        ms(worst),
+        renders.count,
+        ms(renders.mean()),
+        views.count,
+        ms(views.mean()),
+        core_after.catalog_searches - core.catalog_searches,
+    );
+    // Scrolled to the end: every card shows, and a game's details build them again.
+    while host.core().view().catalog.games.games.len() < total {
+        host.dispatch(Command::CatalogMore);
+    }
+    let before = host.core().view();
+    let started = Instant::now();
+    for _ in 0..10 {
+        std::hint::black_box(host.core().view_after(before.clone(), &[launcher_core::Area::Library]));
+    }
+    let view = started.elapsed() / 10;
+    let started = Instant::now();
+    for _ in 0..10 {
+        host.ui.render().unwrap();
+    }
+    eprintln!(
+        "all {} cards shown: a view after a game's details {:.2} ms, a whole render {:.2} ms",
+        before.catalog.games.games.len(),
+        ms(view),
+        ms(started.elapsed() / 10)
+    );
+}

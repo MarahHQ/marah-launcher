@@ -323,6 +323,8 @@ pub(crate) struct Inner {
     /// For tests: each partial view is built whole too, and must be the same
     /// ([`Core::check_partial_views`]).
     pub check_views: std::sync::atomic::AtomicBool,
+    /// The Catalog's games as its last query found them ([`crate::grid_query::CatalogGames`]).
+    pub catalog_games: Arc<crate::grid_query::CatalogGames>,
     /// How many reads of the files the view needs were started ([`crate::snapshot::refresh_files`]).
     pub files_reads: std::sync::atomic::AtomicU64,
     /// How many reads of every game's files were started: they alone read the host folders.
@@ -506,6 +508,7 @@ impl Core {
                 scans: Default::default(),
                 timings: Default::default(),
                 check_views: Default::default(),
+                catalog_games: Default::default(),
                 files_reads: Default::default(),
                 folder_reads: Default::default(),
                 machine_read: Default::default(),
@@ -658,7 +661,8 @@ impl Core {
     /// waited for the state lock.
     pub fn timings(&self) -> crate::CoreTimings {
         let searches = self.media().snapshot().searches.load(std::sync::atomic::Ordering::Relaxed);
-        crate::CoreTimings { media_searches: searches, ..self.inner.timings.read() }
+        let catalog_searches = self.inner.catalog_games.searches.load(std::sync::atomic::Ordering::Relaxed);
+        crate::CoreTimings { media_searches: searches, catalog_searches, ..self.inner.timings.read() }
     }
 
     /// Each change of the state, by its area, from now on. The app renders on
@@ -702,6 +706,7 @@ impl Core {
         let files = state.files.clone();
         Snapshot {
             plugins: crate::snapshot::Plugins::new(kernel),
+            catalog_games: self.inner.catalog_games.clone(),
             installs: self.installs().snapshot(),
             sessions: self.sessions().snapshot(),
             builds,
@@ -760,10 +765,12 @@ impl Core {
 
     /// For tests: while `on`, each view built after some areas changed ([`Core::view_after`])
     /// is built whole too, from the same state, and a difference panics, naming the fields.
-    /// It finds a part kept from the last view that a change should have built again. Timings
-    /// turn it off: it builds each view twice.
+    /// It finds a part kept from the last view that a change should have built again. The
+    /// Catalog's kept games are checked against a new query too. Timings turn it off: it
+    /// builds each view twice.
     pub fn check_partial_views(&self, on: bool) {
         self.inner.check_views.store(on, std::sync::atomic::Ordering::Relaxed);
+        self.inner.catalog_games.check.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Keeps the Catalog's grid as it is built now, to stand on the other screens: the Catalog

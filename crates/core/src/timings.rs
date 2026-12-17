@@ -72,6 +72,7 @@ impl Timings {
             game_lists: self.game_lists.load(Ordering::Relaxed),
             ui_lock_waits: self.ui_lock_waits.read(),
             media_searches: 0,
+            catalog_searches: 0,
         }
     }
 }
@@ -111,4 +112,6 @@ pub struct CoreTimings {
     pub ui_lock_waits: Timed,
     /// How many times the Media Catalog's search went through every video.
     pub media_searches: u64,
+    /// How many times the game Catalog's query went through every game.
+    pub catalog_searches: u64,
 }
