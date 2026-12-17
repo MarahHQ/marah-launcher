@@ -754,8 +754,10 @@ export global Vm {
     // Media mode's Media Catalog. `media-available`: a videos plugin lists a source, so Media mode
     // can open (the tray's Media item shows). `video-loaded`: the plugins were read. The chips
     // are `video-sources`, and `video-filter` the one shown by its id, "" for every source
-    // (the command Media Filter). `video-cards` are the first of the `video-total` videos the
-    // filter shows, newest first; with `video-more`, the command Media More shows more.
+    // (the command Media Filter). The grid shows the first `video-shown` of the `video-total`
+    // videos the filter shows, newest first; with `video-more`, the command Media More shows
+    // more. `video-cards` holds only the cards of the grid's window (the command Media Window),
+    // from the card `video-first` on: card `n` is `video-cards[n - video-first]`.
     in-out property <bool> media-available;
     in-out property <bool> video-loaded;
     in-out property <[VideoSource]> video-sources;
@@ -764,11 +766,13 @@ export global Vm {
     in-out property <int> video-chip;
     in-out property <[VideoCard]> video-cards;
     in-out property <int> video-total;
+    in-out property <int> video-first;
+    in-out property <int> video-shown;
     in-out property <bool> video-more;
     // The Media Catalog's search text (the command Media Search), its quality chips (Media
     // Quality: All, then each quality its videos have, best first; empty when no quality is
-    // known), and the titles of the best matches of the search, at most five, each the card at
-    // the same index in `video-cards`.
+    // known), and the titles of the best matches of the search, at most five, each the card
+    // with the same number: the first cards shown.
     in-out property <string> video-query;
     // newest | title | length | size: how the Media Catalog is sorted (the command Media Sort).
     in-out property <string> video-sort;

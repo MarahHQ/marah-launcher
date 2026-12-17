@@ -163,25 +163,7 @@ fn a_big_media_catalog_s_cost_in_each_view_and_render() {
         return;
     }
     use crate::media::{Shelf, plugin};
-    let sources: Vec<launcher_api::VideoSource> = (0..SOURCES)
-        .map(|s| {
-            let id = format!("channel{s}");
-            let videos = (0..VIDEOS / SOURCES)
-                .map(|n| launcher_api::Video {
-                    id: format!("{id}/{n}"),
-                    source: id.clone(),
-                    title: format!("Show {} S01E{:02} 1080p WEB-DL", n % 400, n % 30),
-                    caption: format!("Episode {n} of the show.\nWatch it here."),
-                    posted: format!("2026-{:02}-{:02}T10:{:02}:00+00:00", 1 + n % 12, 1 + n % 28, n % 60),
-                    width: Some(if n % 3 == 0 { 1280 } else { 1920 }),
-                    height: Some(if n % 3 == 0 { 720 } else { 1080 }),
-                    downloadable: true,
-                    ..launcher_api::Video::default()
-                })
-                .collect();
-            launcher_api::VideoSource { id: id.clone(), title: format!("Channel {s}"), videos, ..Default::default() }
-        })
-        .collect();
+    let sources = big_sources();
     for (what, shelf) in [("no videos", Vec::new()), ("17,000 videos", sources)] {
         let mut host = composed_first_run(|h| h.plugin(plugin(Shelf::with(shelf.clone()))));
         host.ui.start().unwrap();
@@ -376,5 +358,139 @@ fn what_a_render_costs_on_each_screen_with_big_lists() {
         ms(render),
         ms(view),
         ms(render.saturating_sub(view))
+    );
+}
+
+/// [`VIDEOS`] videos over [`SOURCES`] sources, as a player's Telegram channels list them.
+fn big_sources() -> Vec<launcher_api::VideoSource> {
+    (0..SOURCES)
+        .map(|s| {
+            let id = format!("channel{s}");
+            let videos = (0..VIDEOS / SOURCES)
+                .map(|n| launcher_api::Video {
+                    id: format!("{id}/{n}"),
+                    source: id.clone(),
+                    title: format!("Show {} S01E{:02} 1080p WEB-DL", n % 400, n % 30),
+                    caption: format!("Episode {n} of the show.\nWatch it here."),
+                    posted: format!("2026-{:02}-{:02}T10:{:02}:00+00:00", 1 + n % 12, 1 + n % 28, n % 60),
+                    width: Some(if n % 3 == 0 { 1280 } else { 1920 }),
+                    height: Some(if n % 3 == 0 { 720 } else { 1080 }),
+                    downloadable: true,
+                    ..launcher_api::Video::default()
+                })
+                .collect();
+            launcher_api::VideoSource { id: id.clone(), title: format!("Channel {s}"), videos, ..Default::default() }
+        })
+        .collect()
+}
+
+/// Opt-in, as above: a Media Catalog search the player typed and left must not slow down the
+/// renders of other screens. Each render on Home costs about the same with the search as
+/// without it.
+#[test]
+fn a_media_search_left_set_keeps_home_s_renders_fast() {
+    if std::env::var_os("MARAH_TIMING").is_none() {
+        return;
+    }
+    use crate::media::{Shelf, plugin};
+    use launcher_core::{MediaCmd, MediaPage};
+    let mut host = composed_first_run(|h| h.plugin(plugin(Shelf::with(big_sources()))));
+    host.ui.start().unwrap();
+    // Each view built once, as in the app.
+    host.core().check_partial_views(false);
+    host.until(launcher_core::Area::Media, |core| core.view().media.video_loaded);
+    let runs = 20;
+    let each = |host: &mut Composed| {
+        host.render().unwrap();
+        let started = Instant::now();
+        for _ in 0..runs {
+            host.ui.render().unwrap();
+        }
+        started.elapsed() / runs
+    };
+    let plain = each(&mut host);
+    host.dispatch(Command::Navigate(Route::MediaCatalog));
+    // A word no video has: the search goes through every video twice, the second time for
+    // near spellings.
+    host.dispatch(Command::Media(MediaCmd::Search { page: MediaPage::Catalog, text: "zebra".into() }));
+    host.dispatch(Command::Navigate(Route::Home));
+    let searched = each(&mut host);
+    eprintln!("a render on Home: {:.2} ms, with a Media search left set {:.2} ms", ms(plain), ms(searched));
+    assert!(searched < plain * 2 + Duration::from_millis(1), "{searched:?} against {plain:?}");
+}
+
+/// Opt-in, as above: the same for a game Catalog search, with the bundled catalogs.
+#[test]
+fn a_catalog_search_left_set_keeps_home_s_renders_fast() {
+    if std::env::var_os("MARAH_TIMING").is_none() {
+        return;
+    }
+    let mut host = composed(|h| {
+        h.plugin(FakeCatalog::new("emu-kyty").system("PS5").games(["Alpha"]).build().console("PS5"))
+            .plugin(FakeCatalog::new("emu-shadps4").system("PS4").games(["Beta"]).build().console("PS4"))
+            .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+    });
+    host.ui.start().unwrap();
+    host.core().check_partial_views(false);
+    host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
+    host.dispatch(Command::Navigate(Route::Catalog));
+    assert!(host.core().view().catalog.games.total > 0, "the bundled catalogs have games");
+    host.dispatch(Command::Navigate(Route::Home));
+    let runs = 20;
+    let each = |host: &mut Composed| {
+        host.render().unwrap();
+        let started = Instant::now();
+        for _ in 0..runs {
+            host.ui.render().unwrap();
+        }
+        started.elapsed() / runs
+    };
+    let plain = each(&mut host);
+    host.dispatch(Command::Navigate(Route::Catalog));
+    host.dispatch(Command::CatalogSearch("zebra".into()));
+    host.dispatch(Command::Navigate(Route::Home));
+    let searched = each(&mut host);
+    eprintln!("a render on Home: {:.2} ms, with a Catalog search left set {:.2} ms", ms(plain), ms(searched));
+    assert!(searched < plain * 2 + Duration::from_millis(1), "{searched:?} against {plain:?}");
+}
+
+/// Opt-in, as above: what a render costs once the player scrolled far down the Media
+/// Catalog: 2,000 cards loaded, against the first page.
+#[test]
+fn a_media_catalog_scrolled_far_down_renders_in_time() {
+    if std::env::var_os("MARAH_TIMING").is_none() {
+        return;
+    }
+    use crate::media::{Shelf, plugin};
+    use launcher_core::MediaCmd;
+    let mut host = composed_first_run(|h| h.plugin(plugin(Shelf::with(big_sources()))));
+    host.ui.start().unwrap();
+    host.core().check_partial_views(false);
+    host.resize(1600.0, 900.0);
+    host.until(launcher_core::Area::Media, |core| core.view().media.video_loaded);
+    host.dispatch(Command::Navigate(Route::MediaCatalog));
+    let runs = 20;
+    // The theme's requests carried out first, as the app does: the grid says its window.
+    let each = |host: &mut Composed| {
+        host.render().unwrap();
+        rest(host);
+        let started = Instant::now();
+        for _ in 0..runs {
+            host.ui.render().unwrap();
+        }
+        started.elapsed() / runs
+    };
+    let first = each(&mut host);
+    while host.core().view().media.video_shown < 2_000 {
+        host.dispatch(Command::Media(MediaCmd::More));
+    }
+    let far = each(&mut host);
+    host.dispatch(Command::Navigate(Route::Home));
+    let home = each(&mut host);
+    eprintln!(
+        "a render of the Media Catalog: {:.2} ms with its first page, {:.2} ms with 2,000 cards; on Home after: {:.2} ms",
+        ms(first),
+        ms(far),
+        ms(home)
     );
 }

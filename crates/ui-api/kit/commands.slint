@@ -29,6 +29,9 @@ export global Commands {
     }
     // The Media Catalog shows more cards.
     public function video-more() { Host.command("Media", "\"More\""); }
+    public function video-window(first: int, count: int) {
+        Host.command("Media", "{\"Window\":{\"first\":" + first + ",\"count\":" + count + "}}");
+    }
     // Downloads a video of the Media Catalog into the player's videos folder.
     public function video-download(plugin: string, video: string) {
         Host.command("Media", "{\"Download\":{\"plugin\":" + Json.text(plugin) + ",\"video\":" + Json.text(video) + "}}");

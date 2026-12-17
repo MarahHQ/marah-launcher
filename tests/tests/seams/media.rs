@@ -271,6 +271,40 @@ async fn the_media_catalog_s_search_finds_every_video_past_the_cards_shown_with_
     assert!(t.core.view().media.video_matches.is_empty());
 }
 
+/// The Media Catalog's search goes through every video once for each change of what it
+/// shows: its search, chip, quality or sort, or the videos listed. A render, on any screen,
+/// reads what it found. A player's channels list thousands of videos.
+#[tokio::test]
+async fn the_media_catalog_s_search_runs_once_a_change_and_never_for_a_render() {
+    let shelf = Shelf::with(two_sources());
+    let t = boot(&shelf).await;
+    let searches = || t.core.timings().media_searches;
+    t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
+    t.core.dispatch(find(MediaPage::Catalog, "clip")).await.unwrap();
+    let after_search = searches();
+    t.core.dispatch(Command::Navigate(Route::Home)).await.unwrap();
+    for _ in 0..10 {
+        t.core.view();
+    }
+    assert_eq!(searches(), after_search, "the renders on Home searched again");
+
+    t.core.dispatch(Command::Navigate(Route::MediaCatalog)).await.unwrap();
+    for _ in 0..10 {
+        t.core.view();
+    }
+    assert_eq!(searches(), after_search, "the renders of the Media Catalog searched again");
+    assert_eq!(cards(&t), ["cats/2", "dogs/7", "cats/1"], "what it found");
+
+    t.core.dispatch(find(MediaPage::Catalog, "dogs")).await.unwrap();
+    assert_eq!(cards(&t), ["dogs/7"], "a new search finds again");
+    t.core.dispatch(Command::Media(MediaCmd::Filter(Some("cats".into())))).await.unwrap();
+    assert!(cards(&t).is_empty(), "a chip finds again");
+    t.core.dispatch(Command::Media(MediaCmd::Filter(None))).await.unwrap();
+    shelf.set(vec![source("dogs", &[(7, 4), (8, 6)])]);
+    t.until(Area::Media, |core| core.view().media.video_cards.len() == 2).await;
+    assert_eq!(cards(&t), ["dogs/8", "dogs/7"], "new videos listed: it finds again");
+}
+
 #[tokio::test]
 async fn the_media_catalog_sorts_by_title_newest_length_or_size_but_not_by_watched() {
     let mut cats = source("cats", &[(1, 3), (2, 5), (3, 4)]);
@@ -394,6 +428,75 @@ async fn more_shows_another_page_of_cards() {
     t.core.dispatch(Command::Media(MediaCmd::More)).await.unwrap();
     let videos = t.core.view().media;
     assert_eq!((videos.video_cards.len(), videos.video_more), (VIDEO_PAGE + 2, false));
+}
+
+/// The grid says which cards are near the screen (its window), and the view holds only
+/// those: a player who scrolled far down has thousands of cards loaded, and each render would
+/// build them all. With no window said, it holds every card loaded.
+#[tokio::test]
+async fn the_view_holds_only_the_cards_of_the_grid_s_window() {
+    let posts: Vec<(u32, u32)> = (1..=3 * VIDEO_PAGE as u32).map(|post| (post, 1 + post % 28)).collect();
+    let t = boot(&Shelf::with(vec![source("cats", &posts)])).await;
+    t.core.dispatch(Command::Media(MediaCmd::More)).await.unwrap();
+    t.core.dispatch(Command::Media(MediaCmd::More)).await.unwrap();
+    let all = cards(&t);
+    let videos = t.core.view().media;
+    assert_eq!((all.len(), videos.video_first, videos.video_shown), (3 * VIDEO_PAGE, 0, 3 * VIDEO_PAGE as i32));
+
+    t.core.dispatch(Command::Media(MediaCmd::Window { first: VIDEO_PAGE, count: 30 })).await.unwrap();
+    let videos = t.core.view().media;
+    assert_eq!((videos.video_first, videos.video_shown), (VIDEO_PAGE as i32, 3 * VIDEO_PAGE as i32));
+    assert_eq!(cards(&t), all[VIDEO_PAGE..VIDEO_PAGE + 30], "the window's cards, in their places");
+
+    let last = 3 * VIDEO_PAGE - 4;
+    t.core.dispatch(Command::Media(MediaCmd::Window { first: last, count: 30 })).await.unwrap();
+    assert_eq!(cards(&t), all[last..], "a window past the cards loaded holds those there are");
+
+    // A new chip or search shows the first cards again: the window far down is gone with them.
+    t.core.dispatch(Command::Media(MediaCmd::Filter(Some("cats".into())))).await.unwrap();
+    assert_eq!(cards(&t), all[..VIDEO_PAGE], "a chip: the first cards");
+    t.core.dispatch(Command::Media(MediaCmd::Window { first: last, count: 30 })).await.unwrap();
+    t.core.dispatch(find(MediaPage::Catalog, "cats")).await.unwrap();
+    assert_eq!(cards(&t).len(), VIDEO_PAGE, "a search: the first cards");
+}
+
+/// In every theme, the Media Catalog's grid says its window as it scrolls, and each card it
+/// builds shows its own video: the view holds only the window's cards.
+#[test]
+fn the_media_catalog_s_grid_says_its_window_and_shows_each_card_in_its_place_in_every_theme() {
+    use slint::platform::Key;
+    for theme in [theme_classic::ID, theme_default::ID] {
+        let posts: Vec<(u32, u32)> = (1..=3 * VIDEO_PAGE as u32).map(|post| (post, 1 + post % 28)).collect();
+        let mut host = composed_first_run(|h| h.plugin(plugin(Shelf::with(vec![source("cats", &posts)]))));
+        host.ui.start_with(Some(id(theme))).unwrap();
+        host.resize(1600.0, 900.0);
+        host.until(Area::Media, |core| core.view().media.video_loaded);
+        host.dispatch(Command::Navigate(Route::MediaCatalog));
+        host.dispatch(Command::Media(MediaCmd::More));
+        host.dispatch(Command::Media(MediaCmd::More));
+        host.settle();
+        rest(&mut host);
+        let shows = |host: &crate::common::Composed| {
+            let media = host.core().view().media;
+            let window: Vec<String> = media.video_cards.iter().map(|c| c.title.clone()).collect();
+            let tiles = host.values("video-card");
+            assert!(!tiles.is_empty(), "{theme}: cards show");
+            assert!(tiles.iter().all(|t| window.contains(t)), "{theme}: {tiles:?} not all in {window:?}");
+            media
+        };
+        let top = shows(&host);
+        assert_eq!(top.video_shown, 3 * VIDEO_PAGE as i32, "{theme}");
+        assert_eq!(top.video_first, 0, "{theme}");
+        assert!(top.video_cards.len() < 3 * VIDEO_PAGE, "{theme}: the grid said its window");
+
+        for _ in 0..15 {
+            host.navigate(Key::DownArrow);
+        }
+        host.settle();
+        rest(&mut host);
+        let down = shows(&host);
+        assert!(down.video_first > 0, "{theme}: the window moved down with the grid");
+    }
 }
 
 #[tokio::test]

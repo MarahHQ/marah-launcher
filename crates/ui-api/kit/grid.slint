@@ -49,13 +49,23 @@ export component GridScroll inherits Flickable {
     out property <int> first-row: Math.max(0, Math.floor(-root.viewport-y / root.pitch));
     out property <int> screen-rows: Math.ceil(root.height / root.pitch) + 1;
     out property <bool> near-end: root.viewport-height + root.viewport-y - root.height < 2 * root.height;
+    // The cards near the screen changed: the first and how many, by the rows `GridCell.near`
+    // builds. A page whose view holds only those cards says them to the core.
+    callback near-cards(int, int);
+    property <int> near-first: Math.max(0, root.first-row - root.screen-rows) * root.columns;
+    property <int> near-count: (root.first-row + 2 * root.screen-rows) * root.columns - root.near-first;
+    changed near-first => { root.near-cards(self.near-first, self.near-count); }
+    changed near-count => { root.near-cards(self.near-first, self.near-count); }
     viewport-width: self.width;
     viewport-height: root.rows * root.pitch + root.trail;
     // A key move glides; the wheel and a drag set the place at once, without this. The place a
     // new grid starts at doesn't glide.
     animate viewport-y { duration: root.placed ? Look.timed(Tokens.motion-normal) : 0ms; easing: ease-out-quart; }
     property <bool> placed;
-    init => { root.place(); }
+    init => {
+        root.place();
+        root.near-cards(root.near-first, root.near-count);
+    }
     changed moves => { root.place(); }
     // To `saved`, with no glide.
     function place() {

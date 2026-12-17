@@ -657,7 +657,8 @@ impl Core {
     /// How long the reads for a render took since the core started, and how long the UI thread
     /// waited for the state lock.
     pub fn timings(&self) -> crate::CoreTimings {
-        self.inner.timings.read()
+        let searches = self.media().snapshot().searches.load(std::sync::atomic::Ordering::Relaxed);
+        crate::CoreTimings { media_searches: searches, ..self.inner.timings.read() }
     }
 
     /// Each change of the state, by its area, from now on. The app renders on
