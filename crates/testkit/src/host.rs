@@ -342,6 +342,8 @@ impl FakeHost {
             host.kernel.config().set(&["app", "welcomed"], serde_json::Value::Bool(true)).expect("config");
         }
         let core = Core::start(host.kernel.clone()).await;
+        // Every partial view, and every answer the Catalog kept, is checked against a new one.
+        core.check_partial_views(true);
         TestCore { core, host }
     }
 }

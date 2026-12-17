@@ -615,3 +615,64 @@ async fn the_grid_kept_off_the_catalog_has_the_community_s_results() {
         .await;
     assert_eq!(t.core.view().screen, launcher_ui_api::ScreenId::Home, "off the Catalog");
 }
+
+/// `count` games for PS5, each with its own release: more than one page of the Catalog.
+fn many(count: u32) -> serde_json::Value {
+    let topic = |id: u32| {
+        serde_json::json!({ "id": id.to_string(), "title": format!("[PS5] Game {id} [EUR]"), "platform": "PS5",
+            "magnet": format!("magnet:?xt=urn:btih:{id:040x}"), "published_at": "2026-10-01",
+            "game_info": { "name": format!("Game {id}"), "title_id": "", "genre": "Action" } })
+    };
+    (1..=count).map(topic).collect()
+}
+
+/// The Catalog searches, filters and sorts its games once a change of what it shows: a new
+/// page, a move, a game's details and a render read the games it found.
+#[tokio::test]
+async fn the_catalog_s_search_runs_once_a_change_and_never_for_a_page_a_move_or_a_game_s_details() {
+    let t = offering("emu-kyty", "PS5", many(130), false).await;
+    let searches = || t.core.timings().catalog_searches;
+    let grid = t.core.view().catalog.games;
+    assert_eq!((grid.total, grid.games.len()), (130, launcher_core::GRID_PAGE));
+    let opened = searches();
+
+    t.core.dispatch(Command::CatalogMore).await.unwrap();
+    assert_eq!(t.core.view().catalog.games.games.len(), 2 * launcher_core::GRID_PAGE, "the next page");
+    for card in t.core.view().catalog.games.games.iter().take(5) {
+        t.core.dispatch(Command::Select(card.key.parse().unwrap())).await.unwrap();
+    }
+    for _ in 0..10 {
+        t.core.view();
+    }
+    assert_eq!(searches(), opened, "a page, a move, a game's details or a render searched again");
+
+    t.core.dispatch(Command::CatalogSearch("game 12".into())).await.unwrap();
+    assert_eq!(searches(), opened + 1, "a new search finds again");
+    let mut titles = titles(&t);
+    titles.sort();
+    assert_eq!(titles[..2], ["Game 12".to_owned(), "Game 120".to_owned()], "{titles:?}");
+}
+
+/// The Catalog's search goes when the player goes to another part of the app: Home, the
+/// Library or Media mode. A game's Game Hub, or Downloads, keeps it for Back.
+#[tokio::test]
+async fn the_catalog_s_search_clears_when_the_player_leaves_it_for_another_part() {
+    use launcher_core::Route;
+    for away in [Route::Home, Route::Library] {
+        let topics = serde_json::json!([named(1, "Astro", "PS5", "", 'a'), named(2, "Bolt", "PS5", "", 'b')]);
+        let t = offering("emu-kyty", "PS5", topics, false).await;
+        t.core.dispatch(Command::CatalogSearch("Bolt".into())).await.unwrap();
+        let bolt = t.core.view().catalog.games.games[0].key.parse().unwrap();
+        t.core.dispatch(Command::OpenGame(bolt)).await.unwrap();
+        t.core.dispatch(Command::Back).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::Downloads)).await.unwrap();
+        t.core.dispatch(Command::Back).await.unwrap();
+        assert_eq!(t.core.view().catalog.games.query, "Bolt", "the Game Hub and Downloads keep the search");
+        assert_eq!(sorted_titles(&t), ["Bolt"]);
+
+        t.core.dispatch(Command::Navigate(away.clone())).await.unwrap();
+        t.core.dispatch(Command::Navigate(Route::Catalog)).await.unwrap();
+        assert_eq!(t.core.view().catalog.games.query, "", "{away:?}: the search went");
+        assert_eq!(sorted_titles(&t), ["Astro", "Bolt"], "{away:?}: every game again");
+    }
+}

@@ -103,10 +103,12 @@ export component MediaView inherits Rectangle {
         gap: root.gap;
         scrolled(y) => { if (root.catalog) { Vids.scroll = y; } else { Lib.scroll = y; } }
         wants-more => { root.more(); }
+        // The Media Catalog's view holds only the cards near the screen.
+        near-cards(first, count) => { if (root.catalog) { Commands.video-window(first, count); } }
         if root.catalog : Rectangle {
             y: flick.lead;
             for video[i] in Vm.video-cards : cell := GridCell {
-                index: i;
+                index: Vm.video-first + i;
                 columns: root.columns;
                 card: root.card;
                 gap: root.gap;
@@ -118,12 +120,12 @@ export component MediaView inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     video: video;
-                    focused: root.keys && Vids.zone == "grid" && Vids.card == i;
+                    focused: root.keys && Vids.zone == "grid" && Vids.card == cell.index;
                     clicked => {
                         Vids.zone = "grid";
-                        Vids.card = i;
+                        Vids.card = cell.index;
                         cell.grow-from();
-                        Vids.activate-card(i);
+                        Vids.activate-card(cell.index);
                     }
                 }
             }

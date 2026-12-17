@@ -1410,10 +1410,17 @@ pub struct MediaVm {
     pub video_filter: String,
     /// The chip of `video_filter`: 0 for All, else its source's place in `video_sources` + 1.
     pub video_chip: i32,
-    /// The cards the Media Catalog shows, newest first.
+    /// The cards of the grid's window, from the card `video_first` on, in the order the
+    /// Media Catalog shows them.
     pub video_cards: Vec<VideoCardVm>,
-    /// How many videos the filter shows in all; `video_cards` holds the first ones.
+    /// How many videos the filter shows in all.
     pub video_total: i32,
+    /// The place of `video_cards`' first card among the cards shown: the view holds only the
+    /// cards of the grid's window (`Videos(Window)`), from this one on.
+    pub video_first: i32,
+    /// How many cards the Media Catalog shows: the first of the `video_total` videos. The grid
+    /// has a place for each; `video_cards` fills those of its window.
+    pub video_shown: i32,
     /// There are more than `video_cards`: `Videos(More)` shows the next ones.
     pub video_more: bool,
     /// The Media Catalog's search text.

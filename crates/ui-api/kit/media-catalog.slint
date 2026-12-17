@@ -20,14 +20,14 @@ export global Vids {
     in-out property <string> zone: "grid";
     // On the chips: 0 All, then each source in `Vm.video-sources`.
     in-out property <int> chip;
-    // On the grid: the card's place in `Vm.video-cards`.
+    // On the grid: the card's place among the cards shown (`card-at` reads it).
     in-out property <int> card;
     // How many cards a row of the grid holds: the page sets it from its width.
     in-out property <int> columns: 4;
     // Where the grid was left (its `viewport-y`): back from a Media Hub, it shows the same place.
     in-out property <length> scroll;
     out property <int> chips: Vm.video-sources.length + 1;
-    out property <int> cards: Vm.video-cards.length;
+    out property <int> cards: Vm.video-shown;
     // The chip of the filter in use: All, or its source.
     out property <int> current-chip: Vm.video-chip;
     // Why the last read of the source shown failed; "" when it worked.
@@ -78,34 +78,46 @@ export global Vids {
         root.card = 0;
     }
 
+    // The card at `index` among the cards shown: the view holds only the grid's window of them,
+    // from `Vm.video-first` on. Out of the window, an empty card.
+    public pure function card-at(index: int) -> VideoCard {
+        Vm.video-cards[index - Vm.video-first]
+    }
+
+    // Whether the view holds the card at `index`: the keys can reach a card a moment before
+    // the grid's new window comes in, and an action on it would name no video.
+    public pure function held(index: int) -> bool {
+        index >= Vm.video-first && index < Vm.video-first + Vm.video-cards.length
+    }
+
     // Whether the card at `index` downloads on Enter: it has a file, and it is neither saved nor
     // downloading.
     public pure function can-download(index: int) -> bool {
-        index >= 0 && index < root.cards && Vm.video-cards[index].downloadable
-            && !Vm.video-cards[index].saved && !Vm.video-cards[index].downloading
+        root.held(index) && root.card-at(index).downloadable
+            && !root.card-at(index).saved && !root.card-at(index).downloading
     }
 
     // The card at `index`: its Media Hub opens, with Download, and Open post.
     public function activate-card(index: int) {
-        if (index < 0 || index >= root.cards) { return; }
+        if (!root.held(index)) { return; }
         Host.play-sound("select");
         // The Hub's cover grows from the card: a click has put its place already, the keys
         // take the place the grid keeps for the card they are on.
         if (Origin.from == "") { Origin.from-grid(); }
-        Commands.open-catalog-video(Vm.video-cards[index].plugin, Vm.video-cards[index].id);
+        Commands.open-catalog-video(root.card-at(index).plugin, root.card-at(index).id);
     }
 
     // Whether the card at `index` can play now, before it is downloaded: it has a file, and the
     // window can play videos.
     public pure function can-stream(index: int) -> bool {
-        index >= 0 && index < root.cards && Vm.video-cards[index].downloadable && Vm.can-play-trailers
+        root.held(index) && root.card-at(index).downloadable && Vm.can-play-trailers
     }
 
     // Play now: the card at `index` plays in the window as it streams (`Media Stream`).
     public function play-now(index: int) {
         if (!root.can-stream(index)) { return; }
         Host.play-sound("select");
-        Commands.video-stream(Vm.video-cards[index].plugin, Vm.video-cards[index].id);
+        Commands.video-stream(root.card-at(index).plugin, root.card-at(index).id);
     }
 
     // The keys on a Media page. Returns whether it used the key: Back is the shell's.
@@ -517,13 +529,14 @@ export component MediaCatalogPage inherits Rectangle {
         height: root.height - self.y;
         opacity: reveal.fade;
         pitch: root.card-height;
-        rows: Math.ceil(Vm.video-cards.length / root.columns);
+        rows: Math.ceil(Vm.video-shown / root.columns);
         selected-row: Vids.zone == "grid" ? Math.floor(Vids.card / root.columns) : -1;
         lead: root.inset;
         trail: 120 * Look.px;
         saved: Vids.scroll;
         live: root.open;
         scrolled(y) => { Vids.scroll = y; }
+        near-cards(first, count) => { Commands.video-window(first, count); }
         keeps-origin: root.open;
         origin-index: Vids.card;
         columns: root.columns;
@@ -533,7 +546,7 @@ export component MediaCatalogPage inherits Rectangle {
         Rectangle {
             y: grid.lead;
             for video[i] in Vm.video-cards : cell := GridCell {
-                index: i;
+                index: Vm.video-first + i;
                 columns: root.columns;
                 card: root.card-width;
                 gap: root.gap;
@@ -546,15 +559,15 @@ export component MediaCatalogPage inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     video: video;
-                    focused: Vids.zone == "grid" && Vids.card == i;
-                    clicked => { Vids.zone = "grid"; Vids.card = i; cell.grow-from(); Vids.activate-card(i); }
+                    focused: Vids.zone == "grid" && Vids.card == cell.index;
+                    clicked => { Vids.zone = "grid"; Vids.card = cell.index; cell.grow-from(); Vids.activate-card(cell.index); }
                 }
             }
         }
     }
 
     // Nothing to show yet, or nothing at all.
-    if Vm.video-cards.length == 0 : GridEmpty {
+    if Vm.video-shown == 0 : GridEmpty {
         x: root.side;
         y: grid.y + 40 * Look.px;
         width: root.width - 2 * root.side;

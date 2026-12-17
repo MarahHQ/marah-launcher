@@ -67,7 +67,12 @@ async fn until(t: &TestCore, hash: &str, what: &str, check: impl Fn(&launcher_ui
 async fn download(t: &TestCore, hash: &str) {
     let release = hash.to_owned();
     t.core
-        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download { offer: offer(hash), release, folder: None }))
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer: offer(hash),
+            release,
+            folder: None,
+            start: false,
+        }))
         .await
         .unwrap();
 }

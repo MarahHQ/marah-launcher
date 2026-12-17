@@ -13,13 +13,14 @@ and the emulator's name. Each release shows its version, size and availability. 
 the fact cards to reach the releases.
 
 1. Pick a release. "Set up a download" opens. It shows the release and the download folder.
-2. Choose **Look up metadata**. The download goes into Downloads, and the launcher reads only
-   the torrent's files and size.
-3. In Downloads, press **Download** on the download's card. "Choose what to download" opens.
+2. Choose **Look up metadata**. The download goes into Downloads. The launcher reads the
+   torrent's files, then downloads all of them. You install the game later with **Install**.
 
 ## Choose what to download
 
-"Choose what to download" lists each file of the torrent:
+A download that waits on its card in Downloads shows **Download**. For example, a download added
+by an older version of the launcher waits there. Press **Download** and "Choose what to
+download" opens. It lists each file of the torrent:
 
 - Each file has a checkbox, its kind (**Game**, **Update**, **DLC** or **Extra**) and its size.
   The game itself is always on: its box is locked. You can leave out updates, DLC and extras,
@@ -58,7 +59,8 @@ A download's buttons change with its state. They include **Download**, **Resume*
 files**, **Cancel install** and **Open folder**. A Steam game shows **Open in Steam**.
 
 - A download goes on while the launcher is open, also when it is minimized. It stops when you
-  close the launcher. At the next start, unfinished downloads come back paused.
+  close the launcher. At the next start, unfinished downloads start again. A download you
+  paused stays paused.
 - **Cancel** stops a download. The downloaded files stay.
 - **Remove** asks first. **Remove from Downloads** keeps the files. **Delete files too** also
   deletes the download's own folder, with the files the launcher unpacked. An installed game is

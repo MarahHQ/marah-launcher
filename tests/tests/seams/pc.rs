@@ -416,7 +416,12 @@ async fn a_game_a_catalog_download_installed_has_the_offer_s_art_and_the_repack_
     t.until(Area::Catalogs, |core| !core.view().catalog.games.games.is_empty()).await;
     let offer: GameKey = t.core.view().catalog.games.games[0].key.parse().unwrap();
     t.core
-        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download { offer, release: HASH.into(), folder: None }))
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer,
+            release: HASH.into(),
+            folder: None,
+            start: false,
+        }))
         .await
         .unwrap();
     let row = |t: &TestCore| t.core.view().downloads.torrents.into_iter().next();

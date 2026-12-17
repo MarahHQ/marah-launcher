@@ -2,16 +2,18 @@
 //! [`Torrents`] port.
 //!
 //! A download starts only from the player's explicit choice. It first reads the torrent's
-//! files (Resolving), then waits for the player to look at them (Ready), then checks the pieces
-//! already on disk and downloads the rest. A finished download seeds while "Keep sharing
+//! files (Resolving). When the player agreed on the Game Hub, it then starts with every file
+//! checked. Else it waits on the download sheet until the player starts it (Ready). Once it
+//! starts, it checks the pieces already on disk and downloads the rest. A finished download seeds while "Keep sharing
 //! finished downloads" is on (app.seed_downloads, on by default), at most
 //! [`crate::SEED_UPLOAD_LIMIT`]; after a restart it checks its files first and seeds only when
 //! they are whole. Stop seeding lasts until the next start; only the setting turns seeding off
 //! for good. The rules for what the engine's numbers mean live in [`phase`], once.
 //!
-//! Each download is saved under `app.torrents.<info hash>` ([`records`]): a restart brings
-//! unfinished ones back paused. Files go to `<folder>/torrent-<info hash>`, a folder the core
-//! picks before it adds the download.
+//! Each download is saved under `app.torrents.<info hash>` ([`records`]): a restart starts
+//! again the ones that were reading their files or downloading, and the ones the VPN paused;
+//! the ones the player paused stay paused. Files go to `<folder>/torrent-<info hash>`, a
+//! folder the core picks before it adds the download.
 //!
 //! # The subsystem pattern
 //!
@@ -112,6 +114,9 @@ pub(crate) struct TorrentJob {
     /// "Download and install": once it finishes, it installs into this game folder.
     #[serde(default)]
     pub install_after: Option<InstallAfter>,
+    /// It starts, every file checked, once its files are read ([`TorrentCmd::Download`]).
+    #[serde(default)]
+    pub start_when_read: bool,
     pub error: String,
     #[serde(skip)]
     pub download_rate: u64,
@@ -124,9 +129,9 @@ pub(crate) struct TorrentJob {
     /// Checking a finished download's files before it seeds again.
     #[serde(skip)]
     pub verifying: bool,
-    /// Paused by "Download only through a VPN": it starts again once the VPN is connected.
-    /// A restart forgets it.
-    #[serde(skip)]
+    /// Paused by "Download only through a VPN": it starts again once the VPN is connected,
+    /// after a restart too.
+    #[serde(default)]
     pub waiting_vpn: bool,
     /// How the torrent was started this run.
     #[serde(skip)]
@@ -216,7 +221,7 @@ pub enum TorrentAction {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TorrentCmd {
     /// Downloads a release of a game the catalogs offer: the player agreed. It reads the
-    /// torrent's files first and waits for the player to start it.
+    /// torrent's files first, then starts (`start`) or waits for the player to start it.
     Download {
         offer: GameKey,
         /// The release's id, its torrent's info hash.
@@ -226,6 +231,10 @@ pub enum TorrentCmd {
         /// first packages folder.
         #[serde(default, deserialize_with = "crate::typed_text::folder")]
         folder: Option<PathBuf>,
+        /// Starts it, every file checked, once its files are read: the Game Hub's agreement is
+        /// enough. Else it waits on the download sheet (Ready).
+        #[serde(default)]
+        start: bool,
     },
     /// The player's action on a download, by its id.
     Act { id: String, action: TorrentAction },
@@ -269,6 +278,8 @@ pub(crate) struct NewDownload {
     pub folder: PathBuf,
     /// The catalog's size, until the torrent's files say.
     pub total: u64,
+    /// It starts once its files are read: see [`TorrentCmd::Download`].
+    pub start: bool,
 }
 
 /// The subsystem's state, read whole. The downloads are shared, not copied.
@@ -464,7 +475,8 @@ impl TorrentsSubsystem {
     }
 
     /// Adds a download the player asked for, and reads its torrent's files. Nothing downloads
-    /// until the player starts it.
+    /// until they are read, and then only when the player agreed to start it
+    /// ([`NewDownload::start`]) or starts it.
     pub async fn add(&self, new: NewDownload) -> CoreResult<()> {
         if self.has(&new.id) {
             return Ok(());
@@ -491,6 +503,7 @@ impl TorrentsSubsystem {
             skip: Vec::new(),
             parts_kept: false,
             install_after: None,
+            start_when_read: new.start,
             error: String::new(),
             download_rate: 0,
             upload_rate: 0,
@@ -513,19 +526,26 @@ impl TorrentsSubsystem {
         Ok(())
     }
 
-    /// The downloads the last run left: unfinished ones come back paused, and finished ones
-    /// seed again after a check of their files, while seeding is on.
+    /// The downloads the last run left. The ones that were running start again: one reading its
+    /// files reads them again, and one downloading, or paused for the VPN, downloads (through
+    /// the VPN gate). The ones the player paused stay paused. Finished ones seed again after a
+    /// check of their files, while seeding is on.
     pub fn restore(&self) {
         let mut jobs = self.inner.records.load();
+        let mut read_again = Vec::new();
+        let mut download = Vec::new();
         for job in &mut jobs {
             job.hand_off.unpack.restored(&job.folder);
-            if job.state.active() {
-                job.state =
-                    if job.state == TorrentState::Resolving { TorrentState::Failed } else { TorrentState::Paused };
-                if job.state == TorrentState::Failed {
-                    job.error = "The app stopped before the torrent's files were read: try again.".into();
-                }
+            // A download the VPN paused before its files were read reads them first, as when
+            // the VPN comes back.
+            if job.state == TorrentState::Resolving || (job.waiting_vpn && job.file_count == 0) {
+                read_again.push(job.id.clone());
+            } else if job.state.active() || (job.waiting_vpn && job.state == TorrentState::Paused) {
+                // Paused until it starts, which says whether it may.
+                job.state = TorrentState::Paused;
+                download.push(job.id.clone());
             }
+            job.waiting_vpn = false;
         }
         let seed = self.sharing();
         {
@@ -541,6 +561,14 @@ impl TorrentsSubsystem {
                 tokio::spawn(async move { this.start(&job.id, TorrentStart::SeedOnly).await });
             }
         }
+        for id in read_again {
+            let this = self.clone();
+            tokio::spawn(async move { this.read_again(&id).await });
+        }
+        for id in download {
+            let this = self.clone();
+            tokio::spawn(async move { this.start(&id, TorrentStart::Download { seed }).await });
+        }
     }
 
     /// Stops every torrent, so each writes down the pieces it has. The downloads stay as they
@@ -551,7 +579,8 @@ impl TorrentsSubsystem {
         }
     }
 
-    /// Reads the torrent's files again, for a download the VPN stopped before it had them.
+    /// Reads the torrent's files again, for a download the VPN or a restart stopped before it
+    /// had them.
     async fn read_again(&self, id: &str) {
         let Some(magnet) = self.job(id).map(|j| j.magnet) else { return };
         self.update(id, |job| {
@@ -566,23 +595,35 @@ impl TorrentsSubsystem {
         tokio::spawn(async move { this.resolve(id, magnet).await });
     }
 
+    /// Reads the torrent's files: the download is Ready, and starts at once when the player
+    /// agreed to it ([`TorrentJob::start_when_read`]).
     async fn resolve(&self, id: String, magnet: String) {
         match self.port().resolve(&magnet).await {
-            Ok(info) => self.update(&id, |job| {
-                if job.state != TorrentState::Resolving {
-                    return;
+            Ok(info) => {
+                let start = self.update(&id, |job| {
+                    if job.state != TorrentState::Resolving {
+                        return false;
+                    }
+                    job.total = info.files.iter().map(|f| f.size).sum();
+                    job.file_count = info.files.len();
+                    job.files = info.files.into_iter().take(SHOWN_FILES).collect();
+                    job.state = TorrentState::Ready;
+                    job.start_when_read
+                });
+                if start == Some(true)
+                    && let Err(e) = self.begin(&id, None).await
+                {
+                    tracing::warn!(%e, "a download didn't start once its files were read");
                 }
-                job.total = info.files.iter().map(|f| f.size).sum();
-                job.file_count = info.files.len();
-                job.files = info.files.into_iter().take(SHOWN_FILES).collect();
-                job.state = TorrentState::Ready;
-            }),
-            Err(e) => self.update(&id, |job| {
-                if job.state == TorrentState::Resolving {
-                    job.state = TorrentState::Failed;
-                    job.error = format!("The torrent's files couldn't be read: {e}");
-                }
-            }),
+            }
+            Err(e) => {
+                self.update(&id, |job| {
+                    if job.state == TorrentState::Resolving {
+                        job.state = TorrentState::Failed;
+                        job.error = format!("The torrent's files couldn't be read: {e}");
+                    }
+                });
+            }
         };
     }
 

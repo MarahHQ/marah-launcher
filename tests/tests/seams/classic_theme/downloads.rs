@@ -18,7 +18,7 @@ fn the_download_sheet_has_no_options_hint_and_options_does_not_open_the_menu() {
 }
 
 #[test]
-fn a_release_downloads_only_after_the_player_agrees_and_starts_it_in_downloads() {
+fn a_release_downloads_only_after_the_player_agrees_and_then_starts_at_once() {
     let hash = ASTRO_HASH;
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
@@ -33,26 +33,12 @@ fn a_release_downloads_only_after_the_player_agrees_and_starts_it_in_downloads()
     assert_eq!(host.count("download-agree"), 0);
     assert!(host.core().view().downloads.torrents.is_empty());
 
-    host.press("release-download", hash);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    host.until(Area::Torrents, |core| core.view().downloads.torrents.first().is_some_and(|t| t.state == "ready"));
-    host.settle();
-    // The sheet saw the download there, and asked for Downloads.
-    host.pump();
-    host.settle();
+    // Agreed, it downloads every file once they are read: no second press in Downloads.
+    agree_to_astro(&mut host);
     assert_eq!(host.count("download-agree"), 0, "the sheet closed once the download was there");
     assert_eq!(host.core().view().screen, launcher_ui_api::ScreenId::Downloads);
-    assert_eq!(host.values("torrent"), ["Astro ready"]);
-    assert!(host.test.torrents.started().is_empty(), "nothing downloads before Download in Downloads");
-
-    // Download opens the download sheet first; its Download downloads.
-    host.press("torrent-action:start", hash);
-    assert_eq!(host.values("start-title"), ["Choose what to download"]);
-    assert!(host.test.torrents.started().is_empty(), "the sheet asks first");
-    host.press_first("start-download");
-    assert_eq!(host.test.torrents.started().len(), 1);
-    assert_eq!(host.count("start-title"), 0, "the sheet closed once the download started");
+    assert_eq!(host.test.torrents.started().len(), 1, "it started by itself");
+    assert_eq!(host.count("start-title"), 0, "no download sheet to go through");
 }
 
 #[test]
@@ -75,7 +61,7 @@ fn the_download_sheet_shows_the_folder_and_the_player_types_another() {
 
     // The keys are back on Download.
     host.navigate(Key::Return);
-    until_torrent(&mut host, "ready");
+    host.until(Area::Torrents, |core| core.view().downloads.torrents.first().is_some_and(|t| t.state != "resolving"));
     let shown = host.core().view().downloads.torrents[0].folder.clone();
     assert_eq!(shown, format!("~/Other/Astro/torrent-{ASTRO_HASH}"));
 }
@@ -84,10 +70,7 @@ fn the_download_sheet_shows_the_folder_and_the_player_types_another() {
 fn the_keys_reach_each_download_s_buttons() {
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
+    astro_ready_in_downloads(&mut host);
     use slint::platform::Key;
 
     // The download comes first; Up stays on it. Its first button is Download: Enter opens the
@@ -125,12 +108,7 @@ fn the_keys_reach_each_download_s_buttons() {
 fn a_click_on_a_download_s_button_moves_the_highlight_to_it() {
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
-    host.press("torrent-action:start", ASTRO_HASH);
-    host.press_first("start-download");
+    agree_to_astro(&mut host);
     host.test.torrents.progress(ASTRO_HASH, 4);
     until_torrent(&mut host, "downloading");
     assert!(host.lit("torrent-action:pause") && !host.lit("torrent-open-folder"), "the first button");
@@ -146,12 +124,7 @@ fn a_click_on_a_download_s_button_moves_the_highlight_to_it() {
 fn downloads_opens_on_the_first_button_of_the_first_download() {
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
-    host.press("torrent-action:start", ASTRO_HASH);
-    host.press_first("start-download");
+    agree_to_astro(&mut host);
     host.test.torrents.progress(ASTRO_HASH, 4);
     until_torrent(&mut host, "downloading");
     host.press("torrent-open-folder", ASTRO_HASH);
@@ -169,10 +142,7 @@ fn downloads_opens_on_the_first_button_of_the_first_download() {
 fn one_mouse_click_presses_a_button() {
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
+    astro_ready_in_downloads(&mut host);
 
     // The boot screen is over everything until the library and Home's art are in.
     host.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh));
@@ -191,10 +161,7 @@ fn left_and_right_in_downloads_play_the_move_sound() {
     use slint::platform::Key;
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
+    astro_ready_in_downloads(&mut host);
     let moves = |host: &Composed| {
         let requests = host.requests.borrow();
         requests.iter().filter(|r| matches!(r, launcher_ui_host::UiRequest::PlaySound(s) if s == "move")).count()
@@ -215,10 +182,7 @@ fn left_and_right_in_downloads_play_the_move_sound() {
 fn a_download_s_card_opens_its_folder_once_it_starts() {
     let home = tempfile::tempdir().unwrap();
     let mut host = astro_on_its_game_hub(home.path());
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
+    astro_ready_in_downloads(&mut host);
     assert_eq!(host.count("torrent-open-folder"), 0, "no folder before it starts");
 
     host.press("torrent-action:start", ASTRO_HASH);
@@ -249,12 +213,7 @@ fn a_download_s_card_shows_its_archives_unpacking_and_offers_to_remove_them() {
     host.test.torrents.has(ASTRO_HASH, "Astro", &[("Astro/game.rar", b"archive")]);
     host.test.archives.holds("game.rar", &[("game.pkg", b"package")]);
     let held = host.test.archives.hold();
-    host.press("release-download", ASTRO_HASH);
-    host.first("download-agree").invoke_accessible_default_action();
-    host.pump();
-    until_torrent(&mut host, "ready");
-    host.press("torrent-action:start", ASTRO_HASH);
-    host.press_first("start-download");
+    agree_to_astro(&mut host);
     host.test.torrents.progress(ASTRO_HASH, 4);
     until_torrent(&mut host, "downloading");
     host.test.torrents.complete(ASTRO_HASH);
@@ -296,9 +255,20 @@ fn with_no_vpn_the_download_sheet_and_the_card_say_the_download_waits() {
     host.pump();
     host.settle();
     assert_eq!(host.values("torrent-state"), ["Paused · waiting for your VPN"]);
+    // Once the VPN is up, it reads its files and starts: the player agreed already.
     host.test.network.up("wg0");
-    until_torrent(&mut host, "ready");
-    assert_eq!(host.values("torrent-state"), ["Ready: choose the files, then download"]);
+    host.until(Area::Torrents, |core| {
+        core.view()
+            .downloads
+            .torrents
+            .first()
+            .is_some_and(|t| !matches!(t.state.as_str(), "paused" | "resolving" | "ready"))
+    });
+    let started = &host.core().view().downloads.torrents[0];
+    assert_eq!(
+        (started.state.as_str(), started.actions.clone()),
+        ("checking", vec!["pause".to_owned(), "cancel".to_owned()])
+    );
 }
 
 #[test]
@@ -380,6 +350,7 @@ fn downloads_sums_up_its_transfers_and_says_how_they_behave() {
         offer,
         release: ASTRO_HASH.into(),
         folder: None,
+        start: false,
     }));
     until_torrent(&mut host, "ready");
     assert_eq!(
@@ -469,6 +440,7 @@ fn penguins_on_the_sheet(
         offer: offer.parse().unwrap(),
         release: ASTRO_HASH.into(),
         folder: None,
+        start: false,
     }));
     until_torrent(&mut host, "ready");
     host.dispatch(Command::Navigate(launcher_core::Route::Downloads));

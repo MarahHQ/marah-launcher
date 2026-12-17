@@ -82,7 +82,7 @@ export component Shell inherits Window {
             ? (Vm.media-hub.background.width > 0 ? Vm.media-hub.background : Vm.media-hub.cover)
         : Screens.base == "media-library" && Lib.card < Lib.cards
             ? (Vm.library-cards[Lib.card].background.width > 0 ? Vm.library-cards[Lib.card].background : Vm.library-cards[Lib.card].cover)
-        : Screens.base == "media-catalog" && Vids.card < Vids.cards ? Vm.video-cards[Vids.card].thumbnail
+        : Screens.base == "media-catalog" && Vids.card < Vids.cards ? Vids.card-at(Vids.card).thumbnail
         : Assets.media-background;
     property <image> art: Screens.base == "media-library" || Screens.base == "media-catalog" || Screens.base == "media-hub"
             ? (root.video-art.width > 0 ? root.video-art : Assets.media-background)

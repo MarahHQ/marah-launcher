@@ -67,6 +67,12 @@ impl Stack {
         self.visits.iter().rev().map(|v| &v.route).filter(|r| !r.is_sheet()).nth(1).unwrap_or(&self.visits[0].route)
     }
 
+    /// The part of the app the player is in ([`Route::is_part`]): the nearest one down from
+    /// the top. Home when no other is on the stack.
+    pub fn part(&self) -> &Route {
+        self.visits.iter().rev().map(|v| &v.route).find(|r| r.is_part()).unwrap_or(&self.visits[0].route)
+    }
+
     /// Every visit's screen, Home first.
     pub fn routes(&self) -> impl Iterator<Item = &Route> {
         self.visits.iter().map(|v| &v.route)

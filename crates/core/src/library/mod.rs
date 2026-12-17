@@ -206,6 +206,10 @@ pub(crate) struct LibrarySnapshot {
     pub hidden: HashSet<GameKey>,
     /// The player's own results.
     pub results: HashMap<GameKey, CompatLevel>,
+    /// Counts the changes of the game records that the grids' queries read: the Catalog keeps
+    /// what its query found while it stays ([`crate::grid_query::CatalogGames`]). A game's
+    /// details count only when [`grid_facts`] of them change.
+    pub games_rev: u64,
 }
 
 impl LibrarySnapshot {
@@ -355,15 +359,37 @@ struct State {
     prefetch: Option<tokio::task::AbortHandle>,
     /// The image addresses already fetched ahead this run, so none is fetched twice.
     prefetched: HashSet<String>,
+    /// See [`LibrarySnapshot::games_rev`].
+    games_rev: u64,
+}
+
+/// What the grids' queries read of a game's details: their compatibility level, for the
+/// "In-game" filter, the Compat sort and the best version; and an installed game's version, for
+/// the release its offer's card shows.
+fn grid_facts(record: &GameRecord) -> (Option<CompatLevel>, Option<String>) {
+    let DetailState::Read(detail) = &record.detail else { return (None, None) };
+    let version = record.entry.as_ref().and_then(|_| detail.details.facts.iter().find(|f| f.id == "version"));
+    (detail.compat.as_ref().map(|c| c.level), version.map(|f| f.value.clone()))
 }
 
 impl State {
     fn games(&mut self) -> &mut HashMap<GameKey, GameRecord> {
+        self.games_rev = self.games_rev.wrapping_add(1);
         Arc::make_mut(&mut self.games)
     }
 
     fn game(&mut self, key: &GameKey) -> &mut GameRecord {
         self.games().entry(key.clone()).or_default()
+    }
+
+    /// Changes the details of `key` with `change`: a change of the games the grids read only
+    /// when [`grid_facts`] of them changed.
+    fn change_detail_of(&mut self, key: &GameKey, change: impl FnOnce(&mut GameRecord)) {
+        let (rev, before) = (self.games_rev, self.games.get(key).map(grid_facts).unwrap_or_default());
+        change(self.game(key));
+        if self.games.get(key).map(grid_facts).unwrap_or_default() == before {
+            self.games_rev = rev;
+        }
     }
 
     /// The offer each installed game is, and its cover. `true` when a cover changed, to keep.
@@ -451,6 +477,7 @@ impl LibrarySubsystem {
             task: state.task.clone(),
             hidden,
             results,
+            games_rev: state.games_rev,
         }
     }
 
@@ -538,34 +565,40 @@ impl LibrarySubsystem {
     /// The details of `key` are in. `badges`, when its plugin gave them, replace its badges.
     pub fn set_detail(&self, key: &GameKey, detail: Detail, badges: Option<Vec<SlotItem>>) {
         self.change(Area::Library, |s| {
-            let record = s.game(key);
-            record.detail = DetailState::Read(Box::new(detail));
-            if let Some(badges) = badges {
-                record.badges = badges;
-            }
+            s.change_detail_of(key, |record| {
+                record.detail = DetailState::Read(Box::new(detail));
+                if let Some(badges) = badges {
+                    record.badges = badges;
+                }
+            })
         });
     }
 
     /// The details of `key` failed to load. Details read before stay.
     pub fn detail_failed(&self, key: &GameKey) {
         self.change(Area::Library, |s| {
-            let record = s.game(key);
-            if !matches!(record.detail, DetailState::Read(_)) {
-                record.detail = DetailState::Failed;
-            }
+            s.change_detail_of(key, |record| {
+                if !matches!(record.detail, DetailState::Read(_)) {
+                    record.detail = DetailState::Failed;
+                }
+            })
         });
     }
 
     /// Forgets the details of `key`: the game was uninstalled.
     pub fn forget_detail(&self, key: &GameKey) {
-        self.change(Area::Library, |s| s.game(key).detail = DetailState::Unread);
+        self.change(Area::Library, |s| s.change_detail_of(key, |record| record.detail = DetailState::Unread));
     }
 
     /// Changes the details of `key`, when they are in.
     fn change_detail(&self, key: &GameKey, change: impl FnOnce(&mut Detail)) {
         self.change(Area::Library, |s| {
-            if let Some(GameRecord { detail: DetailState::Read(detail), .. }) = s.games().get_mut(key) {
-                change(detail);
+            if s.games.get(key).is_some_and(|r| matches!(r.detail, DetailState::Read(_))) {
+                s.change_detail_of(key, |record| {
+                    if let DetailState::Read(detail) = &mut record.detail {
+                        change(detail);
+                    }
+                });
             }
         });
     }

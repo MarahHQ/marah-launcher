@@ -89,6 +89,7 @@ async fn a_release_lists_its_files_and_downloads_only_when_the_player_starts_it(
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -118,6 +119,33 @@ async fn a_release_lists_its_files_and_downloads_only_when_the_player_starts_it(
     assert_eq!(done.opens, "Open Downloads");
 }
 
+/// Agreed to on the Game Hub, a download starts once its files are read: every file checked,
+/// with no press on the download sheet.
+#[tokio::test]
+async fn a_release_agreed_to_on_the_game_hub_starts_once_its_files_are_read() {
+    let s = setup().await;
+    let t = &s.t;
+    t.core
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer: offer(),
+            release: HASH.into(),
+            folder: None,
+            start: true,
+        }))
+        .await
+        .unwrap();
+
+    t.torrents.progress(HASH, 4);
+    let downloading = until(t, "downloading").await;
+    assert_eq!(downloading.file_count, 1);
+    assert_eq!(t.torrents.started().len(), 1, "it started by itself");
+    t.torrents.complete(HASH);
+    let complete = until(t, "complete").await;
+    let file = s.home.path().join(format!("Downloads/PS5/torrent-{HASH}/Astro/astro.pkg"));
+    assert_eq!(std::fs::read(file).unwrap(), PACKAGE, "every file");
+    assert_eq!(complete.actions, ["install", "stop-seeding"]);
+}
+
 #[tokio::test]
 async fn a_download_says_what_its_emulator_installs_from_and_that_archives_unpack_first() {
     let s = setup().await;
@@ -127,6 +155,7 @@ async fn a_download_says_what_its_emulator_installs_from_and_that_archives_unpac
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -147,6 +176,7 @@ async fn shutting_down_stops_the_torrents_and_a_download_stays_one_to_resume() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -171,6 +201,7 @@ async fn pause_cancel_and_remove_keep_the_files_and_stop_the_torrent() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -200,6 +231,7 @@ async fn a_finished_download_installs_through_the_emulator_s_game_installer() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -224,6 +256,7 @@ async fn sharing_turned_off_stops_seeding_and_a_restart_brings_downloads_back() 
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -245,8 +278,9 @@ async fn sharing_turned_off_stops_seeding_and_a_restart_brings_downloads_back() 
     assert!(t.torrents.started().last().unwrap().1, "it starts paused, to check its files without downloading");
 }
 
+/// A download the app closed on starts again at the next launch, by itself.
 #[tokio::test]
-async fn a_download_cut_by_a_restart_comes_back_paused() {
+async fn a_download_cut_by_a_restart_starts_again() {
     let s = setup().await;
     let t = &s.t;
     t.core
@@ -254,6 +288,7 @@ async fn a_download_cut_by_a_restart_comes_back_paused() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -261,11 +296,76 @@ async fn a_download_cut_by_a_restart_comes_back_paused() {
     act(t, TorrentAction::Start).await;
     t.torrents.progress(HASH, 4);
     until(t, "downloading").await;
+    t.core.shutdown().await;
+
+    let again = launcher_core::Core::start(t.kernel.clone()).await;
+    until_in(&again, Area::Torrents, |core| {
+        core.view().downloads.torrents.first().is_some_and(|r| r.state != "paused")
+    })
+    .await;
+    assert_eq!(t.torrents.started().len(), 2, "started again: {:?}", t.torrents.started());
+    assert!(t.torrents.running().contains(&HASH.to_owned()));
+    t.torrents.progress(HASH, 8);
+    until_in(&again, Area::Torrents, |core| {
+        core.view().downloads.torrents.first().is_some_and(|r| r.state == "downloading")
+    })
+    .await;
+}
+
+/// A download the player paused stays paused at the next launch.
+#[tokio::test]
+async fn a_download_the_player_paused_stays_paused_after_a_restart() {
+    let s = setup().await;
+    let t = &s.t;
+    t.core
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer: offer(),
+            release: HASH.into(),
+            folder: None,
+            start: false,
+        }))
+        .await
+        .unwrap();
+    until(t, "ready").await;
+    act(t, TorrentAction::Start).await;
+    t.torrents.progress(HASH, 4);
+    until(t, "downloading").await;
+    act(t, TorrentAction::Pause).await;
 
     let again = launcher_core::Core::start(t.kernel.clone()).await;
     let restored = again.view().downloads.torrents.into_iter().next().unwrap();
     assert_eq!(restored.state, "paused", "not started by itself");
     assert_eq!(restored.actions, ["start", "cancel"]);
+    assert_eq!(t.torrents.started().len(), 1, "started once, by the player");
+}
+
+/// A download the app closed on while it read its torrent's files reads them again at the next
+/// launch, and starts when the player had agreed to it.
+#[tokio::test]
+async fn a_download_cut_while_its_files_were_read_reads_them_again_after_a_restart() {
+    let s = setup().await;
+    let t = &s.t;
+    let held = t.torrents.hold();
+    t.core
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer: offer(),
+            release: HASH.into(),
+            folder: None,
+            start: true,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(row(t).state, "resolving");
+
+    let again = launcher_core::Core::start(t.kernel.clone()).await;
+    drop(held);
+    until_in(&again, Area::Torrents, |core| {
+        core.view().downloads.torrents.first().is_some_and(|r| r.state != "resolving")
+    })
+    .await;
+    let read = again.view().downloads.torrents.into_iter().next().unwrap();
+    assert!(read.error.is_empty(), "{read:?}");
+    assert!(t.torrents.running().contains(&HASH.to_owned()), "started: {:?} {read:?}", t.torrents.started());
 }
 
 #[tokio::test]
@@ -278,6 +378,7 @@ async fn a_torrent_no_peer_has_fails_with_why() {
             offer: offer(),
             release: other.clone(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -295,6 +396,7 @@ async fn a_finished_download_whose_files_moved_does_not_seed_after_a_restart() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -323,6 +425,7 @@ async fn a_download_that_does_not_fit_in_the_free_space_does_not_start() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -343,6 +446,7 @@ async fn a_download_that_fits_in_the_free_space_starts() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -361,6 +465,7 @@ async fn a_download_shows_its_time_left_while_bytes_arrive() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -385,6 +490,7 @@ async fn a_download_that_stops_with_an_error_sends_one_notice() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -414,6 +520,7 @@ async fn a_download_s_folder_opens_once_it_is_on_disk() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -439,6 +546,7 @@ async fn a_download_goes_to_the_folder_the_player_picks_inside_a_packages_folder
         offer: offer(),
         release: HASH.into(),
         folder: Some(home.join("Elsewhere")),
+        start: false,
     });
     let refused = t.core.dispatch(outside).await.unwrap_err().to_string();
     assert!(refused.contains("Pick a folder inside a packages folder"), "{refused}");
@@ -449,6 +557,7 @@ async fn a_download_goes_to_the_folder_the_player_picks_inside_a_packages_folder
         offer: offer(),
         release: HASH.into(),
         folder: Some("~/Other/PS5".into()),
+        start: false,
     });
     t.core.dispatch(picked).await.unwrap();
     let ready = until(t, "ready").await;
@@ -507,7 +616,12 @@ async fn downloaded(
     let offer: GameKey = offer.key.parse().unwrap();
 
     t.core
-        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download { offer, release: HASH.into(), folder: None }))
+        .dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+            offer,
+            release: HASH.into(),
+            folder: None,
+            start: false,
+        }))
         .await
         .unwrap();
     let ready = until(&t, "ready").await;
@@ -742,6 +856,7 @@ async fn a_refused_download_says_why_on_its_game_hub_until_the_next_try() {
         offer: offer(),
         release: HASH.into(),
         folder: Some(home.join("Elsewhere")),
+        start: false,
     });
     assert!(t.core.dispatch(outside).await.is_err());
     let why = t.core.view().detail.expect("the Game Hub").download_error;
@@ -751,6 +866,7 @@ async fn a_refused_download_says_why_on_its_game_hub_until_the_next_try() {
         offer: offer(),
         release: HASH.into(),
         folder: Some("~/Other/PS5".into()),
+        start: false,
     });
     t.core.dispatch(picked).await.unwrap();
     assert_eq!(t.core.view().detail.unwrap().download_error, "", "gone once a download starts");
@@ -771,6 +887,7 @@ async fn a_download_checks_the_free_space_in_the_folder_the_player_picks() {
         offer: offer(),
         release: HASH.into(),
         folder: Some(small.join("PS5")),
+        start: false,
     });
     let refused = t.core.dispatch(there).await.unwrap_err().to_string();
     assert!(refused.starts_with("Not enough free space in the download folder: "), "{refused}");
@@ -787,6 +904,7 @@ async fn downloads_count_what_downloads_and_what_shares() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -811,6 +929,7 @@ async fn an_install_shows_on_its_download_s_card_which_cancels_it() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -855,6 +974,7 @@ async fn a_download_reads_up_to_100_of_its_files_and_counts_them_all() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -873,6 +993,7 @@ async fn a_running_download_is_read_every_poll_on_the_clock_and_not_between() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -912,7 +1033,8 @@ async fn a_drive_a_download_writes_to_isn_t_unmounted_until_it_pauses() {
     });
     let unmount = || Command::Drive(launcher_core::DriveCmd::Unmount("D1".into()));
     t.core.dispatch(Command::Drive(launcher_core::DriveCmd::Refresh)).await.unwrap();
-    let download = launcher_core::TorrentCmd::Download { offer: offer(), release: HASH.into(), folder: None };
+    let download =
+        launcher_core::TorrentCmd::Download { offer: offer(), release: HASH.into(), folder: None, start: false };
     t.core.dispatch(Command::Torrent(download)).await.unwrap();
     until(t, "ready").await;
     act(t, TorrentAction::Start).await;
@@ -942,6 +1064,7 @@ async fn the_tray_s_downloads_is_in_the_bar_while_one_runs_and_until_its_end_is_
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -983,6 +1106,7 @@ async fn a_download_that_gets_no_bytes_for_a_while_starts_again_to_find_the_swar
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();
@@ -1023,6 +1147,7 @@ async fn a_seed_with_no_peers_does_not_start_again() {
             offer: offer(),
             release: HASH.into(),
             folder: None,
+            start: false,
         }))
         .await
         .unwrap();

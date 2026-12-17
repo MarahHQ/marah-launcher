@@ -48,6 +48,9 @@ pub enum MediaCmd {
     Filter(Option<String>),
     /// Shows [`VIDEO_PAGE`] more cards.
     More,
+    /// The Media Catalog's grid has the cards `first` to `first + count` near its screen: the
+    /// view holds only those of the cards shown ([`launcher_ui_api::MediaVm::video_first`]).
+    Window { first: usize, count: usize },
     /// Downloads the video `video` of `plugin` into the player's videos folder.
     Download { plugin: PluginId, video: String },
     /// Plays the video `video` of `plugin` in the window now, before it is downloaded: a
@@ -238,6 +241,9 @@ pub(crate) struct MediaSnapshot {
     pub filter: Option<String>,
     /// How many cards the Media Catalog shows.
     pub shown: usize,
+    /// The cards near the grid's screen, as its theme last said: (first, count). `None`
+    /// before it says: the view holds every card shown.
+    pub window: Option<(usize, usize)>,
     /// Some plugin was read: before, the Media Catalog is loading.
     pub read: bool,
     /// The source links of the videos saved in the videos folders.
@@ -268,6 +274,11 @@ pub(crate) struct MediaSnapshot {
     pub title_art: Arc<BTreeMap<String, String>>,
     /// The `videos` plugins' Media Catalog buttons and badges (`media.action`), by plugin.
     pub buttons: Arc<Vec<(PluginId, Vec<launcher_api::SlotItem>)>>,
+    /// How many times the Media Catalog's search went through the videos: shared by the
+    /// subsystem and each snapshot ([`crate::CoreTimings::media_searches`]).
+    pub searches: Arc<std::sync::atomic::AtomicU64>,
+    /// What the Media Catalog's search found.
+    pub found: Arc<Found>,
 }
 
 impl MediaSnapshot {
@@ -281,11 +292,18 @@ impl MediaSnapshot {
     fn find(&mut self, page: MediaPage) -> &mut Find {
         match page {
             MediaPage::Catalog => {
-                self.shown = VIDEO_PAGE;
+                self.first_cards();
                 &mut self.catalog_find
             }
             MediaPage::Library => &mut self.library_find,
         }
+    }
+
+    /// The Media Catalog shows its first page of cards again. The grid's window goes with the
+    /// cards it was on, until the grid says its new one.
+    fn first_cards(&mut self) {
+        self.shown = VIDEO_PAGE;
+        self.window = None;
     }
 }
 
@@ -380,6 +398,7 @@ impl MediaSubsystem {
             snapshot.sources = Arc::new(sources);
             snapshot.read = true;
         }
+        self.refind();
         self.inner.notifier.changed(Area::Media);
     }
 
@@ -485,7 +504,50 @@ impl MediaSubsystem {
     /// The choices of what the Media Catalog and the Media Library show.
     fn choose(&self, change: impl FnOnce(&mut MediaSnapshot)) {
         change(&mut self.state().snapshot);
+        self.refind();
         self.inner.notifier.changed(Area::Media);
+    }
+
+    /// The Media Catalog forgets its search, and shows its first cards again: the player left
+    /// it for another part of the app.
+    pub(crate) fn clear_catalog_search(&self) {
+        if !self.state().snapshot.catalog_find.query.is_empty() {
+            self.choose(|s| s.find(MediaPage::Catalog).query.clear());
+        }
+    }
+
+    /// Keeps the grid's window. Says so only when it changed: the grid says it each time its
+    /// rows on screen change.
+    fn set_window(&self, first: usize, count: usize) {
+        {
+            let mut state = self.state();
+            if state.snapshot.window == Some((first, count)) {
+                return;
+            }
+            state.snapshot.window = Some((first, count));
+        }
+        self.inner.notifier.changed(Area::Media);
+    }
+
+    /// Searches the Media Catalog again when its sources, chip, search, sort or quality changed
+    /// ([`Found`]). The search runs outside the lock, so a render doesn't wait for it, and is
+    /// kept only when nothing it answers changed since.
+    fn refind(&self) {
+        let (sources, filter, find, searches) = {
+            let state = self.state();
+            let s = &state.snapshot;
+            if s.found.answers(s) {
+                return;
+            }
+            (s.sources.clone(), s.filter.clone(), s.catalog_find.clone(), s.searches.clone())
+        };
+        searches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let found = Found::new(&sources, filter.as_ref(), &find);
+        let mut state = self.state();
+        let s = &mut state.snapshot;
+        if found.answers_to(&s.sources, s.filter.as_ref(), &s.catalog_find) {
+            s.found = Arc::new(found);
+        }
     }
 
     /// The video the window plays.
@@ -604,7 +666,14 @@ pub(crate) async fn handle(core: &Core, command: MediaCmd) -> CoreResult<()> {
     let shelf = videos.snapshot().shelf;
     let change = match command {
         MediaCmd::Filter(filter) => {
-            videos.choose(|s| (s.filter, s.shown) = (filter, VIDEO_PAGE));
+            videos.choose(|s| {
+                s.filter = filter;
+                s.first_cards();
+            });
+            return Ok(());
+        }
+        MediaCmd::Window { first, count } => {
+            videos.set_window(first, count);
             return Ok(());
         }
         MediaCmd::More => {
@@ -899,6 +968,80 @@ fn best_matches(query: &str, titles: impl Iterator<Item = String>) -> Vec<String
     titles.take(crate::BEST_MATCHES).collect()
 }
 
+/// What the Media Catalog's search found, and what it answers: the sources, the source chip
+/// and the search, sort and quality. The subsystem finds it again when one of them changes
+/// ([`MediaSubsystem::refind`]), so a render only reads it: a player's channels list thousands
+/// of videos, and a render runs on every screen.
+#[derive(Debug, Default)]
+pub(crate) struct Found {
+    sources: Arc<Vec<Listed>>,
+    filter: Option<String>,
+    find: Find,
+    /// The videos found, as (source, video) places, in the order the cards show them.
+    pub videos: Vec<(usize, usize)>,
+    /// The quality chips of the videos the search found.
+    pub qualities: Vec<launcher_ui_api::FilterVm>,
+    /// The titles of the best matches, for a theme's row of them.
+    pub matches: Vec<String>,
+}
+
+impl Found {
+    /// Searches every video of `sources` that the chip `filter` shows, newest first, then
+    /// keeps those of the quality chosen, in the order `find` sorts them. A search ranks the
+    /// videos: the best matches first, and the sort orders the ones that match as well.
+    fn new(sources: &Arc<Vec<Listed>>, filter: Option<&String>, find: &Find) -> Self {
+        let video = |(l, v): (usize, usize)| &sources[l].source.videos[v];
+        // Newest first across the sources; a video listed by two sources once.
+        let mut shown: Vec<(usize, usize)> = newest_first(sources)
+            .iter()
+            .copied()
+            .filter(|&(l, _)| filter.is_none_or(|f| f == &sources[l].source.id))
+            .collect();
+        shown.dedup_by(|a, b| sources[a.0].plugin == sources[b.0].plugin && video(*a).id == video(*b).id);
+        // The search, then the quality, over every video the source chip shows: not only the
+        // cards shown so far.
+        let search = Query::new(&find.query);
+        let found = searched(shown, &search, |at, near| {
+            let v = video(at);
+            score_of(&search, &v.title, &[&sources[at.0].source.title, &v.via, &v.caption], near)
+        });
+        let quality = |v: &launcher_api::Video| crate::display::quality_text(v.width, v.height);
+        let qualities = quality_chips(&found, |(at, _), q| quality(video(at)) == q, find.quality.as_deref());
+        let mut shown: Vec<_> = found
+            .into_iter()
+            .filter(|(at, _)| find.quality.as_deref().is_none_or(|q| quality(video(*at)) == q))
+            .collect();
+        match find.sort {
+            MediaSort::Title => shown.sort_by_cached_key(|(at, _)| video(*at).title.to_lowercase()),
+            MediaSort::Length => shown.sort_by_key(|(at, _)| std::cmp::Reverse(video(*at).seconds)),
+            MediaSort::Size => shown.sort_by_key(|(at, _)| std::cmp::Reverse(video(*at).size)),
+            // Newest is the order they are in; the Media Catalog has no watched time.
+            MediaSort::Newest | MediaSort::Watched => {}
+        }
+        if !search.is_empty() {
+            shown.sort_by_key(|(_, rank)| std::cmp::Reverse(*rank));
+        }
+        let matches = best_matches(&find.query, shown.iter().map(|(at, _)| video(*at).title.clone()));
+        Self {
+            sources: sources.clone(),
+            filter: filter.cloned(),
+            find: find.clone(),
+            videos: shown.into_iter().map(|(at, _)| at).collect(),
+            qualities,
+            matches,
+        }
+    }
+
+    /// It answers what the snapshot `s` shows.
+    fn answers(&self, s: &MediaSnapshot) -> bool {
+        self.answers_to(&s.sources, s.filter.as_ref(), &s.catalog_find)
+    }
+
+    fn answers_to(&self, sources: &Arc<Vec<Listed>>, filter: Option<&String>, find: &Find) -> bool {
+        Arc::ptr_eq(&self.sources, sources) && self.filter.as_ref() == filter && &self.find == find
+    }
+}
+
 /// The view model of Media mode's pages. `route`: the screen on top, for the group the Video
 /// Library shows. `recent`: the player's last searches of Media mode. `downloads`: the download
 /// jobs, for how far a stream's download is.
@@ -915,39 +1058,24 @@ pub(crate) fn vm(s: &MediaSnapshot, route: &Route, recent: Vec<String>, download
             loading: l.source.updated.is_none() && l.source.problem.is_none(),
         })
         .collect();
-    // Newest first across the sources; a video listed by two sources once.
-    let mut shown: Vec<(&Listed, &launcher_api::Video)> = newest_first(&s.sources)
-        .iter()
-        .map(|&(l, v)| (&s.sources[l], &s.sources[l].source.videos[v]))
-        .filter(|(l, _)| s.filter.as_ref().is_none_or(|f| f == &l.source.id))
-        .collect();
-    shown.dedup_by(|(la, a), (lb, b)| la.plugin == lb.plugin && a.id == b.id);
-    // The search, then the quality, over every video the source chip shows: not only the
-    // cards shown so far.
+    // What the search found: kept by the subsystem for these sources and choices, and found
+    // here only for a snapshot made some other way.
+    let found = if s.found.answers(s) {
+        s.found.clone()
+    } else {
+        s.searches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Arc::new(Found::new(&s.sources, s.filter.as_ref(), &s.catalog_find))
+    };
     let find = &s.catalog_find;
-    let search = Query::new(&find.query);
-    let found = searched(shown, &search, |(l, v), near| {
-        score_of(&search, &v.title, &[&l.source.title, &v.via, &v.caption], near)
-    });
-    let quality = |v: &launcher_api::Video| crate::display::quality_text(v.width, v.height);
-    let qualities = quality_chips(&found, |((_, v), _), q| quality(v) == q, find.quality.as_deref());
-    let mut shown: Vec<_> =
-        found.into_iter().filter(|((_, v), _)| find.quality.as_deref().is_none_or(|q| quality(v) == q)).collect();
-    match find.sort {
-        MediaSort::Title => shown.sort_by_cached_key(|((_, v), _)| v.title.to_lowercase()),
-        MediaSort::Length => shown.sort_by_key(|((_, v), _)| std::cmp::Reverse(v.seconds)),
-        MediaSort::Size => shown.sort_by_key(|((_, v), _)| std::cmp::Reverse(v.size)),
-        // Newest is the order they are in; the Media Catalog has no watched time.
-        MediaSort::Newest | MediaSort::Watched => {}
-    }
-    // A search ranks the videos: the best matches first, the sort orders the ones that match
-    // as well.
-    if !search.is_empty() {
-        shown.sort_by_key(|(_, rank)| std::cmp::Reverse(*rank));
-    }
-    let total = shown.len();
-    let matches = best_matches(&find.query, shown.iter().map(|((_, v), _)| v.title.clone()));
-    let cards = shown.into_iter().map(|(card, _)| card).take(s.shown).map(|(l, v)| video_card(s, l, v)).collect();
+    let total = found.videos.len();
+    // The cards shown, and of them only those of the grid's window.
+    let shown = total.min(s.shown);
+    let (first, end) =
+        s.window.map_or((0, shown), |(first, count)| (first.min(shown), first.saturating_add(count).min(shown)));
+    let cards = found.videos[first..end]
+        .iter()
+        .map(|&(l, v)| video_card(s, &s.sources[l], &s.sources[l].source.videos[v]))
+        .collect();
     MediaVm {
         media_available: s.available(),
         video_loaded: s.read,
@@ -960,11 +1088,13 @@ pub(crate) fn vm(s: &MediaSnapshot, route: &Route, recent: Vec<String>, download
             .map_or(0, |at| at as i32 + 1),
         video_cards: cards,
         video_total: total as i32,
+        video_first: first as i32,
+        video_shown: shown as i32,
         video_more: total > s.shown,
         video_query: find.query.clone(),
         video_sort: find.sort.as_str().into(),
-        video_qualities: qualities,
-        video_matches: matches,
+        video_qualities: found.qualities.clone(),
+        video_matches: found.matches.clone(),
         media_actions: buttons(s, launcher_ui_api::SlotKind::Action),
         media_status: buttons(s, launcher_ui_api::SlotKind::Badge),
         media_recent: recent,

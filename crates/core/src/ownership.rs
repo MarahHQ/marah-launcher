@@ -98,6 +98,16 @@ impl<'a> Ownership<'a> {
         Self { library, jobs, installs, games, by_id, by_name, by_words, by_loose }
     }
 
+    /// The downloads it reads.
+    pub fn jobs(&self) -> &'a BTreeMap<String, TorrentJob> {
+        self.jobs
+    }
+
+    /// The game installs it reads.
+    pub fn installs(&self) -> &'a InstallsSnapshot {
+        self.installs
+    }
+
     /// The game of the emulator's library that the download `job` installed: the one with the
     /// title its install reported. A PC game has no title id, so this is how its download
     /// finds it.

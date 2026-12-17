@@ -78,6 +78,33 @@ fn until_torrent(host: &mut Composed, state: &str) {
     assert_eq!(host.core().view().downloads.torrents.first().map(|t| t.state.clone()).as_deref(), Some(state));
 }
 
+/// The player agrees on Astro's Game Hub: its download starts once the torrent's files are
+/// read, and the theme opens Downloads.
+fn agree_to_astro(host: &mut Composed) {
+    host.press("release-download", ASTRO_HASH);
+    host.first("download-agree").invoke_accessible_default_action();
+    host.pump();
+    host.until(Area::Torrents, |core| {
+        core.view().downloads.torrents.first().is_some_and(|t| !matches!(t.state.as_str(), "resolving" | "ready"))
+    });
+    host.settle();
+    host.pump();
+    host.settle();
+}
+
+/// Astro's download, on Downloads, waiting for the player to start it (Ready): one asked for
+/// without the Game Hub's agreement to start.
+fn astro_ready_in_downloads(host: &mut Composed) {
+    host.dispatch(Command::Torrent(launcher_core::TorrentCmd::Download {
+        offer: "release-catalog:emu-kyty/PPSA01234".parse().unwrap(),
+        release: ASTRO_HASH.into(),
+        folder: None,
+        start: false,
+    }));
+    host.dispatch(Command::Navigate(launcher_core::Route::Downloads));
+    until_torrent(host, "ready");
+}
+
 /// A catalog with these topics, open on its first offer's Game Hub.
 fn first_offer_with(home: &std::path::Path, topics: serde_json::Value) -> Composed {
     first_offer_on(home, installing_emulator(), |h| h, topics)

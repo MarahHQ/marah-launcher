@@ -22,6 +22,7 @@ fn penguins_downloaded(home: &std::path::Path) -> Composed {
         offer: offer.parse().unwrap(),
         release: ASTRO_HASH.into(),
         folder: None,
+        start: false,
     }));
     until_torrent(&mut host, "ready");
     host.dispatch(Command::Torrent(launcher_core::TorrentCmd::Act {
@@ -277,6 +278,7 @@ fn a_ready_download_lists_up_to_100_files_in_a_scroll_area() {
         offer,
         release: ASTRO_HASH.into(),
         folder: None,
+        start: false,
     }));
     until_torrent(&mut host, "ready");
     host.dispatch(Command::Navigate(launcher_core::Route::Downloads));
@@ -297,6 +299,7 @@ fn while_it_looks_up_or_installs_a_card_shows_a_button_that_does_nothing_and_can
         offer,
         release: ASTRO_HASH.into(),
         folder: None,
+        start: false,
     }));
     host.dispatch(Command::Navigate(launcher_core::Route::Downloads));
     host.settle();

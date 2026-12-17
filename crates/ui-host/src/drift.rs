@@ -433,6 +433,8 @@ fn full_view() -> AppView {
             video_chip: 1,
             video_cards: vec![video_card()],
             video_total: 1,
+            video_first: 1,
+            video_shown: 1,
             video_more: true,
             video_query: s(),
             video_sort: s(),

@@ -35,6 +35,8 @@ use crate::{HostConfig, Job, Kernel, PluginStatus, PreferencesSnapshot};
 /// Everything a render shows.
 pub(crate) struct Snapshot<'a> {
     pub plugins: Plugins<'a>,
+    /// The Catalog's games as its last query found them, shared with the core.
+    pub catalog_games: Arc<crate::grid_query::CatalogGames>,
     pub library: LibrarySnapshot,
     pub torrents: TorrentsSnapshot,
     pub installs: InstallsSnapshot,
@@ -94,6 +96,7 @@ impl Snapshot<'_> {
             plays: &self.sessions.plays,
             hidden_filter: self.hidden_filter,
             pc: self.this_pc(),
+            catalog_games: Some(&self.catalog_games),
         }
     }
 
