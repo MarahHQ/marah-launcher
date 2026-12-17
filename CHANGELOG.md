@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.1](https://github.com/MarahHQ/marah-launcher/compare/v0.25.0...v0.25.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* fast Catalog scroll and search, searches that clear, and game downloads that start and resume ([#151](https://github.com/MarahHQ/marah-launcher/issues/151)) ([b66b735](https://github.com/MarahHQ/marah-launcher/commit/b66b735e37a59cbc6b8f0e8295f28acde3eb9eb9))
+
 ## [0.25.0](https://github.com/MarahHQ/marah-launcher/compare/v0.24.2...v0.25.0) (2026-12-08)
 
 
