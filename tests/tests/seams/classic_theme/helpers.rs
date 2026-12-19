@@ -87,6 +87,8 @@ fn agree_to_astro(host: &mut Composed) {
     host.until(Area::Torrents, |core| {
         core.view().downloads.torrents.first().is_some_and(|t| !matches!(t.state.as_str(), "resolving" | "ready"))
     });
+    // The download starts in a task of its own: the engine has it once that task waits.
+    host.run_until_idle();
     host.settle();
     host.pump();
     host.settle();

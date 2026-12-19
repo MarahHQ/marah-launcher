@@ -135,6 +135,9 @@ async fn a_release_agreed_to_on_the_game_hub_starts_once_its_files_are_read() {
         .await
         .unwrap();
 
+    // It starts in a task of its own, once its files are read: the engine has it once that
+    // task waits.
+    t.clock.run_until_idle().await;
     t.torrents.progress(HASH, 4);
     let downloading = until(t, "downloading").await;
     assert_eq!(downloading.file_count, 1);
@@ -303,6 +306,8 @@ async fn a_download_cut_by_a_restart_starts_again() {
         core.view().downloads.torrents.first().is_some_and(|r| r.state != "paused")
     })
     .await;
+    // The start runs in a task of its own: the engine has it once that task waits.
+    t.clock.run_until_idle().await;
     assert_eq!(t.torrents.started().len(), 2, "started again: {:?}", t.torrents.started());
     assert!(t.torrents.running().contains(&HASH.to_owned()));
     t.torrents.progress(HASH, 8);
@@ -363,6 +368,8 @@ async fn a_download_cut_while_its_files_were_read_reads_them_again_after_a_resta
         core.view().downloads.torrents.first().is_some_and(|r| r.state != "resolving")
     })
     .await;
+    // The start runs in a task of its own: the engine has it once that task waits.
+    t.clock.run_until_idle().await;
     let read = again.view().downloads.torrents.into_iter().next().unwrap();
     assert!(read.error.is_empty(), "{read:?}");
     assert!(t.torrents.running().contains(&HASH.to_owned()), "started: {:?} {read:?}", t.torrents.started());
