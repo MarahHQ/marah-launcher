@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.26.0](https://github.com/MarahHQ/marah-launcher/compare/v0.25.1...v0.26.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **release:** no Intel Mac release after 0.25.0; the Mac files are named marah-launcher-macos-aarch64 instead of marah-launcher-macos-universal.
+
+### Bug Fixes
+
+* **tests:** wait for a download's own start before the engine is asked about it; serde_json 1.0.157 ([#153](https://github.com/MarahHQ/marah-launcher/issues/153)) ([160db0c](https://github.com/MarahHQ/marah-launcher/commit/160db0c79a418c4ae4602e62df7bce3812f73d89))
+
+
+### Miscellaneous Chores
+
+* **release:** ship the macOS app for Apple Silicon only ([#154](https://github.com/MarahHQ/marah-launcher/issues/154)) ([87efba9](https://github.com/MarahHQ/marah-launcher/commit/87efba9a4c21d7c6e58867766279551a158667f2))
+
 ## [0.25.1](https://github.com/MarahHQ/marah-launcher/compare/v0.25.0...v0.25.1) (2026-12-17)
 
 
