@@ -17,8 +17,9 @@ inputs:
   save-cache:
     description: >-
       'true' saves the cache at the end of the job. A cache saved on main serves every branch
-      and tag; one saved on a pull request serves only that pull request's next push. CI saves
-      on both; Package saves on main only (warm-cache.yml), as its caches are large.
+      and tag; one saved on a pull request serves only that pull request's next push. CI and
+      Package save on main only (Package through warm-cache.yml): the repo's cache space is
+      10 GB, and a pull request's copy pushes main's out. sccache saves on every run.
     default: "false"
 runs:
   using: composite

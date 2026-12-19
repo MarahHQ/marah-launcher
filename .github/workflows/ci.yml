@@ -99,7 +99,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-key: ${{ matrix.cache-key }}
-          save-cache: true
+          # On main only: a pull request's copy would push main's out of the repo's cache
+          # space. sccache still saves the pull request's own crates.
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           linux-packages: mold
       # Git's bash on Windows.
       - run: scripts/check.sh clippy
@@ -121,7 +123,9 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache-key: test
-          save-cache: true
+          # On main only: a pull request's copy would push main's out of the repo's cache
+          # space. sccache still saves the pull request's own crates.
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           linux-packages: mold
       - uses: ./.github/actions/cargo-tool
         with:
@@ -149,11 +153,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The libraries the test binaries load: the setup action's packages, without Rust.
-      - name: Linux system packages
-        run: >-
-          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends
-          libfontconfig1-dev libxkbcommon-dev libudev-dev libasound2-dev
+      # The libraries the test binaries load: the runtime packages of the setup action's -dev
+      # ones. The runner image has them all as a rule; apt runs only for one it lacks.
+      - name: Linux system libraries
+        run: |
+          missing=""
+          for pair in libfontconfig.so.1:libfontconfig1 libxkbcommon.so.0:libxkbcommon0 \
+            libudev.so.1:libudev1 libasound.so.2:libasound2t64; do
+            ldconfig -p | grep -q "${pair%%:*} " || missing="$missing ${pair#*:}"
+          done
+          if [ -n "$missing" ]; then
+            echo "installing:$missing"
+            sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends $missing
+          fi
       # The prebuilt nextest only: running an archive needs no Rust and no cargo.
       - uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with:
