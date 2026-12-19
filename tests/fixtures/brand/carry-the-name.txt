@@ -99,7 +99,6 @@ packaging/linux/marah-session.desktop
 packaging/linux/nfpm.yaml
 packaging/linux/session.conf
 packaging/macos/make-dmg.sh
-packaging/macos/universal.sh
 packaging/windows/marah-launcher.iss
 plugins/emulators/kytyps5/src/lib.rs
 plugins/emulators/lichii/plugin.toml

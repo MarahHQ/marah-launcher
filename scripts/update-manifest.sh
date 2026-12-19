@@ -7,7 +7,7 @@
 #   linux-x86_64-deb        marah-launcher_<version>-1_amd64.deb
 #   linux-x86_64-rpm        marah-launcher-<version>-1.x86_64.rpm
 #   linux-x86_64-arch       marah-launcher-<version>-1-x86_64.pkg.tar.zst
-#   macos-aarch64, macos-x86_64   marah-launcher-macos-universal.zip (one app for both)
+#   macos-aarch64           marah-launcher-macos-aarch64.zip
 #   windows-<arch>          marah-launcher-windows-<arch>.zip
 #   windows-<arch>-setup    marah-launcher-windows-<arch>-setup.exe
 set -euo pipefail
@@ -28,7 +28,6 @@ entry() { # <key> <file> <sha256>
         sha="$(awk '{print $1}' "$sum")"
         case "$file" in
             marah-launcher-*-third-party-sources.tar) continue ;;
-            marah-launcher-macos-universal.zip) entry macos-aarch64 "$file" "$sha"; entry macos-x86_64 "$file" "$sha" ;;
             marah-launcher-*-setup.exe) key="${file#marah-launcher-}"; entry "${key%.exe}" "$file" "$sha" ;;
             marah-launcher-*.tar.gz) key="${file#marah-launcher-}"; entry "${key%.tar.gz}" "$file" "$sha" ;;
             marah-launcher-*.zip) key="${file#marah-launcher-}"; entry "${key%.zip}" "$file" "$sha" ;;

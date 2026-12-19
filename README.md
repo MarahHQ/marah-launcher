@@ -50,7 +50,7 @@ Download the file for your system from the
 | Arch (x86-64) | `marah-launcher-<version>-1-x86_64.pkg.tar.zst` | `sudo pacman -U marah-launcher-<version>-1-x86_64.pkg.tar.zst` |
 | Linux (x86-64) | `Marah-Launcher-x86_64.AppImage` | Make it executable and run it. |
 | Linux (x86-64) | `marah-launcher-linux-x86_64.tar.gz` | Unpack it and run `./install.sh`. |
-| macOS (Apple Silicon and Intel) | `marah-launcher-macos-universal.dmg` or `.zip` | Open the disk image and drag Marah Launcher to Applications, or unzip the app. |
+| macOS (Apple Silicon) | `marah-launcher-macos-aarch64.dmg` or `.zip` | Open the disk image and drag Marah Launcher to Applications, or unzip the app. |
 | Windows (x86-64) | `marah-launcher-windows-x86_64-setup.exe` | Run it. It installs for you only, and needs no administrator. |
 | Windows (x86-64) | `marah-launcher-windows-x86_64.zip` | Unzip it and run `marah-launcher.exe`. |
 
@@ -140,7 +140,8 @@ make check     # the format check, clippy and every test, as CI runs them
 
 ## Limits
 
-- Switch games (Lichii) don't run on an Intel Mac: Lichii has no build for it.
+- There is no release for an Intel Mac after 0.25.0, and an Intel Mac's update check finds no
+  package. Homebrew no longer builds the libraries the release ships for it.
 - On Linux, only Windows games run in a sandbox. Linux games, scripts and AppImages run with
   your access to your files. Install only releases you trust.
 - On macOS, the launcher needs the Accessibility permission to bring a game to the front and
