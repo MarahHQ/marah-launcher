@@ -184,8 +184,7 @@ The script writes `licenses/libarchive/` with:
 
 `scripts/fetch-sources.sh <package folder>` reads every `licenses/*/SOURCES` file in a package
 and downloads each address into `dist/<package>-third-party-sources.tar`. The release workflow
-runs it for each package and attaches the tar to the release beside the package. On macOS it
-runs once, for the universal app.
+runs it for each package and attaches the tar to the release beside the package.
 
 ## Test data
 

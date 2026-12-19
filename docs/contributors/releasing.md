@@ -36,7 +36,7 @@ From the package folders, the release makes these files:
 | --- | --- |
 | deb, rpm and Arch packages | `packaging/linux/build-packages.sh <folder> <version> <out>` with nfpm (`packaging/linux/nfpm.yaml`), checked by `packaging/linux/check-packages.sh <out>`. `make linux-packages` runs both. |
 | `Marah-Launcher-<arch>.AppImage` and its `.zsync` file | `scripts/appimage.sh` (`make appimage`), with `LINUXDEPLOY` and `zsyncmake` |
-| `marah-launcher-macos-universal.zip` and `.dmg` | `packaging/macos/universal.sh`, then `packaging/macos/make-dmg.sh` |
+| `marah-launcher-macos-aarch64.zip` and `.dmg` | `scripts/package.sh`, then `packaging/macos/make-dmg.sh` |
 | `marah-launcher-windows-x86_64-setup.exe` | `scripts/windows-installer.sh <version>` (Inno Setup 6, `packaging/windows/marah-launcher.iss`) |
 
 The deb, rpm and Arch packages don't ship libmpv: they depend on the system's
@@ -164,8 +164,8 @@ macOS Gatekeeper ask before the first start, and Windows SmartScreen warn.
 
 | Package | Signed with | When |
 | --- | --- | --- |
-| `MarahLauncher.app` and `marah-launcher-macos-universal.dmg` | Apple Developer ID, notarized and stapled | `MACOS_CERT_P12` is set |
-| `marah-launcher-macos-universal.zip` | Not signed itself: it holds the signed, stapled app | `MACOS_CERT_P12` is set |
+| `MarahLauncher.app` and `marah-launcher-macos-aarch64.dmg` | Apple Developer ID, notarized and stapled | `MACOS_CERT_P12` is set |
+| `marah-launcher-macos-aarch64.zip` | Not signed itself: it holds the signed, stapled app | `MACOS_CERT_P12` is set |
 | `MarahLauncher.app` without the secrets | Ad hoc (`codesign --sign -`) | Always: Apple Silicon runs nothing unsigned |
 | `marah-launcher.exe` and the `.dll` files | Authenticode | `WINDOWS_CERT_PFX` is set |
 | `marah-launcher-windows-x86_64-setup.exe` | Authenticode | `WINDOWS_CERT_PFX` is set |
@@ -200,8 +200,8 @@ try a signing change.
 | --- | --- | --- |
 | `version` | `contents: read` | Reads the version from `Cargo.toml`. On a tag, fails when the tag is not `v<version>`. |
 | `build` | `contents: read` | Linux (Ubuntu 22.04) and Windows. Builds, packs, and signs the Windows files. |
-| `build-mac` | `contents: read` | Apple Silicon (`macos-15`) and Intel (`macos-15-intel`). Builds and packs each app as a `mac-*` artifact. |
-| `macos` | `contents: read` | Joins the two apps into one universal app, signs and notarizes it, makes the disk image. |
+| `build-mac` | `contents: read` | Apple Silicon (`macos-15`). Builds and packs the app as a `mac-*` artifact. There is no Intel build: Homebrew has no Intel Mac bottles, so libmpv for it doesn't build. |
+| `macos` | `contents: read` | Signs and notarizes the app, makes the disk image. |
 | `sources` | `contents: read` | Fetches the third-party sources the builds list, one tar per package. |
 | `publish` | `contents: write`, `id-token: write`, `attestations: write` | On a tag only. Checksums, `latest.json`, attestations, upload, publish. |
 | `os` | None: it makes a Marah Bot token | After `publish`. See [Release steps](#release-steps). |
@@ -211,9 +211,8 @@ artifacts, so they never reach the release.
 
 ### macOS
 
-`scripts/package.sh` signs each `MarahLauncher.app` ad hoc: `codesign --force --deep --sign -`.
-`packaging/macos/universal.sh` joins the Apple Silicon and the Intel app with `lipo` and signs
-the result ad hoc again. Without the secrets, the release ships that app.
+`scripts/package.sh` signs `MarahLauncher.app` ad hoc: `codesign --force --deep --sign -`.
+Without the secrets, the release ships that app.
 
 With `MACOS_CERT_P12` set, the step "Sign and notarize the app" in the `macos` job does this:
 
@@ -224,7 +223,7 @@ With `MACOS_CERT_P12` set, the step "Sign and notarize the app" in the `macos` j
    Notarization asks for the hardened runtime and a timestamp.
 3. Zips the app with `ditto` and sends it with `xcrun notarytool submit … --wait`.
 4. Staples the ticket to the app with `xcrun stapler staple`.
-5. Zips the stapled app again as `marah-launcher-macos-universal.zip`.
+5. Zips the stapled app again as `marah-launcher-macos-aarch64.zip`.
 
 The step "Disk image" runs `packaging/macos/make-dmg.sh`: a disk image with `MarahLauncher.app`
 and a link to `/Applications`. With `MACOS_CERT_P12` set, it signs, notarizes and staples the
@@ -294,7 +293,7 @@ its `v`) and one entry for each kind of install. Each entry has a `url` into the
 | `linux-x86_64-deb` | `marah-launcher_<version>-1_amd64.deb` |
 | `linux-x86_64-rpm` | `marah-launcher-<version>-1.x86_64.rpm` |
 | `linux-x86_64-arch` | `marah-launcher-<version>-1-x86_64.pkg.tar.zst` |
-| `macos-aarch64`, `macos-x86_64` | `marah-launcher-macos-universal.zip` (one app for both) |
+| `macos-aarch64` | `marah-launcher-macos-aarch64.zip` |
 | `windows-<arch>` | `marah-launcher-windows-<arch>.zip` |
 | `windows-<arch>-setup` | `marah-launcher-windows-<arch>-setup.exe` |
 
