@@ -8,7 +8,9 @@ name: Weekly
 # - the trailer player plays a real video through libmpv;
 # - a game sandbox through the real bubblewrap;
 # - a real BitTorrent transfer between two sessions on the runner;
-# - cargo-deny with the newest advisories.
+# - cargo-deny with the newest advisories;
+# - the libraries Package ships (libmpv, libarchive) still install on each release runner, so
+#   an upstream change, such as Homebrew dropping Intel Mac bottles, is found before a release.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -131,3 +133,35 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2.1.4
         with:
           command: check advisories
+
+  # Package's libmpv and libarchive steps, as a release runs them: they install from Homebrew,
+  # apt and MSYS2, which change without a commit here.
+  release-libraries:
+    name: Release libraries (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, runner: ubuntu-22.04 }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: windows, runner: windows-2022 }
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Package's setup action updates apt's lists first; this job has no Rust to set up.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q
+      # The same limits as package.yml's: a step that needs longer fails here first.
+      - uses: ./.github/actions/libmpv
+        timeout-minutes: 15
+      - uses: ./.github/actions/libarchive
+        timeout-minutes: 15
