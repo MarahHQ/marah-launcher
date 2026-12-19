@@ -1,7 +1,7 @@
 name: Setup
 description: >-
-  The Rust toolchain, the system packages the build needs on Linux, and the dependency cache.
-  Every job that builds Marah Launcher runs this.
+  The Rust toolchain, the system packages the build needs on Linux, the dependency cache, and
+  sccache for the workspace's own crates. Every job that builds Marah Launcher runs this.
 inputs:
   linux-packages:
     description: Extra apt packages on Linux, space-separated
@@ -47,3 +47,14 @@ runs:
         key: ${{ inputs.cache-key }}
         shared-key: ${{ inputs.shared-key }}
         save-if: ${{ inputs.save-cache == 'true' }}
+    # rust-cache keeps the dependencies only: it drops the workspace's own crates before it
+    # saves. sccache keeps each crate's compile, the workspace's too, in GitHub's cache under a
+    # hash of its sources and flags, so a change rebuilds only the crates it reaches. It needs
+    # CARGO_INCREMENTAL=0, which rust-cache sets.
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: v0.21.0
+    - shell: bash
+      run: |
+        echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+        echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
