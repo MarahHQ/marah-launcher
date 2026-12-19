@@ -2,8 +2,9 @@ name: Package
 
 # Builds Marah Launcher's packages on each system:
 #   Linux    the tar.gz, the AppImage, and the deb, rpm and Arch packages
-#   macOS    one universal MarahLauncher.app (Apple Silicon and Intel), as a .zip and a .dmg, signed with
-#            the Developer ID and notarized when the secrets are set (docs/contributors/releasing.md)
+#   macOS    MarahLauncher.app for Apple Silicon, as a .zip and a .dmg, signed with the Developer ID
+#            and notarized when the secrets are set (docs/contributors/releasing.md). No Intel
+#            build: Homebrew has no Intel Mac bottles any more, so libmpv for it doesn't build.
 #   Windows  the zip and the installer, signed when the certificate is set
 #
 # On a Marah Launcher tag (v<version>) it attaches the files to the tag's draft release, with a SHA-256
@@ -20,7 +21,7 @@ name: Package
 #
 # The jobs:
 #   version ─┬─ build (Linux, Windows) ──────────────────────────┬─ publish ─ os
-#            ├─ build-mac (Apple Silicon, Intel) ─ macos ────────┤
+#            ├─ build-mac (Apple Silicon) ─ macos ───────────────┤
 #            └─ (both builds) ─ sources ─────────────────────────┘
 # Each build restores the cache warm-cache.yml keeps on main, and lists the third-party
 # sources its package ships; the sources job fetches them while the Mac app is signed.
@@ -178,7 +179,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The Mac builds have their own job, so the universal app waits only for them.
+  # The Mac build has its own job, so the Mac app's signing waits only for it.
   build-mac:
     name: Build (${{ matrix.name }})
     needs: version
@@ -190,10 +191,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Each Mac processor on a runner of its own kind; the macos job joins them. The
-          # universal app's licences are the Apple Silicon build's, so its SOURCES are too.
-          - { name: macos-arm64, runner: macos-15, sources: marah-launcher-macos-universal }
-          - { name: macos-x86_64, runner: macos-15-intel, sources: "" }
+          - { name: macos-arm64, runner: macos-15, sources: marah-launcher-macos-aarch64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -206,36 +204,27 @@ jobs:
         timeout-minutes: 15
       - uses: ./.github/actions/libarchive
         timeout-minutes: 15
-      - if: matrix.name != 'macos-x86_64'
-        uses: ./.github/actions/cargo-tool
+      - uses: ./.github/actions/cargo-tool
         timeout-minutes: 10
         with:
           tool: cargo-about
           version: 0.9.2
-      # cargo-about has no Intel Mac build: compile it, unless the cache has it. Its program
-      # needs the `cli` feature, which install-action's fallback leaves out.
-      - name: cargo-about (Intel Mac)
-        if: matrix.name == 'macos-x86_64'
-        run: |
-          cargo about --version 2> /dev/null | grep -qw 0.9.2 \
-            || cargo install cargo-about@0.9.2 --locked --features cli
       # Builds, runs `marah-launcher --help` from the app, and zips it.
       - run: scripts/package.sh
-      - if: matrix.sources != ''
-        uses: ./.github/actions/sources-list
+      - uses: ./.github/actions/sources-list
         with:
           package: ${{ matrix.sources }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          # mac-, not build-: publish uploads every build-* artifact, and these zips are only
-          # the universal app's input.
+          # mac-, not build-: publish uploads every build-* artifact, and this zip is only the
+          # signed app's input.
           name: mac-${{ matrix.name }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 7
 
   macos:
-    name: macOS universal app
+    name: macOS app
     needs: build-mac
     runs-on: macos-15
     timeout-minutes: 60
@@ -250,16 +239,10 @@ jobs:
           pattern: mac-*
           path: built
           merge-multiple: true
-      - name: Join the two apps
+      - name: Unpack the app
         run: |
-          for arch in aarch64 x86_64; do
-            ditto -x -k "built/marah-launcher-macos-$arch.zip" "built/$arch"
-          done
-          mkdir -p dist/marah-launcher-macos-universal
-          packaging/macos/universal.sh built/aarch64/marah-launcher-macos-aarch64/MarahLauncher.app \
-            built/x86_64/marah-launcher-macos-x86_64/MarahLauncher.app dist/marah-launcher-macos-universal/MarahLauncher.app
-          cp built/aarch64/marah-launcher-macos-aarch64/{README.md,LICENSE} dist/marah-launcher-macos-universal/
-          dist/marah-launcher-macos-universal/MarahLauncher.app/Contents/MacOS/marah-launcher --help > /dev/null
+          ditto -x -k built/marah-launcher-macos-aarch64.zip dist
+          dist/marah-launcher-macos-aarch64/MarahLauncher.app/Contents/MacOS/marah-launcher --help > /dev/null
       # A Developer ID signature and Apple's notarization, when the secrets are set:
       # MACOS_CERT_P12 (the certificate, base64), MACOS_CERT_PASSWORD, APPLE_ID, APPLE_TEAM_ID
       # and APPLE_APP_PASSWORD (an app-specific password). Without them the app stays signed
@@ -272,7 +255,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          name=marah-launcher-macos-universal
+          name=marah-launcher-macos-aarch64
           app="dist/$name/MarahLauncher.app"
           if [ -z "$MACOS_CERT_P12" ]; then
             echo "::warning::no MACOS_CERT_P12: the macOS app is signed ad hoc only"
@@ -302,8 +285,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          dmg=dist/marah-launcher-macos-universal.dmg
-          packaging/macos/make-dmg.sh dist/marah-launcher-macos-universal/MarahLauncher.app "$dmg"
+          dmg=dist/marah-launcher-macos-aarch64.dmg
+          packaging/macos/make-dmg.sh dist/marah-launcher-macos-aarch64/MarahLauncher.app "$dmg"
           if [ -n "$MACOS_CERT_P12" ]; then
             codesign --force --timestamp --sign "Developer ID Application" "$dmg"
             xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
@@ -316,10 +299,10 @@ jobs:
           hdiutil detach "$mounted"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-macos-universal
+          name: build-macos-aarch64
           path: |
-            dist/marah-launcher-macos-universal.zip
-            dist/marah-launcher-macos-universal.dmg
+            dist/marah-launcher-macos-aarch64.zip
+            dist/marah-launcher-macos-aarch64.dmg
           if-no-files-found: error
           retention-days: 7
 
