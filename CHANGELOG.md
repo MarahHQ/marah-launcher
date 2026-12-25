@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/MarahHQ/marah-launcher/compare/v0.26.0...v0.26.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* downloads no longer share one torrent, and Switch packs install each game ([#158](https://github.com/MarahHQ/marah-launcher/issues/158)) ([2dd8911](https://github.com/MarahHQ/marah-launcher/commit/2dd89110d5a95c675d902474feeb123858578bc1))
+
 ## [0.26.0](https://github.com/MarahHQ/marah-launcher/compare/v0.25.1...v0.26.0) (2026-12-19)
 
 
