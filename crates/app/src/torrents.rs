@@ -18,6 +18,11 @@
 //! the download folder, and its bytes that a piece shares with a chosen file in
 //! `torrents/kept/<info hash>/`, so the download can seed. [`Torrents::forget`] deletes them.
 //!
+//! Each add gets its own torrent id from the adapter (`preferred_id`). librqbit's JSON store
+//! hands out `max(saved ids) + 1` and saves the id only once the add is done, so two adds at
+//! once got the same id, and librqbit gave the second one the first one's handle as "already
+//! managed": one torrent's numbers then showed on both downloads.
+//!
 //! A paused start adds the torrent paused, which checks the pieces on disk without
 //! downloading. The adapter only reports what librqbit says ([`Torrents::stats`]): the core
 //! decides what a finished or a paused torrent means, and unpauses or stops it.
@@ -25,6 +30,7 @@
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -59,6 +65,9 @@ pub struct RqbitTorrents {
     /// The interface every socket binds to; `None` for any.
     bind: Mutex<Option<String>>,
     running: Mutex<HashMap<String, Running>>,
+    /// The next torrent id to add with. The session's list goes at each new session, so
+    /// counting up never meets an id the session has.
+    next_id: AtomicUsize,
 }
 
 /// A session that only talks to `peers` on this computer, for tests.
@@ -81,6 +90,12 @@ fn listener(local: bool) -> librqbit::ListenerOptions {
     }
 }
 
+/// The handle's info hash is download `id`'s. The core's ids are lowercase hex; the case of
+/// the magnet doesn't count.
+fn same_torrent(handle: &str, id: &str) -> bool {
+    handle.eq_ignore_ascii_case(id)
+}
+
 fn error(e: impl std::fmt::Display) -> PluginError {
     PluginError::Network(e.to_string())
 }
@@ -94,6 +109,7 @@ impl RqbitTorrents {
             making: Default::default(),
             bind: Default::default(),
             running: Default::default(),
+            next_id: AtomicUsize::new(0),
         }
     }
 
@@ -215,6 +231,7 @@ impl Torrents for RqbitTorrents {
             storage_factory: only.map(|o| SkipFiles::new(o.iter().copied(), self.kept_path(id)).boxed()),
             trackers: Some(trackers),
             initial_peers: self.peers(),
+            preferred_id: Some(self.next_id.fetch_add(1, Ordering::Relaxed)),
             ..Default::default()
         };
         let handle = session
@@ -223,6 +240,9 @@ impl Torrents for RqbitTorrents {
             .map_err(error)?
             .into_handle()
             .ok_or_else(|| PluginError::Other("the torrent engine gave no handle".into()))?;
+        if !same_torrent(&handle.info_hash().as_string(), id) {
+            return Err(PluginError::Other(format!("the torrent engine gave another torrent for {id}")));
+        }
         // A torrent the session already has: a resume.
         if !paused && matches!(handle.stats().state, TorrentStatsState::Paused) {
             session.unpause(&handle).await.map_err(error)?;
@@ -318,6 +338,15 @@ impl Torrents for RqbitTorrents {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A handle for another torrent never stands for the download.
+    #[test]
+    fn a_handle_stands_for_a_download_only_with_its_info_hash() {
+        let id = "5b5be545af397b3f263a9c24569ba59b05f41f41";
+        assert!(same_torrent(id, id));
+        assert!(same_torrent(&id.to_uppercase(), id));
+        assert!(!same_torrent("e52ee80844f5dc74a0b8f4e92b9ab89e1ef7e799", id));
+    }
 
     /// Without a listener the DHT got no port and the trackers a made-up one: no peer could
     /// connect, and only peers with an open port of their own were reachable.
