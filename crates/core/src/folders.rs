@@ -274,6 +274,14 @@ impl HostFolders {
         self.storage(path, false)?.resolve(&path.path)
     }
 
+    /// The whole picture at `path`, checked against the plugin's grants
+    /// ([`crate::browser::read_whole`]).
+    pub(crate) async fn read_picture(&self, path: &HostPath) -> PluginResult<Vec<u8>> {
+        let full = self.resolve(path)?;
+        let read = tokio::task::spawn_blocking(move || crate::browser::read_whole(&full)).await;
+        read.map_err(|e| PluginError::Storage(e.to_string()))?.map_err(io)
+    }
+
     /// Moves `from` to `to`, where the plugin may write, when both are on one disk: `false`
     /// when they aren't, or `to` is there already. The caller decides `from` may go.
     pub(crate) fn take(&self, from: &HostPath, to: &HostPath) -> PluginResult<bool> {

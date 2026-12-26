@@ -1135,9 +1135,7 @@ impl Core {
             }
             launcher_ui_api::ImageRef::Folder { plugin, path } => {
                 let folders = kernel.host_folders(plugin).ok_or_else(|| CoreError::UnknownPlugin(plugin.clone()))?;
-                launcher_api::Folders::read_range(&folders, path, 0, launcher_api::MAX_FOLDER_READ)
-                    .await
-                    .map_err(|error| CoreError::Plugin { plugin: plugin.clone(), error })
+                folders.read_picture(path).await.map_err(|error| CoreError::Plugin { plugin: plugin.clone(), error })
             }
             launcher_ui_api::ImageRef::VideoPoster { plugin, id } => crate::media_cover::served(self, plugin, id).await,
             launcher_ui_api::ImageRef::TitleArt { id } => crate::media_cover::title_poster(self, id).await,

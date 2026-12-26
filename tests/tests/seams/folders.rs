@@ -307,6 +307,23 @@ async fn a_game_s_own_image_comes_from_its_folder_with_the_plugin_s_grant() {
     assert!(matches!(err, CoreError::Plugin { error: PluginError::PermissionDenied(_), .. }), "{err}");
 }
 
+/// A picture can carry more hidden editing data than picture: a 38 MB cover came back cut.
+#[tokio::test]
+async fn a_large_image_in_a_folder_comes_whole_and_one_over_the_limit_is_refused_with_the_reason() {
+    let (t, _) = boot(FakeHost::new()).await;
+    let games = tempfile::tempdir().unwrap();
+    map(&t, "games", &[games.path()]);
+    let sized = |name: &str, bytes: u64| {
+        std::fs::File::create(games.path().join(name)).unwrap().set_len(bytes).unwrap();
+        launcher_ui_api::ImageRef::Folder { plugin: PluginId::new("reader").unwrap(), path: at("games", 0, name) }
+    };
+
+    let large = 38 * 1024 * 1024;
+    assert_eq!(t.core.image_bytes(&sized("large.jpg", large)).await.unwrap().len() as u64, large);
+    let err = t.core.image_bytes(&sized("huge.jpg", 65 * 1024 * 1024)).await.unwrap_err().to_string();
+    assert!(err.contains("huge.jpg is over 64 MB"), "{err}");
+}
+
 #[tokio::test]
 async fn an_environment_value_can_be_a_path_the_host_resolves() {
     let games = tempfile::tempdir().unwrap();
