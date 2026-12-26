@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.2](https://github.com/MarahHQ/marah-launcher/compare/v0.26.1...v0.26.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **archives:** keep each file's run permission when libarchive unpacks it ([659c774](https://github.com/MarahHQ/marah-launcher/commit/659c7747948a6d9e02812c3b246606c6df9b77bd))
+
 ## [0.26.1](https://github.com/MarahHQ/marah-launcher/compare/v0.26.0...v0.26.1) (2026-12-25)
 
 
