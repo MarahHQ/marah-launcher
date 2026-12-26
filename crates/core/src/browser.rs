@@ -347,8 +347,9 @@ fn make_folder(dir: &Path, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// The most bytes of a picture chosen for a card's art.
-const MAX_PICTURE: u64 = 20 * 1024 * 1024;
+/// The most bytes of a picture file, chosen for a card's art or read to show. Editing programs
+/// can put tens of MB of their own data in one.
+const MAX_PICTURE: u64 = 64 * 1024 * 1024;
 
 /// Whether `path` is a picture a card's art can be, by its extension.
 fn is_picture(path: &Path) -> bool {
@@ -356,11 +357,18 @@ fn is_picture(path: &Path) -> bool {
     matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "webp"))
 }
 
-/// The bytes of the picture `path`: refused when it isn't one, or is over [`MAX_PICTURE`].
+/// The bytes of the picture chosen at `path`: refused when it isn't one, or is over
+/// [`MAX_PICTURE`].
 fn read_picture(path: &Path) -> std::io::Result<Vec<u8>> {
     if !is_picture(path) {
         return Err(std::io::Error::other(format!("{} is not a PNG, JPEG or WebP picture", path.display())));
     }
+    read_whole(path)
+}
+
+/// All the bytes of the picture file `path`, never a part: refused when it is over
+/// [`MAX_PICTURE`]. Blocking.
+pub(crate) fn read_whole(path: &Path) -> std::io::Result<Vec<u8>> {
     if std::fs::metadata(path)?.len() > MAX_PICTURE {
         return Err(std::io::Error::other(format!("{} is over {} MB", path.display(), MAX_PICTURE / (1024 * 1024))));
     }
