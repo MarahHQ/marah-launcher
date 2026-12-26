@@ -98,3 +98,19 @@ async fn a_slow_store_holds_the_first_load_ten_seconds_on_the_clock_and_no_more(
     assert!(t.core.view().boot.ready, "but no more than ten seconds");
     load.await.unwrap().unwrap();
 }
+
+/// The boot screen's wall of covers goes with the boot screen: once the start is over, the view
+/// holds none of them, so no cover stays in memory for a screen that is gone.
+#[tokio::test]
+async fn the_boot_wall_lets_its_covers_go_once_the_start_is_over() {
+    let t = FakeHost::new()
+        .plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha", "Beta"]).build())
+        .plugin(FakeStore::new("store").covers().build())
+        .boot_core()
+        .await;
+    t.core.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh)).await.unwrap();
+    let view = t.core.view();
+    assert!(view.home.games.iter().all(|g| g.cover.is_some()), "the games have covers");
+    assert!(view.boot.ready, "the start is over");
+    assert!(view.boot.covers.is_empty(), "{} covers for a boot screen that is gone", view.boot.covers.len());
+}

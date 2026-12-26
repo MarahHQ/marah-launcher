@@ -165,9 +165,10 @@ pub struct ThemeHost {
     cards: bind::CardModels,
     /// The view's top-level fields as last bound: a render binds only those whose data changed.
     seen: RefCell<crate::values::Seen>,
-    /// The images' revision and the grids' windows when `seen` was filled: when either moved,
-    /// every field binds again, as its images may show otherwise.
-    seen_with: RefCell<(u64, HashMap<String, crate::images::Window>)>,
+    /// The images' revision, the grids' windows and the size the window shows images at when
+    /// `seen` was filled: when one moved, every field binds again, as its images may show
+    /// otherwise.
+    seen_with: RefCell<(u64, HashMap<String, crate::images::Window>, Option<crate::Shown>)>,
     /// The parts of the view to bind that the core kept from the last one bound.
     standing: launcher_core::Standing,
 }
@@ -351,6 +352,7 @@ impl ThemeHost {
         let merged = &resolved.merged;
         let input_mode = self.input_mode_of(resolved);
         let size = self.size.unwrap_or(view.settings.scale);
+        self.images.set_shown(crate::Shown::of(width, height, size, scale));
         let aspect = if height > 0.0 { width / height } else { 0.0 };
         let breakpoint = merged.breakpoint(width, height, scale);
         let host = bind::HostVm {
@@ -371,7 +373,7 @@ impl ThemeHost {
             &themed
         };
         let images = bind::ThemedImages { images: &self.images, art };
-        let with = (self.images.revision(), self.images.windows_now());
+        let with = (self.images.revision(), self.images.windows_now(), self.images.shown());
         if *self.seen_with.borrow() != with {
             self.seen.borrow_mut().clear();
             *self.seen_with.borrow_mut() = with;
@@ -692,6 +694,12 @@ impl ThemeHost {
         self.live.as_ref()?.sounds.get(name).cloned()
     }
 
+    /// How big the window shows images: the images [`ThemeHost::wanted_images`] gives load at
+    /// this size. `None` before the window has a size.
+    pub fn images_shown(&self) -> Option<crate::Shown> {
+        self.images.shown()
+    }
+
     /// Images the last render asked for and doesn't have yet, on-screen ones first.
     pub fn wanted_images(&mut self) -> Vec<ImageKey> {
         self.images.take_wanted()
@@ -721,6 +729,11 @@ impl ThemeHost {
     /// How many images are in memory.
     pub fn images_loaded(&self) -> usize {
         self.images.loaded_count()
+    }
+
+    /// The bytes of the pixels of the images in memory.
+    pub fn image_bytes(&self) -> usize {
+        self.images.pixel_bytes()
     }
 
     /// The boot screen still waits for Home's art.

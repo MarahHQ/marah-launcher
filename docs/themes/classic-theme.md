@@ -76,7 +76,7 @@ From `theme.toml`:
 | `version` | `0.3.0` |
 | `host_api` | `^0.9` |
 | `activation` | `eager` |
-| `ui_api` | `^0.9` |
+| `ui_api` | `^0.10` |
 | `input` | `["gamepad", "pointer"]` |
 | `navigation` | `focus` |
 | breakpoints | `compact` (`max_width = 900`), then `regular` |

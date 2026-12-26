@@ -262,6 +262,14 @@ pub enum Command {
         grid: Grid,
         columns: usize,
     },
+    /// A grid has the cards `first` to `first + count` of those shown near its screen: the
+    /// view holds only those ([`launcher_ui_api::LibraryVm::first`]), so a grid scrolled far
+    /// holds no more than one near the top.
+    GridWindow {
+        grid: Grid,
+        first: usize,
+        count: usize,
+    },
     /// The catalogs' downloads: download a release, act on a download, install it, and
     /// "Keep sharing finished downloads".
     Torrent(crate::TorrentCmd),
@@ -796,10 +804,8 @@ impl Core {
     /// read than the one kept is dropped: the last grid kept always has the newest catalogs.
     pub(crate) fn keep_catalog_grid(&self) {
         let read = self.state().catalog_reads;
-        let mut snapshot = self.snapshot();
-        // Built as on the Catalog, not from the grid kept before.
-        snapshot.state.catalog_grid.clear();
-        let grid = view::build(&snapshot).catalog.games;
+        // Built as on the Catalog, not from the grid kept before, and alone: not the whole view.
+        let grid = view::catalog_grid(&self.snapshot());
         self.state().catalog_grid.keep(read, grid);
     }
 
@@ -820,6 +826,7 @@ impl Core {
             if moved && part == Route::Catalog && !state.catalog_view.query.is_empty() {
                 state.catalog_view.query.clear();
                 state.catalog_view.shown = crate::GRID_PAGE;
+                state.grid_windows.remove(&Grid::Catalog);
             }
             (was_on_top && state.stack.route() != &Route::Catalog, downloads, moved && part == Route::MediaCatalog)
         };
@@ -897,6 +904,7 @@ impl Core {
             Command::RememberSearch(text) => self.preferences().remember_search(&text),
             Command::ForgetSearches => self.preferences().forget_searches(),
             Command::GridColumns { grid, columns } => navigation::set_columns(self, grid, columns),
+            Command::GridWindow { grid, first, count } => navigation::set_window(self, grid, first, count),
             Command::Library(crate::LibraryCmd::Refresh) => library_reads::refresh_library(self).await,
             Command::Library(command) => self.library().handle(command),
             Command::UninstallGame(game) => crate::uninstall::uninstall_game(self, &game).await,
@@ -1198,6 +1206,7 @@ mod tests {
         round_trip(Command::Navigate(Route::GameDetail(game.clone())));
         round_trip(Command::Select(game.clone()));
         round_trip(Command::GridColumns { grid: Grid::Catalog, columns: 6 });
+        round_trip(Command::GridWindow { grid: Grid::Library, first: 42, count: 30 });
         round_trip(Command::SetConfig {
             plugin: game.plugin.clone(),
             scope: ConfigScope::Game("astro".into()),

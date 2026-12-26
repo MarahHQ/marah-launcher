@@ -118,6 +118,11 @@ export global Commands {
     public function grid-columns(grid: string, columns: int) {
         Host.command("GridColumns", "{\"grid\":" + (grid == "catalog" ? "\"Catalog\"" : "\"Library\"") + ",\"columns\":" + Math.max(1, columns) + "}");
     }
+    // The cards near a grid's screen, by the grid's name ("library" or "catalog"): the view
+    // holds only those.
+    public function grid-window(grid: string, first: int, count: int) {
+        Host.command("GridWindow", "{\"grid\":" + (grid == "catalog" ? "\"Catalog\"" : "\"Library\"") + ",\"first\":" + Math.max(0, first) + ",\"count\":" + Math.max(0, count) + "}");
+    }
     public function ask-result(key: string) { Host.command("AskResult", Json.text(key)); }
     // ingame, menus, boots or nothing; "" for Not now.
     public function report-result(answer: string) { Host.command("ReportResult", Json.text-or-null(answer)); }

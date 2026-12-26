@@ -188,6 +188,7 @@ pub struct KernelBuilder {
     torrents: Arc<dyn Torrents>,
     network: Arc<dyn Network>,
     archives: Arc<dyn Archives>,
+    releases: Arc<dyn crate::ReleaseStore>,
     clock: Arc<dyn Clock>,
     config: Option<Arc<ConfigService>>,
 }
@@ -209,6 +210,7 @@ impl KernelBuilder {
             torrents: Arc::new(NoTorrents),
             network: Arc::new(NoVpn),
             archives: Arc::new(NoArchives),
+            releases: Arc::new(crate::MemoryReleases::default()),
             clock: Arc::new(TokioClock),
             config: None,
         }
@@ -333,6 +335,13 @@ impl KernelBuilder {
         self
     }
 
+    /// Where the catalogs' releases are kept: the core holds their heads and reads a release
+    /// by its id (ADR 0008). In memory by default.
+    pub fn release_store(mut self, releases: Arc<dyn crate::ReleaseStore>) -> Self {
+        self.releases = releases;
+        self
+    }
+
     /// The time every timer of the core and every plugin call's timeout runs on. Real time
     /// by default.
     pub fn clock(mut self, clock: Arc<dyn Clock>) -> Self {
@@ -448,6 +457,7 @@ impl Kernel {
             torrents,
             network,
             archives,
+            releases,
             clock,
             config,
         } = builder;
@@ -557,6 +567,7 @@ impl Kernel {
             drives,
             torrents,
             archives,
+            releases: Arc::new(crate::release_store::WithFallback::new(releases)),
             clock,
             vpn: crate::vpn::VpnRule::new(config.clone(), network),
         };

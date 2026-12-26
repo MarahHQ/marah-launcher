@@ -29,7 +29,7 @@ boundary: a crate can't use what it doesn't depend on.
 An arrow means "depends on". `launcher-app` depends on `launcher-ui-host` and on every built-in
 plugin. `launcher-ui-host` depends on `launcher-core`, `launcher-core` on `launcher-ui-api`, and
 every crate on `launcher-api`. The emulator plugins also use `emulator-kit`. `launcher-testkit`
-serves the tests only.
+serves the tests only. `launcher-release-store` depends on `launcher-core`, and the app on it.
 
 | Crate | Owns |
 | --- | --- |
@@ -38,6 +38,7 @@ serves the tests only.
 | `crates/core` (`launcher-core`) | The kernel and the app: `Kernel`, `EventBus`, `ConfigService`, the ports (`ports.rs`), `Core` and `Command`, the subsystems, the flows, `Snapshot` and `view::build`. No UI toolkit and no emulator code. |
 | `crates/ui-host` (`launcher-ui-host`) | Shows themes with Slint: `ThemeSet` (finds the themes and the fallback theme, checks their files), `ThemeHost` (compiles a theme, binds the view, switches themes) and `AppShell` (carries out the theme's requests, renders, loads images, runs the tick). |
 | `crates/app` (`launcher-app`) | The binary: `main.rs`, the command line (`args.rs`), the launcher's own update (`update.rs`), controllers, sounds, trailers, and an adapter for each port. |
+| `crates/release-store` (`launcher-release-store`) | The release store on disk (ADR 0008): `DiskReleases`, a redb file of the catalogs' releases, with its own records of the API's types. A crate of its own so the tests can use it. |
 | `crates/testkit` (`launcher-testkit`) | `FakeHost`, `FakeClock`, a fake for each port, `FakePlatform`, `StubPlugin`, `FakeBackup`, `FakeCatalog`, `FakeStore`, `FakeService`, `FakeEmulator`, `FakeSystem`, `ThemeDriver`, `MemStorage`, `SpanRecorder` and the contracts (`contract`). |
 | `plugins/emulators/*` | `emu-kyty` (PS5), `emu-shadps4` (PS4), `emu-lichii` (Switch and Switch 2), `emu-pc` (PC games), `emu-steam` (Steam games). |
 | `plugins/services/*` | `playstation-store` (store art and details) and `release-catalog` (the Game Catalog). |
@@ -161,6 +162,7 @@ The core reaches the outside world through the traits in `crates/core/src/ports.
 | `Torrents` | `NoTorrents` | `torrents::RqbitTorrents` | `FakeTorrents` |
 | `Network` (VPNs) | `NoVpn` | none: a system plugin's VPN area takes its place (`PluginVpn`) | `FakeNetwork` |
 | `Archives` | `NoArchives` | `archives::HostArchives` | `FakeArchives` |
+| `ReleaseStore` | `MemoryReleases` | `launcher_release_store::DiskReleases` | `MemoryReleases` (the stand-in) |
 | `Clock` | `TokioClock` | `TokioClock` | `FakeClock` |
 
 `TokioSpawner` and `GroupTree` are real adapters, so they live in the core, in `process.rs`.
@@ -606,6 +608,8 @@ per area. `tests/tests/spans.rs` is its own binary. The seams, from the highest:
      real emulator plugin in its own seam file (`kyty.rs`, `shadps4.rs`, `lichii.rs`, `pc.rs`,
      `steam.rs`).
    - `contract::archives` on `FakeArchives` and on `HostArchives` (`crates/app/src/archives.rs`).
+   - `contract::release_store` on `MemoryReleases` (`crates/testkit/src/contract.rs`) and on
+     `DiskReleases` (`crates/release-store/src/lib.rs`).
    - `contract::process_tree` on `FakeProcessTree` and on `SystemProcesses` on Linux
      (`crates/app/src/processes.rs`).
    - `contract::windows` on `FakeWindows` and on `SystemWindows` in the opt-in desktop test

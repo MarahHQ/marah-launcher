@@ -6,7 +6,7 @@ for theme authors who already have a theme running; start with
 [writing-a-theme.md](writing-a-theme.md). Terms follow [the glossary](../../GLOSSARY.md).
 
 The contract is the crate `launcher-ui-api` (`crates/ui-api`). Its version is
-`UI_API_VERSION`, now `0.8.0` (`crates/ui-api/src/lib.rs`). A theme's `ui_api` range must
+`UI_API_VERSION`, now `0.10.0` (`crates/ui-api/src/lib.rs`). A theme's `ui_api` range must
 include it.
 
 ## Contents
@@ -65,7 +65,8 @@ bottom. `Vm.screen` is the screen on top. A theme keeps no screen of its own. It
 - Each screen on the stack keeps its own selected game. Home's is `Vm.home.selected`. The
   Library's is `Vm.home.library.selected`: until the Library opens, it is Home's. The Catalog's
   is in `Vm.catalog`. A card doesn't say whether it is selected: the grid's `selected`, an
-  index into its games, does. `Select` selects a game on the screen on top. `OpenGame` also selects the
+  index among the cards it shows, does. A grid's `games` holds only its window of those cards:
+  card `n` is `games[n - first]`, of the `shown` cards it lays out (`Games.card(n)` in the kit). `Select` selects a game on the screen on top. `OpenGame` also selects the
   game on the screen under its Game Hub, so Back comes back to the game.
 - `Vm.nav-direction` says which way the last move went, `forward` or `back`.
 - A running game is not a screen. `Vm.has-running` and `Vm.running` describe it, and the shell
@@ -195,6 +196,7 @@ A variant with a sub-enum takes that enum, written as JSON the same way. The doc
 | `RememberSearch` | Text. Keeps a recent search (`Library.recent`). Send it when a search is done, not at each key. |
 | `ForgetSearches` | None. Forgets the recent searches. |
 | `GridColumns` | `{"grid": "Library" or "Catalog", "columns": n}`. |
+| `GridWindow` | `{"grid": "Library" or "Catalog", "first": n, "count": n}`: the cards near the grid's screen. The view holds only those (`Library.games`, from `Library.first`). Until a grid sends it, the view holds the first page, or the page around a selected card past it. The kit's `GridScroll` says the cards in `near-cards`. |
 | `Session` | `{"Launch": key}`, `{"Stop": session}`, `{"ShowGame": session}`, `"ToggleFocus"`. |
 | `ReportResult` | `"ingame"`, `"menus"`, `"boots"`, `"nothing"`, or `null` for Not now. |
 | `Ratings` | Send ratings: `"Open"`, `{"Pick": key}` (picks a rating or leaves it out), `"Next"` (shows the first picked report), `"Send"` (opens the report on screen in the browser), `"Skip"` (sends nothing), `"Close"`. |
@@ -243,11 +245,15 @@ The other `Host` callbacks never reach the core. They go to the app shell (`UiRe
 | `open-download-folder(id)` | Opens a download's folder, once it is on disk. |
 | `play-trailer(url)`, `pause-trailer()`, `seek-trailer(seconds)`, `close-trailer()` | The trailer player. `play-trailer` takes `https://` only. `seek-trailer` goes back with a negative number. |
 | `pause-video()`, `seek-video(seconds)`, `video-volume(step)`, `video-track(kind)`, `close-video()` | The Media Library's player in the window. The command `Media Play` opens it. `video-volume` takes a step of 100, down when negative; `video-track` takes `audio` or `subtitles`. `close-video` keeps where the video stopped. |
-| `grid-window(grid, first, last)` | Says which cards of a grid (`"library"` or `"catalog"`) are on screen. Only the covers near them load. |
+| `grid-window(grid, first, last)` | Says which cards of a list (`"library"`, `"catalog"` or `"home"`) are on screen. Only the covers near them load. |
 | `quit()`, `restart()`, `log-out()` | Closes the launcher, starts it again, or ends the launcher's session. |
 
 A theme with a grid calls `grid-window` when the visible cards change. Until it calls, the host
-loads the covers near cards 0 to 29 (`Window::START` in `crates/ui-host/src/images.rs`).
+loads the covers near cards 0 to 29 of the grid on screen (`Window::START` in
+`crates/ui-host/src/images.rs`), and none of a grid on another screen. A grid keeps the window it
+said while another screen shows, such as a Game Hub opened from it. Home's list is `"home"`:
+the shell says the games it shows around `Games.shown` (the kit's `HomeCovers`). Until it says,
+the host loads the cover of Home's selected game and those beside it.
 
 ## Torrent actions
 
@@ -612,6 +618,26 @@ them, and hides its hints with the player's controls as it does with a trailer's
 `ui_api = "^0.9"`. A theme with its own copy of `kit/settings-rows.slint`, `kit/commands.slint`,
 `kit/folder-browser.slint` or `kit/shell.slint` takes the kit's changes to that file too.
 
+Version 0.10.0 holds only the cards near a grid's screen, so a big Catalog costs little memory:
+
+- `Library.games` (the Library's and the Catalog's) holds only the grid's window, the cards
+  near its screen: card `n` is `games[n - first]`. `Library.first` is the index of `games[0]`,
+  and `Library.shown` is how many cards the grid lays out, the pages shown so far. `selected`
+  and `matches` count among all the cards shown, and may be out of the window.
+- The grid says its window with the command `GridWindow` (`Cmd.grid-window(grid, first,
+  count)`). The kit's `Grid` says it as it scrolls (`near-first`, `near-count`).
+- The kit's `Games` gives `first`, `count`, `card(index)` and `held(index)`: a theme reads a
+  card with `Games.card(n)`, never `games[n]`. `Games.selected-key` is empty while the view
+  doesn't hold the selected card.
+- `Vm.home.covers`, the wall of covers behind the boot screen, is empty once the start is
+  ready.
+
+A theme built for 0.9 that uses the kit's `Grid` and `Games` needs no change but
+`ui_api = "^0.10"`. A theme that reads `Library.games[n]` itself reads `Games.card(n)`, and a
+grid of its own sends `GridWindow` as it scrolls. A theme with its own copy of
+`kit/games.slint`, `kit/grid.slint` or `kit/commands.slint` takes the kit's changes to that
+file too.
+
 #### Status icons
 
 The kit's `StatusBar` (`kit/status-bar.slint`) draws the tray items in the bar now, in the same
@@ -906,7 +932,10 @@ start = "sounds/start.wav"
 The host decodes PNG and JPEG, and shrinks an image to fit 1920×1080 (`MAX_WIDTH` and
 `MAX_HEIGHT` in `crates/ui-host/src/images.rs`). A missing or broken image stops the load with
 `ThemeError::Asset`. Game art comes from `Vm` (`GameCard.cover` and the like), not from
-`Assets`.
+`Assets`. The host holds game art only as big as the window shows it: a card's cover as big
+as a card, and a big picture (`detail.cover`, `detail.background`, screenshots) at most the
+window's size. For art that fills the window, use a big picture: a card's cover there looks
+soft.
 
 The built-in themes declare one image of the launcher: `logo-mark`, the gamepad alone, for the
 loading screen, the closing screen (`Overlays`) and the About card in Settings. Inside the

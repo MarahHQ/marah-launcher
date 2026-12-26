@@ -20,11 +20,24 @@ export global Games {
     // The sorts of the view on screen. The Catalog starts with Recently added.
     out property <[string]> sorts: root.catalog ? ["added", "title", "size", "smallest", "rating", "release", "compat"]
         : ["title", "played", "size", "rating", "release", "compat"];
+    // The games the view holds. A grid's view holds only its window, the cards near its
+    // screen: card `n` of the `count` shown is `games[n - first]` (`card`). Home's holds them all.
     out property <[GameCard]> games: root.catalog || root.library ? root.lib.games : Vm.home.games;
-    // The core's selection: an index into `games`, or -1 when the selected game isn't in them.
+    out property <int> first: root.catalog || root.library ? root.lib.first : 0;
+    out property <int> count: root.catalog || root.library ? root.lib.shown : Vm.home.games.length;
+    // The card at `index` of the `count` shown; out of the window, an empty card.
+    public pure function card(index: int) -> GameCard {
+        root.games[index - root.first]
+    }
+    // Whether the view holds the card at `index`: the keys can reach a card a moment before
+    // the grid's new window comes in.
+    public pure function held(index: int) -> bool {
+        index >= root.first && index < root.first + root.games.length
+    }
+    // The core's selection: an index among the cards shown, or -1 when the selected game isn't
+    // in them.
     out property <int> core-selected: root.catalog || root.library ? root.lib.selected : Vm.home.selected;
-    out property <string> core-key: root.core-selected >= 0 && root.core-selected < root.games.length
-        ? root.games[root.core-selected].key : "";
+    out property <string> core-key: root.held(root.core-selected) ? root.card(root.core-selected).key : "";
     // The theme's own selection: the game a key move went to, and its key.
     in-out property <int> cursor: -1;
     in-out property <string> cursor-key;
@@ -36,25 +49,25 @@ export global Games {
     // Counts the moves: the shell's timer starts again on each.
     in-out property <int> moves;
     // The cursor still points at its game: a new list of games makes it stale.
-    out property <bool> cursor-valid: root.moving && root.cursor >= 0 && root.cursor < root.games.length
-        && root.games[root.cursor].key == root.cursor-key;
-    // Index into `games`, or -1 when the selected game isn't in them.
+    out property <bool> cursor-valid: root.moving && root.held(root.cursor) && root.card(root.cursor).key == root.cursor-key;
+    // An index among the cards shown, or -1 when the selected game isn't in them.
     out property <int> selected: root.cursor-valid ? root.cursor : root.core-selected;
-    // The selected game's key, or "" when none is.
-    out property <string> selected-key: root.selected >= 0 && root.selected < root.games.length
-        ? root.games[root.selected].key : "";
+    // The selected game's key, or "" when none is or the view doesn't hold its card.
+    out property <string> selected-key: root.held(root.selected) ? root.card(root.selected).key : "";
     // The game the screen shows: the selected one, or the first.
     out property <int> shown: Math.max(root.selected, 0);
-    out property <bool> has-game: root.games.length > 0;
+    out property <bool> has-game: root.count > 0;
     // The shown game's details are loaded.
-    out property <bool> has-detail: root.has-game && Vm.has-detail && Vm.detail.key == root.games[root.shown].key;
+    out property <bool> has-detail: root.has-game && Vm.has-detail && Vm.detail.key == root.card(root.shown).key;
 
     // A key move to the game at `index`: the cursor moves now, the core hears of it later.
+    // A move past the cards the view holds stops at the last it holds, until the grid's new
+    // window comes in.
     public function select(index: int) {
         if (root.games.length == 0) { return; }
-        let at = Math.clamp(index, 0, root.games.length - 1);
+        let at = Math.clamp(index, root.first, root.first + root.games.length - 1);
         root.cursor = at;
-        root.cursor-key = root.games[at].key;
+        root.cursor-key = root.card(at).key;
         root.moving = true;
         root.sent = false;
         root.moves += 1;
@@ -136,4 +149,24 @@ export global Games {
             ? (sort == "title" ? 1 : sort == "size" ? 2 : sort == "smallest" ? 3 : sort == "rating" ? 4 : sort == "release" ? 5 : sort == "compat" ? 6 : 0)
             : (sort == "played" ? 1 : sort == "size" ? 2 : sort == "rating" ? 3 : sort == "release" ? 4 : sort == "compat" ? 5 : 0)
     }
+}
+
+// Tells the host which of Home's games the theme shows: the one shown (`Games.shown`), with
+// `before` games before it and `after` after it. The host loads the covers of those and of
+// their neighbours, and lets the others go: a large library keeps only a few covers in memory.
+// A shell puts one in. While the Library or the Catalog fills the window, `Games` holds the
+// grid's games, and the grid says its own window.
+export component HomeCovers {
+    in property <int> before: 0;
+    in property <int> after: 0;
+    property <int> shown: Games.catalog || Games.library ? -1 : Games.shown;
+    function report() {
+        if (root.shown >= 0) {
+            Host.grid-window("home", Math.max(0, root.shown - root.before), root.shown + root.after);
+        }
+    }
+    changed shown => { root.report(); }
+    changed before => { root.report(); }
+    changed after => { root.report(); }
+    init => { root.report(); }
 }

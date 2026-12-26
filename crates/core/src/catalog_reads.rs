@@ -5,12 +5,16 @@
 //! functions over the core, since a read crosses areas (the library, the downloads, the
 //! notices).
 
-use launcher_api::{Capability, Console, FactKind, GameDetails, GameFact, GameKey, PluginId, PluginKind};
+use std::sync::Arc;
+
+use launcher_api::{
+    Capability, Console, FactKind, GameDetails, GameFact, GameKey, PluginId, PluginKind, Release, ReleaseList,
+};
 
 use crate::app::Core;
 use crate::changes::Area;
 use crate::library::Detail;
-use crate::releases::{CatalogCopy, Offer, date_words, days_of, offers};
+use crate::releases::{CatalogCopy, Offer, date_words, days_of};
 
 /// Each turned-on emulator with each console it plays that is on, in load order: its single
 /// `console`, or each of its `[[consoles]]` the player has on. Only the first emulator for a
@@ -66,6 +70,86 @@ pub(crate) fn watch_catalogs(core: &Core) {
     });
 }
 
+/// Puts `releases` in the release store as the copy `name` of `catalog`, off the async threads,
+/// and gives their heads: of two with one id, the first. A store that can't keep them on disk
+/// keeps them in memory, and says so.
+async fn keep_releases(core: &Core, catalog: &Arc<str>, name: &str, releases: Vec<Release>) -> Vec<crate::ReleaseHead> {
+    let heads = crate::standing(&releases).map(crate::ReleaseHead::of).collect();
+    let store = core.kernel().ports().releases.clone();
+    let (at, name) = (catalog.clone(), name.to_owned());
+    match tokio::task::spawn_blocking(move || store.put(&at, &name, &releases)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => core.notices().problem(format!("The catalog {catalog} is kept in memory: {e}")),
+        Err(e) => core.notices().problem(format!("The catalog {catalog} can't be kept: {e}")),
+    }
+    heads
+}
+
+/// Has the release store forget every catalog but `kept`: a console turned off, or with no
+/// emulator now, and a plugin removed, also since the last run.
+async fn forget_others(core: &Core, kept: std::collections::HashSet<String>) {
+    let store = core.kernel().ports().releases.clone();
+    let forget = move || {
+        for catalog in store.catalogs().into_iter().filter(|c| !kept.contains(c)) {
+            store.forget(&catalog);
+        }
+    };
+    if let Err(e) = tokio::task::spawn_blocking(forget).await {
+        tracing::warn!(error = %e, "the release store didn't forget the catalogs gone");
+    }
+}
+
+/// The heads of the copy `name` of `catalog`, when the release store holds it.
+async fn stored_heads(core: &Core, catalog: &Arc<str>, name: &str) -> Option<Vec<crate::ReleaseHead>> {
+    if name.is_empty() {
+        return None;
+    }
+    let store = core.kernel().ports().releases.clone();
+    let (at, name) = (catalog.clone(), name.to_owned());
+    tokio::task::spawn_blocking(move || store.heads(&at, &name)).await.ok().flatten()
+}
+
+/// `service`'s catalog of `console`: its list with no releases, and their heads. From the
+/// release store when it holds the copy the plugin names; else the plugin's whole list, which
+/// the store then keeps. `Ok(None)` when the plugin has no catalog of `console`, and an error
+/// when the read failed (it raised a notice).
+async fn read_catalog(
+    core: &Core,
+    service: &PluginId,
+    releases: &Arc<dyn launcher_api::Releases>,
+    console: &Console,
+) -> Result<Option<(ReleaseList, Vec<crate::ReleaseHead>)>, ()> {
+    let kernel = core.kernel();
+    let catalog = CatalogCopy::name(service, console.as_str());
+    let header = match kernel.guard(service, "releases.header", releases.header(console)).await {
+        Ok(Some(header)) => header,
+        Ok(None) => return Ok(None),
+        Err(e) => {
+            core.notices().problem(e.to_string());
+            return Err(());
+        }
+    };
+    if let Some(heads) = stored_heads(core, &catalog, &header.copy).await {
+        return Ok(Some((header, heads)));
+    }
+    // A list with no name is the whole list.
+    let mut list = if header.copy.is_empty() {
+        header
+    } else {
+        match kernel.guard(service, "releases.releases", releases.releases(console)).await {
+            Ok(Some(list)) => list,
+            Ok(None) => return Ok(None),
+            Err(e) => {
+                core.notices().problem(e.to_string());
+                return Err(());
+            }
+        }
+    };
+    let whole = std::mem::take(&mut list.releases);
+    let heads = keep_releases(core, &catalog, &list.copy, whole).await;
+    Ok(Some((list, heads)))
+}
+
 /// Asks every catalog plugin for the catalog of each console an emulator plays, and
 /// groups the releases. Then asks each for its Catalog buttons (`catalog.action`): after the
 /// catalogs, so the plugin knows which consoles they are for.
@@ -76,7 +160,10 @@ pub(crate) async fn refresh_releases(core: &Core) {
     let kernel = core.kernel();
     let emulators = consoles(kernel);
     let mut copies = Vec::new();
+    let mut offers: Vec<Offer> = Vec::new();
     let mut buttons = Vec::new();
+    // The catalogs the release store keeps: those read now, and those whose read failed.
+    let mut kept = std::collections::HashSet::new();
     for (service, provided) in core.providers(Capability::Releases).await {
         let Some(releases) = provided.releases else { continue };
         for (emulator, console) in &emulators {
@@ -86,12 +173,16 @@ pub(crate) async fn refresh_releases(core: &Core) {
             if own_list && emulator != &service {
                 continue;
             }
-            match kernel.guard(&service, "releases.releases", releases.releases(console)).await {
-                Ok(Some(list)) => {
-                    copies.push(CatalogCopy { service: service.clone(), emulator: emulator.clone(), list })
-                }
-                Ok(None) => {}
-                Err(e) => core.notices().problem(e.to_string()),
+            // The store keeps the releases whole and the offers their heads; the copy keeps
+            // what the view and the next read need of them.
+            let read = read_catalog(core, &service, &releases, console).await;
+            if !matches!(read, Ok(None)) {
+                kept.insert(CatalogCopy::name(&service, console.as_str()).to_string());
+            }
+            if let Ok(Some((list, heads))) = read {
+                let copy = CatalogCopy::of(service.clone(), emulator.clone(), console.as_str(), list, &heads);
+                offers.extend(crate::releases::offers(&copy, heads));
+                copies.push(copy);
             }
         }
         if let Some(slots) = &provided.slots {
@@ -102,7 +193,7 @@ pub(crate) async fn refresh_releases(core: &Core) {
             }
         }
     }
-    let offers: Vec<Offer> = copies.iter().flat_map(offers).collect();
+    forget_others(core, kept).await;
     let installed = crate::library_reads::installed_offers(core, core.library().snapshot().library(), &offers);
     // Off the Catalog, a render while the grid over the new offers is built shows the grid kept:
     // with none kept yet, the one over the offers before, which costs little to build.
@@ -114,6 +205,16 @@ pub(crate) async fn refresh_releases(core: &Core) {
         core.keep_catalog_grid();
     }
     let added = core.library().set_catalogs(copies, buttons, offers, installed);
+    // An offer's details hold its releases from the copy before: read them again from this one.
+    let read: Vec<GameKey> = {
+        let library = core.library().snapshot();
+        library.records().filter(|(_, d)| d.is_some_and(|d| !d.releases.is_empty())).map(|(k, _)| k.clone()).collect()
+    };
+    for key in read {
+        if let Err(e) = crate::library_reads::load_detail(core, &key).await {
+            tracing::warn!(game = %key, error = %e, "an offer's details didn't load again");
+        }
+    }
     // Off the Catalog its grid stands, kept: kept before the app hears of the new catalogs, a
     // render in between doesn't build the whole grid on the UI thread.
     if core.state().stack.route() != &crate::app::Route::Catalog {
@@ -270,12 +371,15 @@ async fn refresh_store_installs(core: &Core) {
 
 /// An offer's Game Hub: the words and facts of its best release (see
 /// [`crate::ownership::Ownership::best_release`]), with how many share it and when the catalog counted them.
-pub(crate) fn offer_detail(core: &Core, offer: &Offer) -> Detail {
+pub(crate) fn offer_detail(core: &Core, offer: &Offer, releases: Vec<launcher_api::Release>) -> Detail {
     let best = {
         let library = core.library().snapshot();
         let (torrents, installs) = (core.torrents().snapshot(), core.installs().snapshot());
         crate::ownership::Ownership::new(&library, &torrents.jobs, &installs).best_release(offer).clone()
     };
+    // The rest of the best release, whole: none when the store lost it.
+    let body = releases.iter().find(|r| r.id == best.id);
+    let no_facts = Vec::new();
     let mut facts = Vec::new();
     let mut fact = |id: &str, label: &str, value: &str| {
         if !value.is_empty() {
@@ -289,23 +393,29 @@ pub(crate) fn offer_detail(core: &Core, offer: &Offer) -> Detail {
     }
     // The catalog's facts, in its order. The genre words and the compatibility tier show
     // elsewhere.
-    for f in best.facts.iter().filter(|f| !matches!(f.kind, FactKind::Genre | FactKind::Compatibility)) {
+    for f in body
+        .map_or(&no_facts, |b| &b.facts)
+        .iter()
+        .filter(|f| !matches!(f.kind, FactKind::Genre | FactKind::Compatibility))
+    {
         let value = if f.kind == FactKind::ReleaseDate { date_words(&f.value) } else { f.value.clone() };
         fact(f.kind.id(), &f.label, &value);
     }
     // The catalog's counts, not live ones.
     let count = |n: Option<u64>| n.map_or_else(|| "Unknown".to_owned(), |n| n.to_string());
     fact("seeders", "Sharing it (seeders)", &count(best.seeders));
-    fact("leechers", "Getting it (leechers)", &count(best.leechers));
+    fact("leechers", "Getting it (leechers)", &count(body.and_then(|b| b.leechers)));
     let counted = match best.counted_at.get(..10).filter(|d| days_of(d).is_some()) {
         Some(day) => format!("{} · not live", date_words(day)),
         None => "Date unknown".to_owned(),
     };
     fact("counted", "Counted", &counted);
-    Detail::of(GameDetails {
+    let developer = body.map(|b| b.fact_text(FactKind::Developer).to_owned()).filter(|d| !d.is_empty());
+    let description = body.map(|b| b.description.clone()).unwrap_or_default();
+    let mut detail = Detail::of(GameDetails {
         summary: offer.entry.summary.clone(),
-        description: best.description.clone(),
-        developer: Some(best.fact_text(FactKind::Developer).to_owned()).filter(|d| !d.is_empty()),
+        description,
+        developer,
         genres: Vec::new(),
         size_bytes: best.size_bytes,
         background: None,
@@ -313,7 +423,9 @@ pub(crate) fn offer_detail(core: &Core, offer: &Offer) -> Detail {
         folder: None,
         also: Vec::new(),
         uninstall_link: None,
-    })
+    });
+    detail.releases = releases;
+    detail
 }
 
 /// Asks the stores about the games on the Catalog's shown pages that they haven't

@@ -11,6 +11,7 @@
 //!   and one without.
 //! - Run [`torrents`] on a [`Torrents`] adapter, with a fixture that serves a torrent and makes
 //!   the adapter, again after a restart.
+//! - Run [`release_store`] on an empty [`ReleaseStore`].
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -22,8 +23,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use launcher_api::*;
 use launcher_core::{
-    ArchiveError, ArchiveKind, Archives, Command, Escape, ProcessTree, SessionCmd, TorrentStats, Torrents,
-    TransferState, UNPACK_SPARE, Windows,
+    ArchiveError, ArchiveKind, Archives, Command, Escape, ProcessTree, ReleaseHead, ReleaseStore, SessionCmd,
+    TorrentStats, Torrents, TransferState, UNPACK_SPARE, Windows,
 };
 
 use crate::TestCore;
@@ -667,4 +668,112 @@ fn within_secs(secs: u64, done: impl Fn() -> bool) -> bool {
         std::thread::sleep(Duration::from_millis(20));
     }
     true
+}
+
+/// A release with every field set, its store data and facts too: what a store keeps must come
+/// back whole.
+pub fn full_release(id: &str) -> Release {
+    let image = |n: &str| ImageSource::Url(format!("https://art.example/{id}/{n}.png"));
+    Release {
+        id: id.to_owned(),
+        topic: format!("topic-{id}"),
+        title_id: "PPSA01234".into(),
+        title_ids: vec!["PPSA01234".into(), "PPSA05678".into()],
+        platform: "PS5".into(),
+        system: "PS5".into(),
+        title: format!("Game {id}"),
+        version: "v1.02".into(),
+        region: "EUR".into(),
+        size_bytes: Some(13_249_974_886),
+        added: "2026-10-07T13:55:12+00:00".into(),
+        description: "A long description, with \"quotes\", and many words.".repeat(8),
+        torrent: format!("magnet:?xt=urn:btih:{id}"),
+        seeders: Some(42),
+        leechers: Some(7),
+        counted_at: "2026-10-08".into(),
+        image_urls: vec![format!("https://art.example/{id}/a.jpg"), format!("https://art.example/{id}/b.jpg")],
+        store: "PPSA01234".into(),
+        hidden: true,
+        favorite: true,
+        metadata: Some(GameMetadata {
+            title: format!("Game {id}"),
+            description: "The store's words.".into(),
+            tagline: "One line.".into(),
+            publisher: "A Publisher".into(),
+            genres: vec!["Action".into(), "Racing".into()],
+            release: "2026-03-04".into(),
+            rating: Some(Rating { score: 4.5, total: 1200 }),
+            age_rating: "PEGI 12".into(),
+            icon: Some(image("icon")),
+            cover: Some(ImageSource::Asset(RelPath::new("covers/1.png").unwrap())),
+            background: Some(ImageSource::Folder(HostPath::new("games", 1, RelPath::new("art/bg.png").unwrap()))),
+            logo: Some(image("logo")),
+            screenshots: vec![image("s1"), image("s2")],
+            store_url: "https://store.example/game".into(),
+            trailer: "https://video.example/trailer.mp4".into(),
+        }),
+        facts: vec![
+            Fact::new(FactKind::Genre, "Genre", "Action"),
+            Fact { url: "https://compat.example/1".into(), ..Fact::new(FactKind::Compatibility, "Tested", "Playable") },
+        ],
+        install_warning: Some("Needs the 1.02 update.".into()),
+    }
+}
+
+/// What the core relies on from a [`ReleaseStore`] (ADR 0008): a copy comes back as put, by its
+/// name only, with its heads in order; a release comes back whole, by key; a new copy takes the
+/// old one's place; of two releases with one id, the first stands; a catalog it forgets is
+/// gone; and it names the catalogs it holds. `store` starts empty.
+pub fn release_store(store: &dyn ReleaseStore) {
+    let (a, b, c) = (full_release("aa"), full_release("bb"), full_release("cc"));
+    let mut twin = full_release("aa");
+    twin.title = "Another release of one id".into();
+    assert!(store.heads("svc/PS5", "v1").is_none(), "contract release store: an empty store holds no copy");
+    assert!(store.catalogs().is_empty(), "contract release store: an empty store names no catalog");
+    store.put("svc/PS5", "v1", &[a.clone(), b.clone(), twin]).expect("contract release store: put");
+    store.put("svc/PS4", "v9", std::slice::from_ref(&c)).expect("contract release store: put");
+    let named = |store: &dyn ReleaseStore| {
+        let mut names = store.catalogs();
+        names.sort();
+        names
+    };
+    assert_eq!(named(store), ["svc/PS4", "svc/PS5"], "contract release store: it names each catalog it holds");
+
+    let heads = store.heads("svc/PS5", "v1").expect("contract release store: the copy put comes back");
+    assert_eq!(
+        heads,
+        [ReleaseHead::of(&a), ReleaseHead::of(&b)],
+        "contract release store: the heads in order, the first of an id"
+    );
+    assert!(store.heads("svc/PS5", "v2").is_none(), "contract release store: another copy's name finds nothing");
+    assert_eq!(
+        store.releases("svc/PS5", &["bb", "zz", "aa"]),
+        [b.clone(), a.clone()],
+        "contract release store: whole, by key, in order"
+    );
+    assert_eq!(
+        store.releases("svc/PS4", &["cc"]),
+        std::slice::from_ref(&c),
+        "contract release store: each catalog keeps its own"
+    );
+    assert!(store.releases("svc/PS4", &["aa"]).is_empty(), "contract release store: no release of another catalog");
+
+    store.put("svc/PS5", "v2", std::slice::from_ref(&c)).expect("contract release store: put");
+    assert!(store.heads("svc/PS5", "v1").is_none(), "contract release store: a new copy takes the old one's place");
+    assert_eq!(store.heads("svc/PS5", "v2"), Some(vec![ReleaseHead::of(&c)]));
+    assert!(store.releases("svc/PS5", &["aa"]).is_empty(), "contract release store: the old copy's releases go");
+
+    store.forget("svc/PS5");
+    assert!(store.heads("svc/PS5", "v2").is_none(), "contract release store: a catalog forgotten is gone");
+    assert!(store.releases("svc/PS5", &["cc"]).is_empty());
+    assert_eq!(store.releases("svc/PS4", &["cc"]), [c], "contract release store: forgetting one keeps the rest");
+    assert_eq!(named(store), ["svc/PS4"], "contract release store: it names no catalog it forgot");
+}
+
+#[cfg(test)]
+mod release_store_tests {
+    #[test]
+    fn the_store_in_memory_keeps_the_contract() {
+        super::release_store(&launcher_core::MemoryReleases::default());
+    }
 }

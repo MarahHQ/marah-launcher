@@ -744,6 +744,9 @@ impl SystemOpener {
 
     /// Starts `command`, which runs `program`, as [`Self::spawn`] does.
     fn run(what: &str, program: &str, mut command: Command) -> Result<(), String> {
+        for name in launcher_core::own_env() {
+            command.env_remove(name);
+        }
         let mut opener = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())

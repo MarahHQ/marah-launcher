@@ -179,6 +179,10 @@ pub struct ReleaseList {
     pub host: String,
     /// Why the fetch didn't give the list, for a cached or bundled copy when an address is set.
     pub problem: Option<String>,
+    /// The name of this copy of the list: two lists of one name have the same releases. It
+    /// covers each input that changes the list, its settings too. Empty when the plugin can't
+    /// say: the host then asks for the whole list each time. Since API 0.9.1.
+    pub copy: String,
 }
 
 /// The topic of the [`crate::Event::Custom`] a [`Releases`] plugin publishes when its catalogs
@@ -192,6 +196,15 @@ pub trait Releases: Send + Sync {
     /// The catalog for `console`, the console an emulator's manifest names (`PS5`, `PS4`,
     /// `PC`). `None` when this plugin has no catalog for it.
     async fn releases(&self, console: &Console) -> PluginResult<Option<ReleaseList>>;
+
+    /// The catalog for `console` with no releases, and the name of its copy
+    /// ([`ReleaseList::copy`]): the host asks for the releases only when it holds no copy of
+    /// that name. It counts as an ask, as [`Self::releases`] does. A list with no name is the
+    /// whole list: the default, [`Self::releases`] as it is. Since API 0.9.1.
+    async fn header(&self, console: &Console) -> PluginResult<Option<ReleaseList>> {
+        let list = self.releases(console).await?;
+        Ok(list.map(|list| ReleaseList { copy: String::new(), ..list }))
+    }
 
     /// For a catalog whose store installs its releases: the installs the store is doing now,
     /// started from Marah Launcher or in the store itself. The host shows them in Downloads while they

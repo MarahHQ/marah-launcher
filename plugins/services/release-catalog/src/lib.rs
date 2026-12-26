@@ -501,9 +501,14 @@ struct Catalogs {
     /// The catalog sources fetched from the sources address: `sources/`, a folder of its own,
     /// so no console's catalog file can take their place.
     kept_sources: CopyStore,
-    /// Each console's catalog as read last, by file name, with the copy it came from: a
-    /// catalog file can be megabytes, and is read once per copy.
-    parsed: Mutex<HashMap<String, (String, Arc<ReleaseList>)>>,
+    /// Each copy's version and time, by its name ([`Catalogs::named`]), as its file says: what
+    /// [`Releases::header`] tells with no catalog file read. The plugin keeps no list it read:
+    /// the core keeps the releases (ADR 0008), and asks again only for a copy it doesn't hold.
+    times: Mutex<HashMap<String, (String, String)>>,
+    /// The kept copies that read, by name: the base copy is one of them without being read
+    /// again. And each console's bundled copy's name, from the top of its file.
+    readable: Mutex<std::collections::HashSet<String>>,
+    bundled_copies: Mutex<HashMap<String, String>>,
     /// What the core asked for, and **Refresh now**.
     asks: Mutex<Asks>,
     /// The hold and the reason of the sources fetch, and of each console's fetch and refresh.
@@ -536,9 +541,8 @@ struct Asks {
 
 /// A console's catalog with no refresh: see [`Catalogs::base`].
 struct Base {
-    list: Arc<ReleaseList>,
     /// Which copy: `bundled:<time>` for the bundled copy, else the name [`Catalogs::kept_copy`]
-    /// gives. A refresh is of this copy.
+    /// gives. A refresh is of this copy. [`Catalogs::base_list`] reads its releases.
     copy: String,
     source: ReleaseSource,
     host: String,
@@ -566,7 +570,9 @@ impl Catalogs {
             refreshed: store("refreshed"),
             kept_sources: store("sources"),
             ctx,
-            parsed: Mutex::new(HashMap::new()),
+            times: Mutex::new(HashMap::new()),
+            readable: Mutex::new(std::collections::HashSet::new()),
+            bundled_copies: Mutex::new(HashMap::new()),
             asks: Mutex::new(Asks::default()),
             schedule: Mutex::new(Schedule::new(timing)),
             wake,
@@ -591,6 +597,13 @@ impl Catalogs {
         self.schedule.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// The core asked for the catalog of `console`.
+    fn asked(&self, console: &Console) {
+        let mut asks = self.asks();
+        asks.asked.insert(console.clone());
+        asks.asking.insert(console.clone());
+    }
+
     /// Tells the core the catalogs changed: it asks for them again.
     fn changed(&self) {
         if let Err(e) = self.ctx.events().publish(RELEASES_CHANGED, Value::Null) {
@@ -609,29 +622,34 @@ impl Catalogs {
         self.asks().asked.iter().filter(|c| settings.shows(c)).cloned().collect()
     }
 
-    /// The catalog in `copy`, read from `bytes` unless it was read before.
-    fn read_once(
-        &self,
-        console: &str,
-        copy: &str,
-        bytes: impl FnOnce() -> Option<Vec<u8>>,
-    ) -> Result<Arc<ReleaseList>, String> {
-        if let Some(list) = self.cached(console, copy) {
-            return Ok(list);
+    /// The catalog of the copy `copy`, read from `bytes`. Its version and time are kept.
+    fn read_once(&self, console: &str, copy: &str, bytes: &[u8]) -> Result<Arc<ReleaseList>, String> {
+        let list = read(bytes, console, &self.forums)?;
+        self.note_times(copy, &list);
+        Ok(Arc::new(list))
+    }
+
+    /// Keeps the version and the time of the copy `copy`, which `list` is.
+    fn note_times(&self, copy: &str, list: &ReleaseList) {
+        let times = (list.version.clone(), list.updated.clone());
+        self.times.lock().unwrap_or_else(|p| p.into_inner()).insert(copy.to_owned(), times);
+    }
+
+    /// The version and the time of the copy `copy`, from `bytes` unless they are known. The
+    /// file's topics are skipped, not read.
+    fn times_of(&self, copy: &str, bytes: impl FnOnce() -> Option<Vec<u8>>) -> Option<(String, String)> {
+        if let Some(times) = self.times.lock().unwrap_or_else(|p| p.into_inner()).get(copy) {
+            return Some(times.clone());
         }
-        let list = Arc::new(read(&bytes().ok_or("the copy is gone")?, console, &self.forums)?);
-        self.remember(console, copy, list.clone());
-        Ok(list)
+        let read = topic::CatalogTimes::read(&bytes()?).ok()?;
+        let times = (read.version(), read.updated());
+        self.times.lock().unwrap_or_else(|p| p.into_inner()).insert(copy.to_owned(), times.clone());
+        Some(times)
     }
 
-    /// The catalog read last at `slot`, when it is of `copy`.
-    fn cached(&self, slot: &str, copy: &str) -> Option<Arc<ReleaseList>> {
-        let parsed = self.parsed.lock().unwrap_or_else(|p| p.into_inner());
-        parsed.get(slot).filter(|(read_from, _)| read_from == copy).map(|(_, list)| list.clone())
-    }
-
-    fn remember(&self, slot: &str, copy: &str, list: Arc<ReleaseList>) {
-        self.parsed.lock().unwrap_or_else(|p| p.into_inner()).insert(slot.to_owned(), (copy.to_owned(), list));
+    /// The name the core knows a copy by: the copy, and the settings that change the list.
+    fn named(copy: &str, settings: &Settings) -> String {
+        format!("{copy}|images:{}", if settings.hide_without_images { "shown only" } else { "all" })
     }
 
     /// Which kept copy of a console's catalog this is, for [`Catalogs::read_once`] and as a
@@ -645,15 +663,6 @@ impl Catalogs {
     async fn kept_catalog(&self, console: &str) -> Option<Kept> {
         let kept: Kept = self.fetched.latest(console).await?;
         self.fetched.path(console, &kept.body).is_ok().then_some(kept)
-    }
-
-    async fn read_kept(&self, console: &str, kept: &Kept) -> Result<Arc<ReleaseList>, String> {
-        let copy = Self::kept_copy(kept);
-        let bytes = match self.cached(console, &copy) {
-            Some(list) => return Ok(list),
-            None => self.fetched.read(console, &kept.body).await?,
-        };
-        self.read_once(console, &copy, || Some(bytes))
     }
 
     /// Fetches `url`, the address of the catalog named `console`, and keeps the copy when it
@@ -680,7 +689,7 @@ impl Catalogs {
             .map_err(|e| format!("could not keep the {console} catalog: {e}"))?;
         if !same {
             // Always this answer's own reading: an earlier copy may have the same name.
-            self.remember(console, &Self::kept_copy(&kept), Arc::new(list));
+            self.note_times(&Self::kept_copy(&kept), &list);
             let keep = [kept.body.as_str(), before.as_ref().map_or("", |b| b.body.as_str())];
             self.fetched.prune(console, &keep).await;
         }
@@ -800,10 +809,67 @@ impl Catalogs {
         }
     }
 
+    /// The name of the bundled copy of the catalog named `console`: `bundled:<time>`, the time
+    /// at the top of its file, read once.
+    fn bundled_copy(&self, console: &str) -> Option<String> {
+        let mut names = self.bundled_copies.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(copy) = names.get(console) {
+            return Some(copy.clone());
+        }
+        let name = format!("{console}.json");
+        let (_, bytes) = BUNDLED.iter().find(|(n, _)| *n == name)?;
+        let read = topic::CatalogTimes::read(bytes).ok()?;
+        let copy = format!("bundled:{}", read.updated());
+        names.insert(console.to_owned(), copy.clone());
+        // Its times too: a header of the bundled copy then reads nothing.
+        self.times.lock().unwrap_or_else(|p| p.into_inner()).insert(copy.clone(), (read.version(), read.updated()));
+        Some(copy)
+    }
+
+    /// Whether the kept copy `kept` of the catalog named `console` reads: once, then known. A
+    /// copy read whole when it was fetched; here only its times are, not its topics, so a start
+    /// with the core holding the copy reads no catalog. A copy whose topics don't read then
+    /// gives the bundled copy in its place ([`Self::base_list`]).
+    async fn reads(&self, console: &str, kept: &Kept) -> bool {
+        let copy = Self::kept_copy(kept);
+        if self.readable.lock().unwrap_or_else(|p| p.into_inner()).contains(&copy) {
+            return true;
+        }
+        let known = self.times.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&copy);
+        let bytes = if known { None } else { self.fetched.read(console, &kept.body).await.ok() };
+        let reads = self.times_of(&copy, || bytes).is_some();
+        if reads {
+            self.readable.lock().unwrap_or_else(|p| p.into_inner()).insert(copy);
+        }
+        reads
+    }
+
+    /// The releases of the base copy `base` of the catalog named `console`, read once while it
+    /// is the copy shown.
+    async fn base_list(&self, console: &str, base: &Base) -> Option<Arc<ReleaseList>> {
+        if base.copy.starts_with("bundled:") {
+            return self.bundled(console);
+        }
+        let read = match self.base_bytes(console, &base.copy).await {
+            Ok(bytes) => self.read_once(console, &base.copy, &bytes),
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(list) => Some(list),
+            // The kept copy read before but not now: the bundled copy stands for it, as when it
+            // never read.
+            Err(_) => {
+                self.readable.lock().unwrap_or_else(|p| p.into_inner()).remove(&base.copy);
+                self.bundled(console)
+            }
+        }
+    }
+
     fn bundled(&self, console: &str) -> Option<Arc<ReleaseList>> {
         let name = format!("{console}.json");
         let (_, bytes) = BUNDLED.iter().find(|(n, _)| *n == name)?;
-        match self.read_once(console, "bundled", || Some(bytes.to_vec())) {
+        let copy = self.bundled_copy(console)?;
+        match self.read_once(console, &copy, bytes) {
             Ok(list) => Some(list),
             Err(e) => {
                 // A test checks every bundled file, so this is a broken build.
@@ -819,11 +885,41 @@ impl Catalogs {
     async fn list(&self, console: &str, settings: &Settings) -> Option<ReleaseList> {
         let base = self.base(console, settings).await?;
         let refreshed = match self.refreshed_meta(console).await {
-            Some(meta) if settings.refresh_from_forums => self.read_refreshed(console, &meta).await.ok(),
+            Some(meta) if settings.refresh_from_forums => {
+                self.read_refreshed(console, &meta).await.ok().map(|list| (Self::refreshed_copy(&meta), list))
+            }
             _ => None,
         };
-        let list = refreshed.unwrap_or(base.list);
-        Some(ReleaseList { source: base.source, host: base.host, problem: base.problem, ..(*list).clone() })
+        // The refreshed copy stands for the base copy. A refresh reads the base copy's file again.
+        let (copy, list) = match refreshed {
+            Some(refreshed) => refreshed,
+            None => (base.copy.clone(), self.base_list(console, &base).await?),
+        };
+        // No one else holds the list: it is read for this call.
+        let list = Arc::try_unwrap(list).unwrap_or_else(|list| (*list).clone());
+        let copy = Self::named(&copy, settings);
+        Some(ReleaseList { source: base.source, host: base.host, problem: base.problem, copy, ..list })
+    }
+
+    /// The catalog named `console` with no releases, and its copy's name: as [`Self::list`]
+    /// gives it, with no catalog file read but for the times of a copy read first.
+    async fn header_of(&self, console: &str, settings: &Settings) -> Option<ReleaseList> {
+        let base = self.base(console, settings).await?;
+        let refreshed = self.refreshed_meta(console).await.filter(|_| settings.refresh_from_forums);
+        let copy = refreshed.as_ref().map_or_else(|| base.copy.clone(), Self::refreshed_copy);
+        // The copy's file, only when its times aren't known yet.
+        let known = self.times.lock().unwrap_or_else(|p| p.into_inner()).contains_key(&copy);
+        let bytes = match (&refreshed, known) {
+            (_, true) => None,
+            (Some(meta), false) => self.refreshed.read(console, &meta.body).await.ok(),
+            (None, false) => self.base_bytes(console, &base.copy).await.ok(),
+        };
+        let times = self.times_of(&copy, || bytes);
+        // A copy whose times don't read: the whole list, as `list` reads it.
+        let Some((version, updated)) = times else { return self.list(console, settings).await };
+        let copy = Self::named(&copy, settings);
+        let (source, host, problem) = (base.source, base.host, base.problem);
+        Some(ReleaseList { releases: Vec::new(), source, version, updated, host, problem, copy })
     }
 
     /// The catalog named `console` with no refresh, and which copy it is. It doesn't fetch:
@@ -831,21 +927,19 @@ impl Catalogs {
     /// refresh task fetches (see [`Catalogs::fetch_due`]).
     async fn base(&self, console: &str, settings: &Settings) -> Option<Base> {
         let Some(url) = catalog_url(settings, console) else {
-            let list = self.bundled(console)?;
-            let copy = format!("bundled:{}", list.updated);
-            return Some(Base { list, copy, source: ReleaseSource::Bundled, host: String::new(), problem: None });
+            let copy = self.bundled_copy(console)?;
+            return Some(Base { copy, source: ReleaseSource::Bundled, host: String::new(), problem: None });
         };
         let host = https_host(&url).unwrap_or_default();
         let problem = self.schedule().why(&Key::Fetch(console.to_owned()), Some(&url)).map(str::to_owned);
         if let Some(kept) = self.kept_catalog(console).await.filter(|k| k.url == url)
-            && let Ok(list) = self.read_kept(console, &kept).await
+            && self.reads(console, &kept).await
         {
             let source = if problem.is_some() { ReleaseSource::Cached } else { ReleaseSource::Fetched };
-            return Some(Base { list, copy: Self::kept_copy(&kept), source, host, problem });
+            return Some(Base { copy: Self::kept_copy(&kept), source, host, problem });
         }
-        let list = self.bundled(console)?;
-        let copy = format!("bundled:{}", list.updated);
-        Some(Base { list, copy, source: ReleaseSource::Bundled, host, problem })
+        let copy = self.bundled_copy(console)?;
+        Some(Base { copy, source: ReleaseSource::Bundled, host, problem })
     }
 
     /// When the copy of the catalog named `console` from `url` was fetched. `None` with no such
@@ -1106,11 +1200,8 @@ impl Catalogs {
         // Not under `console`: the base copy is kept there.
         let slot = format!("{console}.refreshed");
         let copy = Self::refreshed_copy(meta);
-        let bytes = match self.cached(&slot, &copy) {
-            Some(list) => return Ok(list),
-            None => self.refreshed.read(console, &meta.body).await?,
-        };
-        self.read_once(&slot, &copy, || Some(bytes))
+        let bytes = self.refreshed.read(console, &meta.body).await?;
+        self.read_once(&slot, &copy, &bytes)
     }
 
     /// The bytes of the base copy `copy` of the catalog named `console`.
@@ -1205,7 +1296,7 @@ impl Catalogs {
             .await
             .map_err(|e| format!("could not keep the refreshed {console} catalog: {e}"))?;
         // Always this refresh's own reading: an earlier copy may have the same name.
-        self.remember(&format!("{console}.refreshed"), &Self::refreshed_copy(&meta), Arc::new(list));
+        self.note_times(&Self::refreshed_copy(&meta), &list);
         let keep = [meta.body.as_str(), before.as_ref().map_or("", |b| b.body.as_str())];
         self.refreshed.prune(console, &keep).await;
         self.ctx.log().info(&format!(
@@ -1219,11 +1310,7 @@ impl Catalogs {
 #[async_trait]
 impl Releases for Catalogs {
     async fn releases(&self, console: &Console) -> PluginResult<Option<ReleaseList>> {
-        {
-            let mut asks = self.asks();
-            asks.asked.insert(console.clone());
-            asks.asking.insert(console.clone());
-        }
+        self.asked(console);
         let settings = self.settings().await;
         if !settings.shows(console) {
             return Ok(None);
@@ -1237,6 +1324,19 @@ impl Releases for Catalogs {
         // The task fetches the catalog address and refreshes, if either is due.
         self.wake.notify_one();
         Ok(list)
+    }
+
+    /// An ask, as [`Self::releases`] is: it marks the console asked, and the task fetches and
+    /// refreshes, if either is due.
+    async fn header(&self, console: &Console) -> PluginResult<Option<ReleaseList>> {
+        self.asked(console);
+        let settings = self.settings().await;
+        if !settings.shows(console) {
+            return Ok(None);
+        }
+        let header = self.header_of(&console.file_name(), &settings).await;
+        self.wake.notify_one();
+        Ok(header)
     }
 }
 
@@ -1438,6 +1538,25 @@ mod tests {
             let list = read(bytes, console, &forums()).unwrap_or_else(|e| panic!("{console}: {e}"));
             assert!(!list.releases.is_empty(), "{console}");
         }
+    }
+
+    /// A copy's name comes from the top of its file alone: the same time as reading it whole
+    /// gives, so a refreshed copy saved before still finds its base copy.
+    #[test]
+    fn a_copy_is_named_by_the_top_of_its_file_as_by_the_whole_file() {
+        let files = BUNDLED.iter().map(|(n, b)| (n.trim_end_matches(".json"), *b)).chain([
+            ("ps5", include_bytes!("../samples/ps5.json").as_slice()),
+            ("pc", include_bytes!("../samples/pc.json").as_slice()),
+        ]);
+        for (console, bytes) in files {
+            let whole = read(bytes, console, &forums()).unwrap().updated;
+            assert!(!whole.is_empty(), "{console} has a time");
+            assert_eq!(topic::CatalogTimes::read(bytes).unwrap().updated(), whole, "{console}");
+        }
+        let both = br#"{ "collected_at": " 2026-01-01 ", "refreshed_at": "2026-02-02", "topics": [] }"#;
+        assert_eq!(topic::CatalogTimes::read(both).unwrap().updated(), "2026-02-02");
+        let collected = br#"{ "collected_at": " 2026-01-01 ", "refreshed_at": " ", "topics": 5 }"#;
+        assert_eq!(topic::CatalogTimes::read(collected).unwrap().updated(), "2026-01-01");
     }
 
     #[test]

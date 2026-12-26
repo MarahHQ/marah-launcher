@@ -887,6 +887,8 @@ pub(crate) struct Ports {
     pub drives: Arc<dyn DriveSpace>,
     pub torrents: Arc<dyn Torrents>,
     pub archives: Arc<dyn Archives>,
+    /// The catalogs' releases, by id (ADR 0008).
+    pub releases: Arc<dyn crate::ReleaseStore>,
     pub clock: Arc<dyn Clock>,
     /// "Download only through a VPN", over the `Network` port the app plugged in until a
     /// system plugin provides the VPNs.

@@ -633,11 +633,14 @@ async fn the_catalog_s_search_runs_once_a_change_and_never_for_a_page_a_move_or_
     let t = offering("emu-kyty", "PS5", many(130), false).await;
     let searches = || t.core.timings().catalog_searches;
     let grid = t.core.view().catalog.games;
-    assert_eq!((grid.total, grid.games.len()), (130, launcher_core::GRID_PAGE));
+    assert_eq!((grid.total, grid.shown, grid.games.len()), (130, launcher_core::GRID_PAGE, launcher_core::GRID_PAGE));
     let opened = searches();
 
     t.core.dispatch(Command::CatalogMore).await.unwrap();
-    assert_eq!(t.core.view().catalog.games.games.len(), 2 * launcher_core::GRID_PAGE, "the next page");
+    let grid = t.core.view().catalog.games;
+    assert_eq!(grid.shown, 2 * launcher_core::GRID_PAGE, "the next page");
+    // No theme said a window: the view holds the first page of the cards shown.
+    assert_eq!((grid.first, grid.games.len()), (0, launcher_core::GRID_PAGE), "the cards of one page");
     for card in t.core.view().catalog.games.games.iter().take(5) {
         t.core.dispatch(Command::Select(card.key.parse().unwrap())).await.unwrap();
     }

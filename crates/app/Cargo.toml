@@ -17,6 +17,7 @@ futures.workspace = true
 gilrs.workspace = true
 launcher-api.workspace = true
 launcher-core.workspace = true
+launcher-release-store.workspace = true
 launcher-ui-api.workspace = true
 launcher-ui-host.workspace = true
 reqwest.workspace = true

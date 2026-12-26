@@ -11,6 +11,36 @@ use launcher_api::serde::de::DeserializeOwned;
 use launcher_api::serde::{Deserialize, Deserializer, Serialize};
 use launcher_api::serde_json::{Map, Number, Value};
 
+/// The times at the top of a catalog file, read without its topics: enough to name a copy.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(crate = "launcher_api::serde")]
+pub struct CatalogTimes {
+    /// The catalog's own version.
+    #[serde(default, deserialize_with = "lenient")]
+    pub version: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub collected_at: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    pub refreshed_at: Option<String>,
+}
+
+impl CatalogTimes {
+    /// The times of the catalog file `bytes`. Its topics are skipped, not kept.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        launcher_api::serde_json::from_slice(bytes).map_err(|e| format!("not a catalog file: {e}"))
+    }
+
+    /// The catalog's own version, as a list gives it.
+    pub fn version(&self) -> String {
+        crate::format::text(&self.version)
+    }
+
+    /// When the file was last made: see [`crate::format::updated`].
+    pub fn updated(&self) -> String {
+        crate::format::updated(&self.refreshed_at, &self.collected_at)
+    }
+}
+
 /// A catalog file, as the catalog collector writes it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(crate = "launcher_api::serde")]

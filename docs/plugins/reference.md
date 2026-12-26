@@ -114,7 +114,7 @@ cover = "cover.jpg"
 | `name` | yes | What the player sees: in the plugin lists, on the plugin page, and where a sentence means the console. An emulator names its console: `PS5`. |
 | `emulator` | no | For an emulator, the name of the program it installs and runs, such as `KytyPS5`. Sentences about the program use it. Leave it out when the program has no name of its own: `name` is used. |
 | `version` | yes | The plugin's semver version. |
-| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.9`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.9.0`. |
+| `host_api` | yes | A semver range of the API versions the plugin works with, such as `^0.9`. The host refuses the plugin when the range doesn't include `API_VERSION`, now `0.9.1`. |
 | `platforms` | no | `linux`, `macos`, `windows`. Empty means every system. |
 | `console` | no | For an emulator, the console it plays: ASCII letters, digits and `-`, kept in uppercase (`ps5` and `PS5` are one console). The host gives the emulator that console's releases. Not the systems the plugin runs on. |
 | `capabilities` | no | The capabilities `init` provides, in snake case. See [Capabilities](#capabilities). |
@@ -704,6 +704,14 @@ plugin has no catalog for it. The host gives each console's list to the emulator
 names that console. A `Release` is one copy of a game: a torrent, or a store's install (its
 `store` link, which `permissions.links` must allow). What the catalog only shows goes in `facts`.
 `install_warning` says why a release may not install. The release stays listed.
+
+`ReleaseList.copy` names the list's copy: two lists of one name have the same releases. The
+name covers each input that changes the list, the plugin's settings too. `header(&Console)`
+returns the list with no releases, and its copy's name, with no catalog file read. The host keeps
+each copy's releases on disk, and asks for `releases` only when it holds no copy of that name. A
+call to `header` counts as an ask, as one to `releases` does. A list with no name is the whole
+list. Default: `releases`, with no name, so the host reads the whole list each time. Since API
+0.9.1.
 
 `store_installs()` returns the installs a store is doing now, for a catalog whose store installs
 its releases. The host shows them in Downloads. Default: none.

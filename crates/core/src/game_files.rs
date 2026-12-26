@@ -99,6 +99,8 @@ async fn write_one(core: &Core, game: &GameKey, folder: &HostPath) -> std::io::R
         read_one(core, game, folder).await;
         return Ok(());
     }
+    // The store data of its offer's releases, whole.
+    crate::library_reads::load_offer_of(core, game).await;
     let (about, art, title, platform, title_id, source) = {
         let library = core.library().snapshot();
         let Some(entry) = library.listed(game) else { return Ok(()) };
@@ -149,9 +151,14 @@ pub(crate) async fn write_installed(
     if described {
         return Ok(());
     }
-    let Some(listed) = core.library().snapshot().offer(offer).cloned() else { return Ok(()) };
-    // The catalog's page of the offer, and the store's data of its release.
-    let details = crate::catalog_reads::offer_detail(core, &listed).details;
+    if core.library().snapshot().offer(offer).is_none() {
+        return Ok(());
+    }
+    // The catalog's page of the offer, and the store's data of its release, whole.
+    if let Err(e) = crate::library_reads::load_detail(core, offer).await {
+        tracing::warn!(%offer, error = %e, "the offer's details didn't load");
+    }
+    let Some(details) = core.library().snapshot().detail(offer).map(|d| d.details.clone()) else { return Ok(()) };
     let (mut about, mut art) = {
         let library = core.library().snapshot();
         (merge(library.metadata(offer).iter().map(|(_, m)| m)), library.art(offer))

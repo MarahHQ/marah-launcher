@@ -914,3 +914,42 @@ async fn the_catalog_says_why_its_refresh_did_not_run() {
     t.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
     t.until(Area::Catalogs, |_| catalog_status(&t).first().is_some_and(|s| s.starts_with("PS5: Failed: "))).await;
 }
+
+/// With no catalog address the bundled copy is the base: the refresh reads it, and the copy it
+/// keeps stands for it in the list and in its header alike. Every game shows, so the list has
+/// each release of the refreshed file.
+#[tokio::test]
+async fn with_no_catalog_address_the_refresh_is_of_the_bundled_copy() {
+    let t = FakeHost::new()
+        .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+        .boot_core()
+        .await;
+    serve(&t, true, PVC_ANSWER.to_owned()).await;
+    t.core
+        .dispatch(Command::SetConfig {
+            plugin: id("release-catalog"),
+            scope: ConfigScope::Emulator,
+            value: serde_json::json!({ "sources_url": SOURCES, "refresh_from_forums": true,
+                "hide_without_images": false }),
+        })
+        .await
+        .unwrap();
+    let bundled = list(&t).await;
+    assert_eq!(bundled.source, launcher_api::ReleaseSource::Bundled);
+    assert!(bundled.copy.starts_with("bundled:"), "{}", bundled.copy);
+
+    let refreshed = refreshed(&t).await;
+    let meta = kept(&t, ".meta");
+    assert!(meta["base"].as_str().unwrap().starts_with("bundled:"), "made from the bundled copy: {meta}");
+    let body = meta["body"].as_str().unwrap();
+    assert!(refreshed.copy.starts_with(&format!("refreshed:{body}|")), "{}", refreshed.copy);
+    assert_eq!(refreshed.source, launcher_api::ReleaseSource::Bundled);
+    assert_eq!(refreshed.releases.len(), kept(&t, "")["topics"].as_array().unwrap().len(), "the refreshed file's");
+
+    let provided = t.core.kernel().provided(&id("release-catalog")).await.unwrap();
+    let ps5 = launcher_api::Console::new("PS5").unwrap();
+    let header = provided.releases.unwrap().header(&ps5).await.unwrap().expect("the PS5 catalog");
+    assert_eq!(header.copy, refreshed.copy, "the header names the copy the list is");
+    assert!(header.releases.is_empty());
+    assert!(!t.http.sent().iter().any(|url| url == CATALOG), "no catalog address is fetched");
+}
