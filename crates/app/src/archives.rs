@@ -441,8 +441,12 @@ fn seven_error(e: sevenz_rust2::Error, damaged: impl FnOnce(sevenz_rust2::Error)
 
 fn open_seven(parts: &[PathBuf]) -> Result<sevenz_rust2::ArchiveReader<Joined>, ArchiveError> {
     let name = parts.first().map(|p| p.as_path()).unwrap_or(Path::new("archive"));
-    sevenz_rust2::ArchiveReader::new(Joined::open(parts)?, sevenz_rust2::Password::empty())
-        .map_err(|e| seven_error(e, |e| read_error(name, &e)))
+    let mut reader = sevenz_rust2::ArchiveReader::new(Joined::open(parts)?, sevenz_rust2::Password::empty())
+        .map_err(|e| seven_error(e, |e| read_error(name, &e)))?;
+    // One thread, with one set of buffers. By default the reader takes one for each core, and
+    // each holds whole chunks: RetroArch's archive took 2.9 GB on 32 cores.
+    reader.set_thread_count(1);
+    Ok(reader)
 }
 
 /// Whether a 7z entry is a link: its attributes carry a Unix mode in the high 16 bits.
@@ -898,6 +902,55 @@ mod tests {
         std::fs::write(zip.join("a.zip"), zip_of(&[("a.txt", b"a")])).unwrap();
         let refused = run_only(ArchiveKind::Zip, &[zip.join("a.zip")], &zip, vec!["a.txt".into()]);
         assert!(matches!(refused, Err(ArchiveError::Unsupported(_))), "only a 7z: {refused:?}");
+    }
+
+    /// A 7z packed in chunks, as RetroArch's are: the reader unpacks chunks side by side, by
+    /// default one for each core, each with buffers of its own. 32 cores took 2.9 GB.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_7z_unpacks_with_no_thread_for_each_core() {
+        use sevenz_rust2::encoder_options::Lzma2Options;
+        let dir = folder("seven-threads");
+        let mut state = 1_u32;
+        let noise: Vec<u8> = std::iter::repeat_with(|| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        })
+        .take(16 << 20)
+        .collect();
+        let mut seven = sevenz_rust2::ArchiveWriter::new(std::io::Cursor::new(Vec::new())).unwrap();
+        seven.set_content_methods(vec![Lzma2Options::from_level_mt(1, 4, 1 << 20).into()]);
+        seven.push_archive_entry(sevenz_rust2::ArchiveEntry::new_file("big.bin"), Some(&noise[..])).unwrap();
+        std::fs::write(dir.join("big.7z"), seven.finish().unwrap().into_inner()).unwrap();
+
+        // A thread with no name of its own takes its starter's, so these are this unpack's.
+        let threads = || {
+            let tasks = std::fs::read_dir("/proc/self/task").unwrap().flatten();
+            tasks.filter(|t| std::fs::read_to_string(t.path().join("comm")).is_ok_and(|n| n == "unpack-7z\n")).count()
+        };
+        let unpack = move || {
+            let mut most = 0;
+            let mut out = Vec::new();
+            let mut reader = open_seven(&[dir.join("big.7z")]).unwrap();
+            reader
+                .for_each_entries(|_, from| {
+                    let mut part = vec![0; 1 << 16];
+                    loop {
+                        let n = from.read(&mut part)?;
+                        if n == 0 {
+                            return Ok(true);
+                        }
+                        out.extend_from_slice(&part[..n]);
+                        most = most.max(threads());
+                    }
+                })
+                .unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            assert!(out == noise, "the file comes out whole");
+            most
+        };
+        let most = std::thread::Builder::new().name("unpack-7z".into()).spawn(unpack).unwrap().join().unwrap();
+        assert_eq!(most, 1, "only the thread that unpacks");
     }
 
     #[tokio::test(flavor = "multi_thread")]
