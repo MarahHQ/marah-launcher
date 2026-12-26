@@ -19,7 +19,7 @@
         {
           "type": "toml",
           "path": "Cargo.lock",
-          "jsonpath": "$.package[?(!@.source && @.name.value != 'oozextract')].version"
+          "jsonpath": "$.package[?(!@.source && @.name.value != 'oozextract' && @.name.value != 'slint-interpreter')].version"
         }
       ]
     }
