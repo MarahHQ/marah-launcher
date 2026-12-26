@@ -119,7 +119,7 @@ impl Facts {
                 .releases
                 .iter()
                 .map(|r| r.fact_text(FactKind::Publisher))
-                .chain(offer.releases.iter().filter_map(|r| r.metadata.as_ref()).map(|m| m.publisher.as_str()))
+                .chain(offer.releases.iter().filter_map(|r| r.art.as_deref()).map(|a| a.publisher.as_str()))
                 .map(publisher_words)
                 .find(|words| !words.is_empty())
                 .unwrap_or_default(),
@@ -140,7 +140,7 @@ fn game_name(title: &str) -> Option<String> {
 }
 
 /// The year a release's game came out, from the catalog's date or the store's.
-fn year_of(release: &launcher_api::Release) -> Option<i32> {
+fn year_of(release: &crate::ReleaseHead) -> Option<i32> {
     crate::releases::release_day(release)?.get(..4)?.parse().ok()
 }
 
@@ -439,7 +439,8 @@ mod tests {
         Offer {
             entry: Entry { key, summary },
             emulator: PluginId::new(console.to_lowercase()).unwrap(),
-            releases: vec![release],
+            catalog: "cat/console".into(),
+            releases: vec![crate::ReleaseHead::of(&release)],
         }
     }
 

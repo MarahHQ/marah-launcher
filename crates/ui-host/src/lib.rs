@@ -25,7 +25,7 @@ mod words;
 pub use bind::Viewport;
 pub use compile::{VFS_ROOT, sources};
 pub use host::{PlayerStatus, PlayerTrack, Requests, ThemeHost, TrailerRequest, UiRequest, VideoRequest, vm_text};
-pub use images::{Crop, ImageKey, ImageSize, MAX_HEIGHT, MAX_WIDTH, Prepared, StillWanted, prepare};
+pub use images::{Crop, ImageKey, ImageSize, MAX_HEIGHT, MAX_WIDTH, Prepared, Shown, StillWanted, prepare};
 pub use input::{PadAction, PadButton};
 pub use loader::sweep_thumbs;
 pub use shell::{

@@ -46,7 +46,11 @@ export component LibraryView inherits Rectangle {
                 (grid.first-row + grid.screen-rows) * grid.columns - 1);
         }
     }
-    changed active => { root.report(); root.tell-columns(); }
+    changed active => { root.report(); root.tell-columns(); root.tell-window(); }
+    // Tells the core which cards are near the screen: the view holds only those.
+    function tell-window() {
+        if (root.active) { Commands.grid-window(Games.catalog ? "catalog" : "library", flick.near-first, flick.near-count); }
+    }
     // Tells the core how many columns the grid has.
     function tell-columns() {
         if (root.active) { Commands.grid-columns(Games.catalog ? "catalog" : "library", grid.columns); }
@@ -55,13 +59,13 @@ export component LibraryView inherits Rectangle {
     // How many games there were when the next page was asked for: one ask a page.
     property <int> asked-at: -1;
     function more() {
-        if (root.active && Games.games.length < Games.lib.total && Games.games.length != root.asked-at) {
-            root.asked-at = Games.games.length;
+        if (root.active && Games.count < Games.lib.total && Games.count != root.asked-at) {
+            root.asked-at = Games.count;
             Games.more();
         }
     }
     // A short grid asks for the next page at once.
-    property <int> count: Games.games.length;
+    property <int> count: Games.count;
     changed count => { if (flick.near-end) { root.more(); } }
     init => { if (flick.near-end) { root.more(); } }
 
@@ -82,6 +86,8 @@ export component LibraryView inherits Rectangle {
         saved: Games.catalog ? Nav.catalog-scroll : Nav.library-scroll;
         scrolled(y) => { if (Games.catalog) { Nav.catalog-scroll = y; } else { Nav.library-scroll = y; } }
         wants-more => { root.more(); }
+        // The view holds only the cards near the screen: the core hears which.
+        near-cards(first, count) => { root.tell-window(); }
         // The selected card's place on screen, for the Game Hub's cover to grow from.
         keeps-origin: root.active;
         origin-index: Games.shown;
@@ -90,7 +96,7 @@ export component LibraryView inherits Rectangle {
         gap: root.gap;
         grid := Rectangle {
             property <int> columns: Math.max(1, Math.floor((root.width - 192 * Look.px + root.gap) / (root.card + root.gap)));
-            property <int> rows: Math.ceil(Games.games.length / self.columns);
+            property <int> rows: Math.ceil(Games.count / self.columns);
             // The Catalog's cards have a line more: how easy the game is to download.
             property <length> pitch: root.card * 1.5 + 96 * Look.px + (Games.catalog ? 28 * Look.px : 0);
             property <int> sel-row: Math.floor(Games.shown / self.columns);
@@ -103,8 +109,9 @@ export component LibraryView inherits Rectangle {
             changed screen-rows => { root.report(); }
             y: flick.lead;
             height: self.rows * self.pitch;
+            // The view holds the cards near the screen: card `i` of them is card `first + i`.
             for game[i] in Games.games : slot := GridCell {
-                index: i;
+                index: Games.first + i;
                 columns: grid.columns;
                 card: root.card;
                 gap: root.gap;
@@ -123,7 +130,7 @@ export component LibraryView inherits Rectangle {
                 accessible-role: button;
                 accessible-label: "default-game";
                 accessible-value: game.title;
-                accessible-item-selected: i == Games.selected;
+                accessible-item-selected: Games.first + i == Games.selected;
                 accessible-action-default => { slot.open(); }
                 if slot.near : Card {
                     width: parent.width;
@@ -134,7 +141,7 @@ export component LibraryView inherits Rectangle {
             }
         }
     }
-    if Games.games.length == 0 : GridEmpty {
+    if Games.count == 0 : GridEmpty {
         y: 420 * Look.px;
         width: root.width;
         text: Games.catalog && Vm.catalog-loading ? "Loading catalog…"
@@ -203,7 +210,7 @@ export component LibraryView inherits Rectangle {
                         Commands.forget-searches();
                     } else {
                         // A match: its Game Hub opens, and the search is kept.
-                        let key = Games.lib.games[i].key;
+                        let key = Games.card(i).key;
                         Osk.finish();
                         Games.select-now(key);
                         Commands.open-game(key);

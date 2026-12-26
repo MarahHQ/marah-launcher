@@ -62,7 +62,7 @@ export global Nav {
     out property <int> buttons: 3 + root.statuses;
     out property <int> statuses: Tray.bar;
     // The shown game is the one running.
-    out property <bool> playing: Games.has-game && Vm.has-running && Vm.running.key == Games.games[Games.shown].key;
+    out property <bool> playing: Games.has-game && Vm.has-running && Vm.running.key == Games.card(Games.shown).key;
     // The buttons under the game: Resume, Stop and Game Hub while it runs; Play (when it can
     // start) and Game Hub otherwise; then the store page when there is one, and the game's
     // menu ("⋯") once its details are in.
@@ -157,7 +157,7 @@ export global Nav {
     public function step-row(delta: int) {
         if (root.extra) {
             if (delta < 0) { root.extra = false; Host.play-sound("move"); }
-        } else if (Games.selected + delta >= Games.games.length && Games.games.length > 0) {
+        } else if (Games.selected + delta >= Games.count && Games.count > 0) {
             root.extra = true;
             Host.play-sound("move");
         } else {
@@ -186,7 +186,7 @@ export global Nav {
     // The button under the game at `action`.
     public function activate() {
         if (!Games.has-game) { return; }
-        let key = Games.games[Games.shown].key;
+        let key = Games.card(Games.shown).key;
         if (Games.has-detail && root.action == root.actions - 1) {
             GameMenu.show();
         } else if (root.store && root.action == root.store-action) {
@@ -248,7 +248,7 @@ export global Nav {
                 } else if (Games.has-game) {
                     Host.play-sound("select");
                     Origin.from = "row";
-                    Commands.open-game(Games.games[Games.shown].key);
+                    Commands.open-game(Games.card(Games.shown).key);
                 }
                 return true;
             }
@@ -281,14 +281,14 @@ export global Nav {
                 return true;
             }
             if (text == Key.DownArrow) {
-                if (Games.selected + root.columns < Games.games.length) { Games.select(Games.selected < 0 ? 0 : Games.selected + root.columns); }
+                if (Games.selected + root.columns < Games.count) { Games.select(Games.selected < 0 ? 0 : Games.selected + root.columns); }
                 return true;
             }
             if (text == Key.Return) {
                 if (Games.has-game) {
                     Host.play-sound("select");
                     Origin.from-grid();
-                    Commands.open-game(Games.games[Games.shown].key);
+                    Commands.open-game(Games.card(Games.shown).key);
                 }
                 return true;
             }
@@ -296,7 +296,7 @@ export global Nav {
             // L2 and R2, Page Up and Page Down: three lines at a time.
             if (text == Key.PageUp || text == Key.PageDown) {
                 let step = root.columns * 3 * (text == Key.PageDown ? 1 : -1);
-                Games.select(Math.clamp(Math.max(Games.selected, 0) + step, 0, Games.games.length - 1));
+                Games.select(Math.clamp(Math.max(Games.selected, 0) + step, 0, Games.count - 1));
                 return true;
             }
             // Typing a letter or a digit searches.

@@ -297,14 +297,44 @@ async fn read_all_details(core: &Core) {
     core.library().set_task(None);
 }
 
-/// Asks the game's plugin for its details, compatibility and slots.
+/// An offer's details, with its releases whole from the release store (ADR 0008).
+async fn load_offer_detail(core: &Core, offer: crate::releases::Offer) -> CoreResult<()> {
+    let store = core.kernel().ports().releases.clone();
+    let ids: Vec<String> = offer.releases.iter().map(|r| r.id.clone()).collect();
+    let catalog = offer.catalog.clone();
+    let releases = tokio::task::spawn_blocking(move || {
+        store.releases(&catalog, &ids.iter().map(String::as_str).collect::<Vec<_>>())
+    })
+    .await
+    .map_err(|e| crate::CoreError::Invalid(e.to_string()))?;
+    let detail = crate::catalog_reads::offer_detail(core, &offer, releases);
+    core.library().set_detail(&offer.entry.key, detail, None);
+    Ok(())
+}
+
+/// Loads the details of the offer `game` is, when it is one, with their releases whole: until
+/// then, its releases' store data is only what a head keeps ([`crate::HeadArt`]).
+pub(crate) async fn load_offer_of(core: &Core, game: &GameKey) {
+    let offered = {
+        let library = core.library().snapshot();
+        let offer = library.offer_of(game).and_then(|key| library.offer(key));
+        offer.filter(|o| library.detail(&o.entry.key).is_none_or(|d| d.releases.is_empty())).cloned()
+    };
+    if let Some(offer) = offered
+        && let Err(e) = load_offer_detail(core, offer).await
+    {
+        tracing::warn!(%game, error = %e, "the details of the game's offer didn't load");
+    }
+}
+
+/// Asks the game's plugin for its details, compatibility and slots. A game a catalog's offer
+/// installed gets the offer's details too: their releases' store data is the game's.
 pub(crate) async fn load_detail(core: &Core, game: &GameKey) -> CoreResult<()> {
     let offer = core.library().snapshot().offer(game).cloned();
     if let Some(offer) = offer {
-        let detail = crate::catalog_reads::offer_detail(core, &offer);
-        core.library().set_detail(game, detail, None);
-        return Ok(());
+        return load_offer_detail(core, offer).await;
     }
+    load_offer_of(core, game).await;
     let kernel = core.kernel();
     let plugin = game.plugin.clone();
     let provided = kernel.provided(&plugin).await?;

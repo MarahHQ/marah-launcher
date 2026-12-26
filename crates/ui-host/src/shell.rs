@@ -520,13 +520,14 @@ impl AppShell {
             return;
         }
         let still = self.ui.still_wanted();
+        let Some(shown) = self.ui.images_shown() else { return };
         for key in self.ui.wanted_images() {
             let (core, loader, still, loaded) =
                 (self.core.clone(), self.images.clone(), still.clone(), self.loaded.0.clone());
             self.platform.spawn(Box::pin(async move {
                 let image = key.0.clone();
                 let fetch = || async move { core.image_bytes(&image).await.map_err(|e| e.to_string()) };
-                let pixels = loader.load(fetch, &key, &still).await;
+                let pixels = loader.load(fetch, &key, shown, &still).await;
                 // The shell is gone when the app closed meanwhile.
                 let _ = loaded.send((key, pixels));
                 Ok(())

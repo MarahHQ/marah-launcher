@@ -7,6 +7,7 @@ members = [
     "crates/ui-host",
     "crates/testkit",
     "crates/app",
+    "crates/release-store",
     "plugins/themes/classic",
     "plugins/themes/default",
     "plugins/shared/emulator-kit",
@@ -24,7 +25,7 @@ members = [
     "tests",
 ]
 # Vendored, and kept as it came: not formatted or linted with the workspace.
-exclude = ["third_party/oozextract"]
+exclude = ["third_party/oozextract", "third_party/slint-interpreter"]
 
 [workspace.package]
 version = "0.26.1"
@@ -41,6 +42,7 @@ launcher-ui-api = { path = "crates/ui-api" }
 launcher-core = { path = "crates/core" }
 launcher-ui-host = { path = "crates/ui-host" }
 launcher-testkit = { path = "crates/testkit" }
+launcher-release-store = { path = "crates/release-store" }
 theme-classic = { path = "plugins/themes/classic" }
 theme-default = { path = "plugins/themes/default" }
 emulator-kit = { path = "plugins/shared/emulator-kit" }
@@ -71,8 +73,15 @@ icu_normalizer = { version = "2.4", default-features = false, features = ["compi
 hmac = "0.13"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Makes covers the size the window shows them with SIMD: several times faster than `image`'s own
+# resize, which a slow device feels on every cover it loads.
+fast_image_resize = { version = "6.2", default-features = false, features = ["image"] }
 inventory = "0.3"
 petgraph = "0.8"
+# The release store's records (ADR 0008): small, and fast to read one by key.
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+# The release store on disk (ADR 0008): one file, read by key, in pure Rust.
+redb = "5.0"
 # A plugin popup's QR code, such as Telegram's sign-in: the squares only, the theme draws them.
 qrcode = { version = "0.15", default-features = false }
 rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis"] }
@@ -86,6 +95,8 @@ slint = { version = "=1.19.1", default-features = false, features = ["std", "com
 # `internal` gives create_with_existing_window, for swapping themes in one window. Pinned for that.
 slint-interpreter = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "internal"] }
 i-slint-backend-testing = "=1.19.1"
+# Counts the heap in the memory guard test (tests/tests/memory.rs): a dev-dependency only.
+dhat = "0.3.3"
 sha2 = "0.11"
 spin_on = "0.1"
 tar = "0.4"
@@ -113,3 +124,9 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 debug = "line-tables-only"
+
+# Slint's interpreter, patched to keep none of its compile state once a theme is built (about
+# 145 MB a theme): see third_party/slint-interpreter/NOTICE.md. Same version as `slint-interpreter`
+# above; update both together.
+[patch.crates-io]
+slint-interpreter = { path = "third_party/slint-interpreter" }

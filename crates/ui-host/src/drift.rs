@@ -93,7 +93,7 @@ impl ImageSource for NoImages {
     fn failed(&self, _: &ImageRef, _: ImageSize, _: Crop) -> bool {
         false
     }
-    fn near(&self, _: &str, _: usize) -> bool {
+    fn near(&self, _: &str, _: usize, _: Option<crate::images::Window>) -> bool {
         true
     }
 }
@@ -140,7 +140,7 @@ fn slot() -> SlotVm {
     }
 }
 
-fn card() -> GameCardVm {
+pub(crate) fn card() -> GameCardVm {
     GameCardVm {
         key: "emu:a".into(),
         title: s(),
@@ -211,6 +211,8 @@ fn library_card() -> LibraryCardVm {
 fn library() -> LibraryVm {
     LibraryVm {
         games: vec![card()],
+        first: 1,
+        shown: 2,
         total: 1,
         all: 1,
         selected: Some(0),
@@ -399,7 +401,7 @@ fn detail() -> GameDetailVm {
 }
 
 /// A view with every part there: each `Option` is `Some`, each list has a row.
-fn full_view() -> AppView {
+pub(crate) fn full_view() -> AppView {
     AppView {
         screen: ScreenId::Home,
         base: ScreenId::Home,

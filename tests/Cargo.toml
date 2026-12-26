@@ -27,6 +27,8 @@ launcher-ui-host.workspace = true
 slint = { workspace = true, features = ["renderer-software"] }
 slint-interpreter.workspace = true
 tempfile.workspace = true
+# The memory guard test's allocator: it counts the live heap.
+dhat.workspace = true
 toml.workspace = true
 zstd.workspace = true
 theme-classic.workspace = true
@@ -34,6 +36,8 @@ theme-default.workspace = true
 futures.workspace = true
 launcher-api.workspace = true
 launcher-core.workspace = true
+# The release store on disk, for the memory guard of what the core keeps of a catalog.
+launcher-release-store.workspace = true
 launcher-testkit.workspace = true
 launcher-ui-api.workspace = true
 serde_json.workspace = true

@@ -88,6 +88,8 @@ pub(crate) fn set_grid(core: &Core, grid: Grid, change: impl FnOnce(&mut GridQue
         let view = state.grid_view(grid);
         change(view);
         view.shown = GRID_PAGE;
+        // The first page shows anew, from the top: the window the grid said goes with it.
+        state.grid_windows.remove(&grid);
     }
     core.changed(Area::Navigation);
     if grid == Grid::Catalog {
@@ -161,6 +163,16 @@ pub(crate) async fn open_game_anew(core: &Core, game: GameKey) -> CoreResult<()>
 /// How many columns a grid shows.
 pub(crate) fn set_columns(core: &Core, grid: Grid, columns: usize) -> CoreResult<()> {
     core.state().grid_columns.insert(grid, columns);
+    Ok(())
+}
+
+/// The cards near a grid's screen. Says so only when they changed: the grid says them each
+/// time its rows move.
+pub(crate) fn set_window(core: &Core, grid: Grid, first: usize, count: usize) -> CoreResult<()> {
+    let changed = core.state().grid_windows.insert(grid, (first, count)) != Some((first, count));
+    if changed {
+        core.changed(Area::Navigation);
+    }
     Ok(())
 }
 

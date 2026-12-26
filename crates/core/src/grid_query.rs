@@ -763,7 +763,12 @@ mod tests {
             size_bytes: Some(size),
             ..Release::default()
         };
-        Offer { entry: entry(key_text, title, "PS5"), emulator: PluginId::new("emu").unwrap(), releases: vec![release] }
+        Offer {
+            entry: entry(key_text, title, "PS5"),
+            emulator: PluginId::new("emu").unwrap(),
+            catalog: "cat/ps5".into(),
+            releases: vec![crate::ReleaseHead::of(&release)],
+        }
     }
 
     /// A library of `games` with `offers`, and the player's hidden games.

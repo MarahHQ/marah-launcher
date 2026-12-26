@@ -75,8 +75,8 @@ impl ImageSource for Recording<'_> {
     fn failed(&self, image: &ImageRef, size: ImageSize, crop: Crop) -> bool {
         self.images.failed(image, size, crop)
     }
-    fn near(&self, grid: &str, index: usize) -> bool {
-        self.images.near(grid, index)
+    fn near(&self, grid: &str, index: usize, start: Option<crate::images::Window>) -> bool {
+        self.images.near(grid, index, start)
     }
 }
 
@@ -267,7 +267,7 @@ impl<'s> ser::Serializer for Ser<'s> {
             mark::COVER_PICTURE => Out::Value(values.image(read(value)?, ImageSize::Full, crop, true)),
             mark::COVER => {
                 let image: Option<ImageRef> = read(value)?;
-                let shown = values.image(image.clone(), ImageSize::Thumb, crop, values.want_covers);
+                let shown = crate::bind::cover(values.images, &image, crop, values.want_covers);
                 let state = cover_state(values.images, &image, crop, &shown);
                 Out::Cover(shown, state)
             }
@@ -515,7 +515,7 @@ mod tests {
         fn failed(&self, _: &ImageRef, _: ImageSize, _: Crop) -> bool {
             false
         }
-        fn near(&self, _: &str, _: usize) -> bool {
+        fn near(&self, _: &str, _: usize, _: Option<crate::images::Window>) -> bool {
             true
         }
     }
@@ -558,7 +558,7 @@ mod tests {
         fn failed(&self, _: &ImageRef, _: ImageSize, _: Crop) -> bool {
             false
         }
-        fn near(&self, _: &str, _: usize) -> bool {
+        fn near(&self, _: &str, _: usize, _: Option<crate::images::Window>) -> bool {
             true
         }
     }

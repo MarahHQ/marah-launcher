@@ -214,6 +214,29 @@ async fn a_pc_offer_with_no_release_for_this_system_won_t_start_though_its_emula
 }
 
 #[tokio::test]
+async fn an_open_game_hub_lists_the_releases_of_a_new_copy_of_its_catalog() {
+    let (t, _home) =
+        pc_offer_on_a_mac(serde_json::json!([pc_topic("1", "Penguins (v1.2) [amd64] [Native]", 'a')])).await;
+    assert_eq!(t.core.view().detail.unwrap().releases.len(), 1);
+    // A new copy at a new address, with a second release of the game.
+    let topics = serde_json::json!([
+        pc_topic("1", "Penguins (v1.2) [amd64] [Native]", 'a'),
+        pc_topic("2", "Penguins (v1.3) [amd64] [Native]", 'b'),
+    ]);
+    t.http.serve("https://xyz.dev/new/pc.json", crate::common::catalog_file(topics));
+    let address = serde_json::json!({ "catalog_url": "https://xyz.dev/new", "hide_without_images": false });
+    t.core
+        .dispatch(Command::SetConfig {
+            plugin: crate::common::id("release-catalog"),
+            scope: launcher_api::ConfigScope::Emulator,
+            value: address,
+        })
+        .await
+        .unwrap();
+    t.until(Area::Library, |core| core.view().detail.is_some_and(|d| d.releases.len() == 2)).await;
+}
+
+#[tokio::test]
 async fn a_pc_offer_with_a_release_for_this_system_should_run_well() {
     let (t, _home) = pc_offer_on_a_mac(serde_json::json!([
         pc_topic("1", "Penguins (v1.2) [amd64] [Native]", 'a'),

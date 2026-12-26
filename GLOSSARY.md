@@ -378,8 +378,17 @@ Library and the Catalog as `recent`. `Command::ForgetSearches` clears them.
 **Refreshed copy**: a base copy brought up to date from its forums' feeds and forum lists. The
 Game Catalog keeps it in `refreshed/`.
 
+**Release head** (`ReleaseHead`, launcher-core): what the core holds of a catalog's release:
+what every card, filter, search, sort and group reads. The release store keeps the rest (ADR
+0008).
+
 **Release metadata**: a release's `GameMetadata`: its game's words and art from a store, such as
 Steam's. The host fills in from it what the `metadata` plugins leave out.
+
+**Release store** (`ReleaseStore`, launcher-core): where the core keeps the catalogs' releases
+whole, by catalog and id, with each copy's heads. The app's is `DiskReleases`, a redb file in the
+cache folder (launcher-release-store); the core's own, `MemoryReleases`, keeps them in memory.
+The contract `contract::release_store` checks both (ADR 0008).
 
 **Restore** (`BackupCmd::Restore`, `BackupCmd::RestoreFile`): putting a backup back on this
 computer. A restore first backs up what is here of the items the backup holds, then writes each

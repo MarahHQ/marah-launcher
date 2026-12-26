@@ -44,7 +44,7 @@ import { Tray } from "kit/tray.slint";
 import { Screens, ShellKeys, Overlays, ShellHints, Hint } from "kit/shell.slint";
 import { Reveal } from "kit/reveal.slint";
 import { Brand } from "brand.slint";
-import { Games } from "kit/games.slint";
+import { Games, HomeCovers } from "kit/games.slint";
 
 // The Default theme. One backdrop of game art behind every screen, the top bar
 // over the main screens, and the keys that do something in a pill at the bottom. A gamepad's
@@ -60,6 +60,9 @@ export component Shell inherits Window {
     default-font-size: Tokens.font-size-m;
     forward-focus: keys;
 
+    // Home's game covers: the shown game's is the background.
+    HomeCovers { }
+
     // Home, or the Library over it: the top bar is the same, and Home stays drawn under it.
     property <bool> home: Screens.home;
     property <bool> bar: root.home || Vm.screen == "catalog" || Vm.screen == "downloads" || Nav.media;
@@ -74,7 +77,8 @@ export component Shell inherits Window {
     // Home, or the Library over it, fills the window, also under a side sheet.
     property <bool> base-home: Screens.base == "home" || Screens.base == "library";
     // The art behind, of the screen that fills the window (`Screens.base`), also under a side
-    // sheet: the shown game's art once its details are loaded, its cover until then.
+    // sheet: the shown game's art once its details are loaded, else its big cover; its card's
+    // cover until then. (A card's cover is made only as big as the card.)
     // In Media mode, the focused video's: a card's background, else its cover; a Catalog
     // card's thumbnail. On the Media Hub, its video's background, else its cover. With none,
     // Media's own picture.
@@ -90,7 +94,8 @@ export component Shell inherits Window {
         : Screens.base == "game-detail" && Vm.detail.background.width > 0 ? Vm.detail.background
         : Screens.base == "game-detail" ? Vm.detail.cover
         : Games.has-detail && Vm.detail.background.width > 0 ? Vm.detail.background
-        : Games.has-game ? Games.games[Games.shown].cover
+        : Games.has-detail && Vm.detail.cover.width > 0 ? Vm.detail.cover
+        : Games.has-game ? Games.card(Games.shown).cover
         : Vm.detail.background;
 
     // Sizes follow the window from its first frame.

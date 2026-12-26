@@ -17,8 +17,9 @@ pub trait ImageSource {
     fn image(&self, image: &ImageRef, size: crate::ImageSize, crop: crate::Crop, want: bool) -> Image;
     /// Whether the image at `size`, with `crop` cut off, couldn't load.
     fn failed(&self, image: &ImageRef, size: crate::ImageSize, crop: crate::Crop) -> bool;
-    /// Whether card `index` of the grid named `grid` is on screen or near it.
-    fn near(&self, grid: &str, index: usize) -> bool;
+    /// Whether card `index` of the list named `grid` is on screen or near it: near the window
+    /// the theme last said for it, or near `start` until it says one (none: not near).
+    fn near(&self, grid: &str, index: usize, start: Option<crate::images::Window>) -> bool;
 }
 
 /// The theme's decoded pictures for each system (`[theme.systems.<SYSTEM>]`).
@@ -61,8 +62,8 @@ impl ImageSource for ThemedImages<'_> {
         !matches!(image, ImageRef::Theme { .. }) && self.images.failed(image, size, crop)
     }
 
-    fn near(&self, grid: &str, index: usize) -> bool {
-        self.images.near(grid, index)
+    fn near(&self, grid: &str, index: usize, start: Option<crate::images::Window>) -> bool {
+        self.images.near(grid, index, start)
     }
 }
 
@@ -80,8 +81,15 @@ pub(crate) fn cover_crop(platform: &str) -> crate::Crop {
 }
 
 /// A card's cover with `crop`; loaded only when `want`.
-fn cover(images: &dyn ImageSource, r: &Option<ImageRef>, crop: crate::Crop, want: bool) -> Value {
-    Value::Image(r.as_ref().map(|r| images.image(r, crate::ImageSize::Thumb, crop, want)).unwrap_or_default())
+/// A card's cover, as its row holds it. Only a card on screen or near it (`want`) holds its
+/// cover. A card far from the screen holds none, and it doesn't mark its cover used, so the
+/// image cache can let that cover go: a grid scrolled through thousands of cards keeps only the
+/// covers of the cards near the screen in memory.
+pub(crate) fn cover(images: &dyn ImageSource, r: &Option<ImageRef>, crop: crate::Crop, want: bool) -> Value {
+    if !want {
+        return Value::Image(Image::default());
+    }
+    Value::Image(r.as_ref().map(|r| images.image(r, crate::ImageSize::Thumb, crop, true)).unwrap_or_default())
 }
 
 /// `GameCard.cover-state` for the cover `shown`: "loading", "ready" or "none".
@@ -104,7 +112,7 @@ pub struct CardModels(RefCell<HashMap<String, CardList>>);
 
 #[derive(Default)]
 struct CardList {
-    shown: Vec<(GameCardVm, bool, Value)>,
+    shown: Vec<(GameCardVm, (u32, u32), Value)>,
     model: Rc<VecModel<Value>>,
 }
 
@@ -115,12 +123,21 @@ impl CardModels {
     }
 
     /// The list `name` of `view`: `home` (Home's games), `library` or `catalog` (the grids').
-    /// Home loads every cover; a grid only those of the cards near the screen.
+    /// Each loads only the covers of the cards near those its theme shows: the window it says
+    /// with `Host.grid-window` under the list's name. Until it says one: Home's selected game,
+    /// and the first cards of a grid on screen; a grid not shown yet loads none. A grid keeps
+    /// the window it said while another screen shows, such as a Game Hub opened from it.
     pub(crate) fn list(&self, name: &str, images: &dyn ImageSource, view: &AppView) -> Value {
-        let (games, every): (&[GameCardVm], bool) = match name {
-            "home" => (&view.home.games, true),
-            "library" => (&view.home.library.games, false),
-            "catalog" => (&view.catalog.games.games, false),
+        let on = |screen: ScreenId| (view.base == screen).then_some(crate::images::Window::START);
+        // A grid's view holds its window of cards: row `i` is card `first + i`.
+        let (games, first, start): (&[GameCardVm], usize, Option<crate::images::Window>) = match name {
+            // A shell shows Home's selected game on the screens with no game list of their own.
+            "home" => {
+                let at = view.home.selected.unwrap_or(0);
+                (&view.home.games, 0, Some(crate::images::Window { first: at, last: at }))
+            }
+            "library" => (&view.home.library.games, view.home.library.first, on(ScreenId::Library)),
+            "catalog" => (&view.catalog.games.games, view.catalog.games.first, on(ScreenId::Catalog)),
             _ => {
                 tracing::error!(list = name, "no such list of cards");
                 return Value::Model(ModelRc::default());
@@ -129,10 +146,15 @@ impl CardModels {
         let mut lists = self.0.borrow_mut();
         let list = lists.entry(name.to_owned()).or_default();
         for (i, g) in games.iter().enumerate() {
-            let want = every || images.near(name, i);
+            let want = images.near(name, first + i, start);
             let crop = cover_crop(&g.platform);
             let shown = cover(images, &g.cover, crop, want);
-            let loaded = matches!(&shown, Value::Image(image) if image.size().width > 0);
+            // The cover's size, 0 × 0 for none: a cover made again for a window of another size
+            // binds again, and the old one's pixels go.
+            let loaded = match &shown {
+                Value::Image(image) => (image.size().width, image.size().height),
+                _ => (0, 0),
+            };
             let state = cover_state(images, &g.cover, crop, &shown);
             if list.shown.get(i).is_some_and(|(old, was, old_state)| old == g && *was == loaded && *old_state == state)
             {
@@ -473,5 +495,95 @@ mod tests {
 
         images.insert((art(2).unwrap(), crate::ImageSize::Thumb, crate::Crop::None), Err("HTTP 404".into()));
         assert_eq!(state(&images, &art(2)), text("none"), "it couldn't load");
+    }
+
+    /// Covers of a list of 300 cards, each cover in memory, after a render on the screen `base`
+    /// with the theme's report of `window` for the list `name`, if it made one: the width of each row's cover
+    /// (0 when it holds none), and how many covers the cache keeps.
+    fn covers_after(name: &str, base: ScreenId, window: Option<crate::images::Window>) -> (Vec<u32>, usize) {
+        let art =
+            |n: usize| ImageRef::Url { plugin: "store".parse().unwrap(), url: format!("https://art.example/{n}") };
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 6, image::Rgb([200, 60, 40]))
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        let games: Vec<GameCardVm> = (0..300)
+            .map(|n| GameCardVm { key: format!("emu:{n}"), cover: Some(art(n)), ..crate::drift::card() })
+            .collect();
+        let mut view = crate::drift::full_view();
+        view.base = base;
+        match name {
+            "home" => view.home.games = games,
+            "catalog" => {
+                view.catalog.games.games = games;
+                view.catalog.games.first = 0;
+            }
+            _ => panic!("no list {name}"),
+        }
+        let mut images = crate::images::ImageCache::default();
+        let crop = cover_crop(&crate::drift::card().platform);
+        for n in 0..300 {
+            images.insert((art(n), crate::ImageSize::Thumb, crop), Ok(png.clone()));
+        }
+        let cards = CardModels::default();
+        if let Some(window) = window {
+            images.set_window(name, window);
+        }
+
+        images.begin_render();
+        let Value::Model(rows) = cards.list(name, &images, &view) else { panic!("no list") };
+        images.end_render();
+
+        let covers = (0..rows.row_count())
+            .map(|row| match rows.row_data(row) {
+                Some(Value::Struct(card)) => match card.get_field("cover") {
+                    Some(Value::Image(image)) => image.size().width,
+                    other => panic!("no cover: {other:?}"),
+                },
+                other => panic!("no card: {other:?}"),
+            })
+            .collect();
+        (covers, images.loaded_count())
+    }
+
+    #[test]
+    fn a_card_far_from_the_screen_lets_its_cover_go() {
+        // A Catalog scrolled through 300 cards: each cover came in while its card was near.
+        let (covers, kept) =
+            covers_after("catalog", ScreenId::Catalog, Some(crate::images::Window { first: 270, last: 299 }));
+        assert_eq!(covers[299], 4, "a card on screen shows its cover");
+        assert_eq!(covers[0], 0, "a card far above the screen holds no cover");
+        assert!(
+            kept <= crate::ImageSize::Thumb.kept(),
+            "the cache keeps {kept} covers, over its {}",
+            crate::ImageSize::Thumb.kept()
+        );
+    }
+
+    #[test]
+    fn home_holds_only_the_covers_its_theme_shows() {
+        // A library of 300 games, with Home on the 150th: the theme shows it and its neighbours.
+        let (covers, kept) =
+            covers_after("home", ScreenId::Home, Some(crate::images::Window { first: 148, last: 155 }));
+        assert_eq!(covers[150], 4, "the selected game shows its cover");
+        assert_eq!(covers[0], 0, "a game far from the selection holds no cover");
+        assert_eq!(covers[299], 0, "nor does one far after it");
+        assert!(
+            kept <= crate::ImageSize::Thumb.kept(),
+            "the cache keeps {kept} covers, over its {}",
+            crate::ImageSize::Thumb.kept()
+        );
+    }
+
+    #[test]
+    fn a_grid_not_shown_yet_loads_no_cover() {
+        // The Catalog's cards are in the view while Home shows, before the Catalog ever did.
+        let (covers, _) = covers_after("catalog", ScreenId::Home, None);
+        assert!(
+            covers.iter().all(|&w| w == 0),
+            "a Catalog off screen holds {} covers",
+            covers.iter().filter(|&&w| w > 0).count()
+        );
     }
 }

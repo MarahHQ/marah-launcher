@@ -59,6 +59,7 @@ mod programs;
 mod ratings;
 mod redact;
 mod release_downloads;
+mod release_store;
 mod releases;
 mod replaced;
 mod resolve;
@@ -117,6 +118,7 @@ pub use ports::{
 pub use preferences::{MAX_SCALE, MIN_SCALE, Pref, PrefKind, PrefSpec, PreferencesSnapshot};
 pub use process::{OWN_ENV, own_env};
 pub use ratings::RatingsCmd;
+pub use release_store::{HeadArt, MemoryReleases, ReleaseHead, ReleaseStore, standing};
 pub use sessions::SessionCmd;
 pub use snapshot::no_disk_reads;
 pub use storage::DirStorage;

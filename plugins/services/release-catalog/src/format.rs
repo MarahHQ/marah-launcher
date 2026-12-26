@@ -40,7 +40,13 @@ use crate::sources::{ForumFacts, Forums};
 use crate::topic::{CatalogFile, GameInfo, Scalar, Topic};
 
 /// A text field, trimmed. Empty when it is missing.
-fn text(value: &Option<String>) -> String {
+/// When a catalog file was last made: refreshed at `refreshed`, else collected at `collected`.
+/// It names the file's copy, so a refreshed copy finds its base copy again.
+pub fn updated(refreshed: &Option<String>, collected: &Option<String>) -> String {
+    Some(text(refreshed)).filter(|t| !t.is_empty()).unwrap_or_else(|| text(collected))
+}
+
+pub(crate) fn text(value: &Option<String>) -> String {
     value.as_deref().unwrap_or("").trim().to_owned()
 }
 
@@ -404,7 +410,7 @@ pub fn releases(file: &CatalogFile, forums: &Forums) -> Result<ReleaseList, Stri
             releases.push(release);
         }
     }
-    let updated = Some(text(&file.refreshed_at)).filter(|t| !t.is_empty()).unwrap_or_else(|| text(&file.collected_at));
+    let updated = updated(&file.refreshed_at, &file.collected_at);
     Ok(ReleaseList { releases, version: text(&file.version), updated, ..ReleaseList::default() })
 }
 

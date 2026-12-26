@@ -255,12 +255,14 @@ async fn download_release(
         .offer(offer)
         .cloned()
         .ok_or_else(|| CoreError::Invalid(format!("no game {offer} in a catalog")))?;
-    let release = found
-        .releases
-        .iter()
-        .find(|r| r.id == release)
-        .cloned()
-        .ok_or_else(|| CoreError::Invalid(format!("no release {release} of {offer}")))?;
+    // The offer's own release, read whole from the store.
+    let wanted = found.releases.iter().any(|r| r.id == release).then(|| release.to_owned());
+    let store = core.kernel().ports().releases.clone();
+    let catalog = found.catalog.clone();
+    let body = tokio::task::spawn_blocking(move || wanted.and_then(|id| store.releases(&catalog, &[&id]).pop()))
+        .await
+        .map_err(|e| CoreError::Invalid(e.to_string()))?;
+    let release = body.ok_or_else(|| CoreError::Invalid(format!("no release {release} of {offer}")))?;
     if !release.store.is_empty() {
         return install_in_store(core, offer, &release).await;
     }

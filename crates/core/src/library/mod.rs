@@ -51,12 +51,15 @@ pub(crate) struct Detail {
     pub sections: Vec<SlotItem>,
     /// The game's own settings, when its emulator has any.
     pub settings: Option<GameSettings>,
+    /// An offer's releases whole, in its order, read from the release store when its Game Hub
+    /// loads. Empty for any other game.
+    pub releases: Vec<launcher_api::Release>,
 }
 
 impl Detail {
     /// Only the details: an offer's, from its catalog.
     pub fn of(details: GameDetails) -> Self {
-        Self { details, compat: None, actions: Vec::new(), sections: Vec::new(), settings: None }
+        Self { details, compat: None, actions: Vec::new(), sections: Vec::new(), settings: None, releases: Vec::new() }
     }
 }
 
@@ -268,12 +271,16 @@ impl LibrarySnapshot {
     /// What the game file, the stores and the catalogs say about `key`, first layer first: the
     /// game file, then a store's catalog, then a release's store data (an offer's own, or for an
     /// installed game, the offer's it is). A field a layer leaves empty comes from the next.
+    /// The release's layer is whole once the offer's details hold its releases; before, it
+    /// has only what a head keeps ([`crate::HeadArt`]).
     pub fn metadata(&self, key: &GameKey) -> Vec<(PluginId, GameMetadata)> {
         let record = self.games.get(key);
         let offer_key = record.and_then(|r| r.offer.as_ref()).unwrap_or(key);
-        let release = self
-            .offer(offer_key)
-            .and_then(|offer| crate::releases::metadata_of(offer).map(|m| (offer.entry.key.plugin.clone(), m.clone())));
+        let release = self.offer(offer_key).and_then(|offer| {
+            let whole = self.detail(offer_key).and_then(|d| d.releases.iter().find_map(|r| r.metadata.clone()));
+            let metadata = whole.or_else(|| crate::releases::metadata_of(offer).map(crate::HeadArt::metadata))?;
+            Some((offer.entry.key.plugin.clone(), metadata))
+        });
         let file = record.and_then(|r| r.file.clone());
         let store = record.and_then(|r| r.meta.clone());
         file.into_iter().chain(store).chain(release).collect()
@@ -980,9 +987,9 @@ mod tests {
             version: String::new(),
             updated: String::new(),
             problem: None,
+            copy: String::new(),
         };
-        let copy =
-            CatalogCopy { service: PluginId::new("cat").unwrap(), emulator: PluginId::new("emu").unwrap(), list };
+        let copy = CatalogCopy::of(PluginId::new("cat").unwrap(), PluginId::new("emu").unwrap(), "ps5", list, &[]);
         lib.set_catalogs(vec![copy], Vec::new(), Vec::new(), Vec::new());
         assert!(lib.snapshot().catalogs_read);
         lib.clear_catalogs();

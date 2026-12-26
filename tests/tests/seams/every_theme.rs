@@ -1222,3 +1222,79 @@ fn a_plugin_s_settings_text_fields_take_typing_in_every_theme() {
         assert!(account.rows.iter().any(|r| r.label == "Sign in"), "{theme}: {:?}", account.rows);
     }
 }
+
+/// Home holds only the covers of the games near the one it shows, as its theme says them: a
+/// large library keeps a few covers in memory, not one for each of its games.
+#[test]
+fn home_asks_only_for_the_covers_near_the_shown_game_in_every_theme() {
+    let titles: Vec<String> = (0..300).map(|n| format!("Game {n:03}")).collect();
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| {
+            h.plugin(FakeCatalog::new("emu-a").system("PS4").games(titles.iter().map(String::as_str)).build())
+                .plugin(FakeStore::new("store").covers().build())
+        });
+        host.dispatch(Command::Select("emu-a:G250".parse().unwrap()));
+        // The store describes the games in the background.
+        host.advance(std::time::Duration::from_millis(100));
+        host.settle();
+        host.pump();
+        let home = host.core().view().home;
+        assert_eq!(home.games.len(), 300, "{theme}");
+        let cover =
+            |key: &str| home.games.iter().find(|g| g.key == key).and_then(|g| g.cover.clone()).expect("a cover");
+        let asked = host.ui.images_asked();
+        let has = |key: &str| asked.iter().any(|(image, _, _)| *image == cover(key));
+        assert!(has("emu-a:G250"), "{theme}: the shown game's cover");
+        // Home started on the first game, then went to the 250th: the games between were near
+        // neither.
+        assert!(!has("emu-a:G150"), "{theme}: not that of a game far from both");
+        // Fewer than the 90 card covers the cache keeps: the library's size doesn't count.
+        assert!(asked.len() <= 90, "{theme}: {} of 300 covers asked for", asked.len());
+    }
+}
+
+/// A grid scrolled far holds only the cards near its screen, in every theme: the view's window
+/// moves with the grid, and the selection counts among all the cards shown.
+#[test]
+fn a_grid_scrolled_far_holds_only_the_cards_near_its_screen_in_every_theme() {
+    let topics: Vec<serde_json::Value> = (0..130u32)
+        .map(|n| {
+            serde_json::json!({ "id": (n + 1).to_string(), "title": format!("[PS5] Game {n:03}"),
+            "magnet": format!("magnet:?xt=urn:btih:{:040x}", n + 1), "published_at": "2026-01-01",
+            "game_info": { "name": format!("Game {n:03}") } })
+        })
+        .collect();
+    for theme in THEMES {
+        let mut host = in_theme(theme, |h| {
+            h.plugin(FakeCatalog::new("emu-kyty").system("PS4").games([]).build().console("PS5"))
+                .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+        });
+        host.serve_catalog(&[("ps5", serde_json::json!(topics))]);
+        host.dispatch(Command::Navigate(Route::Catalog));
+        host.settle();
+        for _ in 0..12 {
+            host.navigate(Key::PageDown);
+        }
+        host.settle();
+        host.pump();
+        let grid = host.core().view().catalog.games;
+        assert_eq!(grid.shown, 130, "{theme}: every page shows");
+        assert!(
+            grid.first > 0 && grid.games.len() < 130,
+            "{theme}: cards {} to {}",
+            grid.first,
+            grid.first + grid.games.len()
+        );
+        // A card of the window, selected: `selected` counts among all the cards shown.
+        let card = grid.games[3].key.clone();
+        host.dispatch(Command::Select(card.parse().unwrap()));
+        host.settle();
+        let grid = host.core().view().catalog.games;
+        let selected = grid.selected.expect("a selected card");
+        assert_eq!(
+            grid.games.get(selected.wrapping_sub(grid.first)).map(|g| &g.key),
+            Some(&card),
+            "{theme}: card {selected}"
+        );
+    }
+}

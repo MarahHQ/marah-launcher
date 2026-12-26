@@ -111,16 +111,19 @@ export struct Group { platform: string, count: int }
 // when it has games or is on.
 export struct Filter { id: string, label: string, count: int, on: bool }
 
-// The Library, or the Catalog: `games` searched, filtered and sorted by the core, a page at a
-// time: `total` games match of `all` before the search and the filters, and `games` holds
-// the pages shown so far (the command LibraryMore or CatalogMore shows the next). `sort` is
-// title, played, size (largest first), smallest, rating, release (newest first), compat or
-// added. Change them with the commands LibrarySearch, LibrarySystem, LibraryGenre and
-// LibrarySort, or the Catalog ones. `matches`: the titles of the best matches of the search,
-// best first, at most five (each is the game at the same index in `games`); empty with no
-// search. `recent`: the player's last searches, newest first, at most eight, the same in the
-// Library and the Catalog. The command RememberSearch adds one, ForgetSearches clears them.
-export struct Library { games: [GameCard], total: int, all: int, selected: int, systems: [Filter], genres: [Filter], sort: string, query: string, matches: [string], recent: [string] }
+// The Library, or the Catalog: its games searched, filtered and sorted by the core, a page at
+// a time: `total` games match of `all` before the search and the filters, and the grid lays
+// out `shown` of them, the pages shown so far (the command LibraryMore or CatalogMore shows the
+// next). `games` holds only the cards near the grid's screen, its window: card `n` is
+// `games[n - first]`. The grid says its window with the command GridWindow; `selected` counts
+// among all the cards shown, and may be out of the window. `sort` is title, played, size
+// (largest first), smallest, rating, release (newest first), compat or added. Change them with
+// the commands LibrarySearch, LibrarySystem, LibraryGenre and LibrarySort, or the Catalog ones.
+// `matches`: the titles of the best matches of the search, best first, at most five (each is
+// the card at the same index among the cards shown); empty with no search. `recent`: the
+// player's last searches, newest first, at most eight, the same in the Library and the
+// Catalog. The command RememberSearch adds one, ForgetSearches clears them.
+export struct Library { games: [GameCard], first: int, shown: int, total: int, all: int, selected: int, systems: [Filter], genres: [Filter], sort: string, query: string, matches: [string], recent: [string] }
 
 export struct Home { games: [GameCard], selected: int, loading: bool, groups: [Group], library: Library }
 

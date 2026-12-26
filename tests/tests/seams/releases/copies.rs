@@ -145,3 +145,183 @@ async fn an_address_on_a_host_the_manifest_does_not_name_is_refused() {
     assert!(refused.to_string().contains("other.example"), "{refused}");
     assert!(set_address(&t, "http://xyz.dev/catalog").await.is_err(), "https only");
 }
+
+/// A release store in memory that counts its writes.
+#[derive(Default)]
+struct Counting {
+    store: launcher_core::MemoryReleases,
+    puts: std::sync::atomic::AtomicUsize,
+}
+
+impl Counting {
+    fn puts(&self) -> usize {
+        self.puts.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl launcher_core::ReleaseStore for Counting {
+    fn heads(&self, catalog: &str, copy: &str) -> Option<Vec<launcher_core::ReleaseHead>> {
+        self.store.heads(catalog, copy)
+    }
+
+    fn put(&self, catalog: &str, copy: &str, releases: &[launcher_api::Release]) -> Result<(), String> {
+        self.puts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.store.put(catalog, copy, releases)
+    }
+
+    fn releases(&self, catalog: &str, ids: &[&str]) -> Vec<launcher_api::Release> {
+        self.store.releases(catalog, ids)
+    }
+
+    fn forget(&self, catalog: &str) {
+        self.store.forget(catalog);
+    }
+
+    fn catalogs(&self) -> Vec<String> {
+        self.store.catalogs()
+    }
+}
+
+/// The PS5 catalog's two games: Astro with a title id, Bolt with no picture of any kind.
+fn astro_and_bolt() -> String {
+    catalog_of(
+        "2026-10-01T00:00:00Z",
+        serde_json::json!([
+            { "id": "1", "title": "[PS5] Astro [EUR / v01.05]", "size": "1 GB",
+              "magnet": format!("magnet:?xt=urn:btih:{HASH}"), "published_at": "2026-10-01",
+              "game_info": { "name": "Astro", "title_id": "PPSA01234" } },
+            { "id": "2", "title": "[PS5] Bolt [EUR]", "size": "1 GB",
+              "magnet": format!("magnet:?xt=urn:btih:{}", "b".repeat(40)), "published_at": "2026-10-02",
+              "game_info": { "name": "Bolt" } },
+        ]),
+    )
+}
+
+/// A core whose store counts its writes, with the PS5 catalog of [`astro_and_bolt`] fetched,
+/// on the Catalog.
+async fn counted() -> (TestCore, Arc<Counting>) {
+    let store = Arc::new(Counting::default());
+    let t = FakeHost::new()
+        .release_store(store.clone())
+        .plugin(launcher_testkit::FakeCatalog::kyty().build())
+        .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+        .boot_core()
+        .await;
+    t.http.serve(URL, astro_and_bolt());
+    set_address(&t, "https://xyz.dev/catalog").await.unwrap();
+    catalogs_fetched(&t.core).await;
+    t.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
+    (t, store)
+}
+
+fn titles(t: &TestCore) -> Vec<String> {
+    t.core.view().catalog.games.games.iter().map(|g| g.title.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_catalog_read_again_of_a_copy_the_store_holds_writes_nothing() {
+    let (t, store) = counted().await;
+    assert_eq!(titles(&t), ["Bolt", "Astro"]);
+    let puts = store.puts();
+    assert!(puts > 0, "the fetched copy went in the store");
+    // The same settings again: the plugin says its catalogs changed, and they didn't.
+    set_address(&t, "https://xyz.dev/catalog").await.unwrap();
+    t.clock.run_until_idle().await;
+    assert_eq!(store.puts(), puts, "no copy written again");
+    assert_eq!(titles(&t), ["Bolt", "Astro"]);
+}
+
+#[tokio::test]
+async fn hiding_the_games_with_no_picture_shows_in_the_catalog_of_a_stored_copy() {
+    let (t, _store) = counted().await;
+    assert_eq!(titles(&t), ["Bolt", "Astro"]);
+    t.core
+        .dispatch(Command::SetConfig {
+            plugin: id("release-catalog"),
+            scope: ConfigScope::Emulator,
+            value: serde_json::json!({ "catalog_url": "https://xyz.dev/catalog", "hide_without_images": true }),
+        })
+        .await
+        .unwrap();
+    t.until(Area::Catalogs, |core| core.view().catalog.games.games.len() == 1).await;
+    assert_eq!(titles(&t), ["Astro"]);
+}
+
+#[tokio::test]
+async fn an_ask_for_the_header_alone_fetches_the_catalog_address() {
+    // No emulator: only the test asks for the PS5 catalog, and only for its header, as the
+    // core does when its store holds the copy.
+    let t = boot().await;
+    t.http.serve(URL, catalog("2026-10-18T00:00:00Z"));
+    set_address(&t, "https://xyz.dev/catalog").await.unwrap();
+    let provided = t.core.kernel().provided(&id("release-catalog")).await.unwrap();
+    let ps5 = launcher_api::Console::new("PS5").unwrap();
+    let header = provided.releases.unwrap().header(&ps5).await.unwrap().expect("the PS5 catalog");
+    assert!(header.releases.is_empty(), "a header has no releases");
+    assert!(!header.copy.is_empty(), "and names its copy");
+    assert!(t.until_clock(std::time::Duration::from_millis(10), 100, || t.http.sent() == [URL]).await, "fetched");
+}
+
+/// A host whose core keeps its releases in `store`, with the Game Catalog and an emulator for
+/// the PS5.
+fn with_store(store: Arc<Counting>) -> FakeHost {
+    FakeHost::new()
+        .release_store(store)
+        .plugin(launcher_testkit::FakeCatalog::kyty().build())
+        .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+}
+
+/// Copies the file or folder `part` of `from`'s data folder into `to`'s.
+fn copy_over(from: &std::path::Path, to: &std::path::Path, part: &str) {
+    let (from, to) = (from.join(part), to.join(part));
+    if from.is_dir() {
+        std::fs::create_dir_all(&to).unwrap();
+        for entry in std::fs::read_dir(&from).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
+        }
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_start_with_the_store_holding_the_fetched_copy_shows_it_and_writes_nothing() {
+    let store = Arc::new(Counting::default());
+    let first = with_store(store.clone()).boot_core().await;
+    first.http.serve(URL, astro_and_bolt());
+    set_address(&first, "https://xyz.dev/catalog").await.unwrap();
+    catalogs_fetched(&first.core).await;
+    first.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
+    let shown = titles(&first);
+    assert_eq!(shown, ["Bolt", "Astro"]);
+    let puts = store.puts();
+
+    // The next start: the files the first one left, and the store it filled.
+    let next = with_store(store.clone());
+    copy_over(first.data_dir(), next.data_dir(), "config.json");
+    copy_over(first.data_dir(), next.data_dir(), "plugins/release-catalog/fetched");
+    let next = next.boot_core().await;
+    next.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
+    catalogs_fetched(&next.core).await;
+    assert_eq!(titles(&next), shown, "the copy the store holds");
+    assert_eq!(store.puts(), puts, "no catalog written again");
+}
+
+#[tokio::test]
+async fn a_console_turned_off_leaves_the_release_store() {
+    let (t, store) = counted().await;
+    use launcher_core::ReleaseStore as _;
+    assert_eq!(store.catalogs().len(), 1, "the PS5 catalog is in the store");
+    t.core
+        .dispatch(Command::SetConfigField {
+            plugin: id("release-catalog"),
+            scope: ConfigScope::Emulator,
+            key: "show_ps5".into(),
+            value: "false".into(),
+        })
+        .await
+        .unwrap();
+    t.until(Area::Catalogs, |core| core.view().catalog.games.games.is_empty()).await;
+    assert_eq!(store.catalogs(), Vec::<String>::new(), "no catalog of a console turned off");
+}

@@ -233,7 +233,7 @@ component HomeView inherits Rectangle {
     property <length> gap: 22 * Look.px;
     property <length> x0: 96 * Look.px;
     // The focused tile: a game, or the Library tile after the last one.
-    property <int> sel: Nav.extra ? Games.games.length : Games.shown;
+    property <int> sel: Nav.extra ? Games.count : Games.shown;
     property <bool> keys: Nav.zone == "row";
 
     property <Hero> live: Nav.extra || !Games.has-game ? {
@@ -245,17 +245,17 @@ component HomeView inherits Rectangle {
             : "Add a games folder in Settings, or install an emulator.",
         game: false,
     } : {
-        key: Games.games[Games.shown].key,
-        title: Games.games[Games.shown].title,
+        key: Games.card(Games.shown).key,
+        title: Games.card(Games.shown).title,
         // When it last ran, from the first frame.
         sub: Nav.playing ? "Playing now"
-            : Games.games[Games.shown].last-played != "" ? "Last played " + Games.games[Games.shown].last-played.to-lowercase()
+            : Games.card(Games.shown).last-played != "" ? "Last played " + Games.card(Games.shown).last-played.to-lowercase()
             : "Not played yet",
         tag: "",
         kicker: !Nav.playing && Games.has-detail && Vm.detail.played != "" ? "PLAYED " + Vm.detail.played.to-uppercase() : "",
         accent: Nav.playing ? "● PLAYING · " + Vm.running.elapsed.to-uppercase() : "",
         description: Games.has-detail ? Vm.detail.summary : "",
-        badges: Games.games[Games.shown].badges,
+        badges: Games.card(Games.shown).badges,
         genres: Games.has-detail ? Look.join(Vm.detail.genres) : "",
         size: Games.has-detail ? Vm.detail.size : "",
         release: Games.has-detail ? Vm.detail.release : "",
@@ -388,7 +388,7 @@ component HomeView inherits Rectangle {
         }
         // The Library tile, after the games.
         if Games.has-game : Rectangle {
-            property <int> i: Games.games.length;
+            property <int> i: Games.count;
             property <length> lx: i == root.sel ? root.x0 : root.x0 + root.big + label.width + root.gap * 2.6 + (i - root.sel - 1) * (root.small + root.gap);
             x: root.at(self.lx, self.width);
             y: 0;

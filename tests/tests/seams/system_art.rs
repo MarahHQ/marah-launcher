@@ -87,6 +87,8 @@ fn each_real_emulator_shows_its_system_s_icon_and_cover() {
             .built_in(PluginBox::code(emu_steam::SteamPlugin))
     });
     host.ui.start().unwrap();
+    // A 1080p window shows the covers at their own size.
+    host.resize(1920.0, 1080.0);
     let shown = emulators(&mut host);
     for system in ["PS5", "PS4", "SWITCH", "PC", "Steam"] {
         let emulator = of(&shown, system);

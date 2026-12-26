@@ -5,7 +5,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 
-use crate::images::{Crop, ImageKey, Prepared, StillWanted, prepare};
+use crate::images::{Crop, ImageKey, Prepared, Shown, StillWanted, prepare};
 
 /// How many images are fetched at once, and how many decode at once.
 const FETCH_AT_ONCE: usize = 8;
@@ -38,12 +38,13 @@ impl ImageLoader {
         self.thumbs.join(format!("{:016x}-{cut}{}.jpg", std::hash::Hasher::finish(&hash), size.as_str()))
     }
 
-    /// Loads `key`, with `fetch` for its bytes when no smaller copy is kept. `None` when the
-    /// image left the screen before its turn: nothing is fetched or decoded then.
+    /// Loads `key` at the size `shown`, with `fetch` for its bytes when no smaller copy is kept.
+    /// `None` when the image left the screen before its turn: nothing is fetched or decoded then.
     pub async fn load<F, Fetched>(
         &self,
         fetch: F,
         key: &ImageKey,
+        shown: Shown,
         still: &StillWanted,
     ) -> Option<Result<Pixels, String>>
     where
@@ -83,7 +84,7 @@ impl ImageLoader {
         let size = key.1;
         // The kept copy is cut already.
         let crop = if from_thumb { Crop::None } else { key.2 };
-        let prepared = tokio::task::spawn_blocking(move || prepare(&bytes, size, crop)).await;
+        let prepared = tokio::task::spawn_blocking(move || prepare(&bytes, size, crop, shown)).await;
         drop(turn);
         Some(self.keep(prepared, &thumb, from_thumb).await)
     }
@@ -154,11 +155,11 @@ mod tests {
             Ok(png())
         };
         let gone = StillWanted::default();
-        assert!(loader.load(fetch, &key(), &gone).await.is_none(), "dropped");
+        assert!(loader.load(fetch, &key(), Shown::MAX, &gone).await.is_none(), "dropped");
         assert_eq!(fetched.load(Ordering::SeqCst), 0, "not fetched");
 
         let wanted = StillWanted::with([key()]);
-        let pixels = loader.load(fetch, &key(), &wanted).await.expect("loaded").unwrap();
+        let pixels = loader.load(fetch, &key(), Shown::MAX, &wanted).await.expect("loaded").unwrap();
         assert_eq!((pixels.width(), pixels.height()), (4, 6));
         assert_eq!(fetched.load(Ordering::SeqCst), 1);
     }
@@ -168,7 +169,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let loader = ImageLoader::new(dir.path().join("thumbs"));
         let wanted = StillWanted::with([key()]);
-        let loaded = loader.load(|| async { Err("404".to_owned()) }, &key(), &wanted).await;
+        let loaded = loader.load(|| async { Err("404".to_owned()) }, &key(), Shown::MAX, &wanted).await;
         assert_eq!(loaded.map(|p| p.map(|_| ())), Some(Err("404".to_owned())));
     }
 

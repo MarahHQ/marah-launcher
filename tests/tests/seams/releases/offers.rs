@@ -95,9 +95,12 @@ async fn the_catalog_shows_a_page_at_a_time_and_describes_only_what_it_shows() {
     t.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
     catalogs_fetched(&t.core).await;
 
+    // How many cards the grid lays out, of how many. No theme says a window here: the view
+    // holds the first page of them.
     let page = |t: &TestCore| {
         let g = t.core.view().catalog.games;
-        (g.games.len(), g.total)
+        assert!(g.games.len() <= launcher_core::GRID_PAGE, "{} cards in the view", g.games.len());
+        (g.shown, g.total)
     };
     assert_eq!(page(&t), (launcher_core::GRID_PAGE, 130));
     // Until the fetch is in, the Catalog shows the bundled catalog, and the store is asked
@@ -181,6 +184,26 @@ async fn an_installed_game_with_no_art_of_its_own_has_its_offer_s_and_keeps_it_w
     assert_eq!(cover(&t), steam_image("portrait.jpg"), "and keeps its cover with no catalog");
     t.core.dispatch(Command::OpenGame(game)).await.unwrap();
     assert_eq!(t.core.view().detail.unwrap().cover, steam_image("portrait.jpg"), "in its Game Hub too");
+}
+
+#[tokio::test]
+async fn an_installed_game_s_hub_has_its_offer_s_store_data_whole_with_the_offer_s_hub_never_opened() {
+    let t = FakeHost::new()
+        .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+        .plugin(FakeCatalog::new("emu-pc").system("PC").games(["Celeste"]).build().console("PC"))
+        .boot_core()
+        .await;
+    let topics = serde_json::json!([{ "id": "1", "title": "Celeste (v1.4.0.0) [amd64] [Wine]",
+        "magnet": format!("magnet:?xt=urn:btih:{HASH}"), "game_info": { "name": "Celeste" }, "steam": steam_block() }]);
+    t.http.serve("https://xyz.dev/catalog/pc.json", catalog_of("2026-10-18T00:00:00Z", topics));
+    set_address(&t, "https://xyz.dev/catalog").await.unwrap();
+    t.core.dispatch(Command::Library(launcher_core::LibraryCmd::Refresh)).await.unwrap();
+    catalogs_fetched(&t.core).await;
+    let game: launcher_api::GameKey = t.core.view().home.games[0].key.parse().unwrap();
+    t.core.dispatch(Command::OpenGame(game)).await.unwrap();
+    let detail = t.core.view().detail.unwrap();
+    assert_eq!(detail.screenshots, [steam_image("ss_1.jpg").unwrap()], "the screenshots of the release's store data");
+    assert_eq!(detail.store_url, "https://store.steampowered.com/app/504230/");
 }
 
 #[tokio::test]
@@ -299,4 +322,50 @@ async fn an_edition_with_its_own_title_id_joins_its_base_game() {
         [("Racer 2 Deluxe Edition".to_owned(), 1), ("Racer Digital Deluxe Edition".to_owned(), 3)],
         "the editions join the base game; the sequel stays apart"
     );
+}
+
+/// A release store whose disk refuses each write.
+struct RefusingStore;
+
+impl launcher_core::ReleaseStore for RefusingStore {
+    fn heads(&self, _: &str, _: &str) -> Option<Vec<launcher_core::ReleaseHead>> {
+        None
+    }
+
+    fn put(&self, _: &str, _: &str, _: &[launcher_api::Release]) -> Result<(), String> {
+        Err("the disk is full".into())
+    }
+
+    fn releases(&self, _: &str, _: &[&str]) -> Vec<launcher_api::Release> {
+        Vec::new()
+    }
+
+    fn forget(&self, _: &str) {}
+
+    fn catalogs(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[tokio::test]
+async fn with_a_release_store_that_can_t_write_the_game_hub_lists_the_releases_and_one_downloads() {
+    let home = tempfile::tempdir().unwrap();
+    let t = FakeHost::new()
+        .home(home.path())
+        .release_store(std::sync::Arc::new(RefusingStore))
+        .built_in(launcher_api::PluginBox::code(emu_pc::PcPlugin))
+        .built_in(launcher_api::PluginBox::code(release_catalog::ReleaseCatalog::default()))
+        .boot_core()
+        .await;
+    let topics = serde_json::json!([{ "id": "1", "title": "Penguins (v1.2) [amd64] [Native]", "size": "1 GB",
+        "magnet": format!("magnet:?xt=urn:btih:{HASH}"), "game_info": {} }]);
+    t.torrents.has(HASH, "Penguins", &[("Penguins/start.sh", b"#!/usr/bin/env bash\n")]);
+    serve_catalog(&t, &[("pc", topics)]).await;
+    t.core.dispatch(Command::Navigate(launcher_core::Route::Catalog)).await.unwrap();
+    let offer: launcher_api::GameKey = t.core.view().catalog.games.games[0].key.parse().unwrap();
+    t.core.dispatch(Command::OpenGame(offer.clone())).await.unwrap();
+    assert_eq!(t.core.view().detail.unwrap().releases.len(), 1, "the Game Hub lists the release");
+    let download = launcher_core::TorrentCmd::Download { offer, release: HASH.into(), folder: None, start: false };
+    t.core.dispatch(Command::Torrent(download)).await.expect("the download starts");
+    t.until(launcher_core::Area::Torrents, |core| !core.view().downloads.torrents.is_empty()).await;
 }

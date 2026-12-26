@@ -294,36 +294,55 @@ fn position_of(library: &LibrarySnapshot, games: &[GameCardVm], selected: Option
     games.iter().position(|card| card.key == key || stands_for(card))
 }
 
-/// A grid's cards. `selected`: the game selected on the grid's screen.
+/// A grid's cards: those of its window ([`Command::GridWindow`]) of the pages shown.
+/// `selected`: the game selected on the grid's screen.
+///
+/// [`Command::GridWindow`]: crate::Command::GridWindow
 fn grid_vm(s: &Snapshot, data: &GridData, query: &GridQuery, selected: Option<&GameKey>) -> LibraryVm {
     let GridGames { shown, versions, all, systems, genres } = query.games(data);
     let library = data.library;
     let total = shown.len();
-    let games: Vec<GameCardVm> = shown
-        .into_iter()
-        .take(query.shown)
-        .map(|e| match library.offers.get(&e.key) {
-            Some(offer) if query.grid == Grid::Catalog => {
-                let card = GameCardVm { hidden: library.hidden(&e.key), ..offer_card(s, data.ownership, offer) };
-                // "All" shows one card per game: the card stands for each of its versions.
-                match versions.get(&e.key) {
-                    Some(versions) => game_card(s, card, offer, versions),
-                    None => card,
-                }
+    let laid_out = total.min(query.shown);
+    let card_of = |e: &crate::library::Entry| match library.offers.get(&e.key) {
+        Some(offer) if query.grid == Grid::Catalog => {
+            let card = GameCardVm { hidden: library.hidden(&e.key), ..offer_card(s, data.ownership, offer) };
+            // "All" shows one card per game: the card stands for each of its versions.
+            match versions.get(&e.key) {
+                Some(versions) => game_card(s, card, offer, versions),
+                None => card,
             }
-            _ => card(s, e),
+        }
+        _ => card(s, e),
+    };
+    // The selected game's card: its own, or the card that stands for its versions.
+    let selected = selected.and_then(|key| {
+        shown[..laid_out].iter().position(|e| {
+            &e.key == key || (versions.contains_key(&e.key) && library.groups.versions(&e.key).contains(key))
         })
-        .collect();
+    });
+    let (first, end) = match s.state.grid_windows.get(&query.grid) {
+        Some(&(first, count)) => (first.min(laid_out), first.saturating_add(count).min(laid_out)),
+        // Before the grid says its window: the first page, or the page around the selected
+        // card past it.
+        None => {
+            let at = selected.unwrap_or(0);
+            let first = if at < crate::GRID_PAGE { 0 } else { (at - crate::GRID_PAGE / 2).min(laid_out) };
+            (first, first.saturating_add(crate::GRID_PAGE).min(laid_out))
+        }
+    };
+    let games: Vec<GameCardVm> = shown[first..end].iter().map(|e| card_of(e)).collect();
     let matches = if crate::search::fold(&query.query).trim().is_empty() {
         Vec::new()
     } else {
-        games.iter().take(crate::BEST_MATCHES).map(|g| g.title.clone()).collect()
+        shown[..laid_out].iter().take(crate::BEST_MATCHES).map(|e| card_of(e).title).collect()
     };
     LibraryVm {
-        selected: position_of(library, &games, selected),
+        selected,
         matches,
         recent: s.prefs.recent_searches.clone(),
         games,
+        first,
+        shown: laid_out,
         total,
         all,
         systems,
@@ -569,6 +588,14 @@ fn screen_of(route: &Route) -> ScreenId {
     }
 }
 
+/// The Catalog's grid as the Catalog shows it, built alone, with none of the rest of the view:
+/// what [`crate::Core::keep_catalog_grid`] keeps.
+pub(crate) fn catalog_grid(s: &Snapshot) -> LibraryVm {
+    let owned = s.ownership();
+    let data = s.grid_data(&owned);
+    grid_vm(s, &data, &s.state.catalog_view, s.state.stack.selected_on(&Route::Catalog))
+}
+
 /// The view models for the snapshot `s`, with the parts in `kept` standing for the snapshot's
 /// own: no change since they were built moves them ([`Kept::after`]).
 pub(crate) fn build_with(s: &Snapshot, kept: Kept) -> AppView {
@@ -704,7 +731,9 @@ fn offer_card(s: &Snapshot, owned: &Ownership, offer: &crate::releases::Offer) -
 fn reselect(s: &Snapshot, mut catalog: CatalogVm) -> CatalogVm {
     if s.state.stack.base() == &Route::Catalog {
         let grid = &mut catalog.games;
-        grid.selected = position_of(&s.library, &grid.games, s.state.stack.selected_on(&Route::Catalog));
+        // A move in the grid is to a card near its screen: one of its window.
+        let selected = s.state.stack.selected_on(&Route::Catalog);
+        grid.selected = position_of(&s.library, &grid.games, selected).map(|at| grid.first + at);
     }
     catalog
 }
@@ -729,24 +758,18 @@ fn catalog_vm(s: &Snapshot, data: &GridData, on_screen: bool) -> CatalogVm {
             if !l.updated.is_empty() {
                 parts.push(format!("updated {}", l.updated.get(..10).unwrap_or(&l.updated)));
             }
-            parts.push(if l.releases.len() == 1 {
-                "1 release".into()
-            } else {
-                format!("{} releases", l.releases.len())
-            });
+            parts.push(if c.count == 1 { "1 release".into() } else { format!("{} releases", c.count) });
             if let Some(problem) = &l.problem {
                 parts.push(format!("the fetch failed: {problem}"));
             }
             parts.join(" · ")
         })
         .collect();
-    let releases = library.catalogs.iter().flat_map(|c| &c.list.releases);
     // The releases of the games the Catalog has, not of the ones the player hid.
     let shown_releases: usize =
         library.offers.iter().filter(|o| !library.hidden(&o.entry.key)).map(|o| o.releases.len()).sum();
     // The newest count of seeders, else the newest date a catalog gives.
-    let counted =
-        releases.clone().filter_map(|r| crate::releases::days_of(&r.counted_at).map(|_| &r.counted_at[..10])).max();
+    let counted = library.catalogs.iter().filter_map(|c| c.counted.as_deref()).max();
     let dated = || {
         library
             .catalogs
@@ -868,14 +891,14 @@ fn detail_vm(s: &Snapshot, owned: &Ownership, key: &GameKey) -> Option<GameDetai
     let room = download_folder.map(|f| f.room).unwrap_or_default();
     let free = room.download_free();
     // A release that has a download says so on its sheet instead.
-    let no_room = |r: &launcher_api::Release| match r.size_bytes {
-        Some(size) if !torrents.jobs.contains_key(&r.id) => room.short(Need::Download, size).unwrap_or_default(),
+    let no_room = |id: &str, size: Option<u64>| match size {
+        Some(size) if !torrents.jobs.contains_key(id) => room.short(Need::Download, size).unwrap_or_default(),
         _ => String::new(),
     };
     let releases = offer.map_or(&[][..], |o| &o.releases[..]);
     let (this_pc, pc_warning) = on_this_pc(s, offer.map_or(&key.plugin, |o| &o.emulator), releases);
     // A game that starts here but doesn't fit says so instead, from its best release.
-    let this_pc = match (this_pc, offer.map(|o| no_room(owned.best_release(o))), free) {
+    let this_pc = match (this_pc, offer.map(|o| owned.best_release(o)).map(|r| no_room(&r.id, r.size_bytes)), free) {
         (Some(v), Some(short), Some(free)) if v.level != "no" && !short.is_empty() => Some(VerdictVm {
             level: "no".into(),
             headline: "Not enough space".into(),
@@ -947,7 +970,8 @@ fn detail_vm(s: &Snapshot, owned: &Ownership, key: &GameKey) -> Option<GameDetai
             .map(|o| {
                 let today = s.today();
                 let best = &owned.best_release(o).id;
-                crate::releases::ordered(&o.releases, installed_as.is_some())
+                // The bodies came with the details: in the offer's order, as the store had them.
+                crate::releases::ordered(&d.releases, installed_as.is_some())
                     .into_iter()
                     .map(|crate::releases::Ordered { release: r, label }| ReleaseVm {
                         version_label: label,
@@ -971,7 +995,7 @@ fn detail_vm(s: &Snapshot, owned: &Ownership, key: &GameKey) -> Option<GameDetai
                         system: crate::releases::system_label(&r.system).into(),
                         not_here: crate::releases::not_here(&r.system, s.plugins.host().platform),
                         warning: r.install_warning.clone().unwrap_or_default(),
-                        no_room: no_room(r),
+                        no_room: no_room(&r.id, r.size_bytes),
                         download: torrents.jobs.get(&r.id).map(|j| j.state.as_str().to_owned()).unwrap_or_default(),
                         download_progress: torrents
                             .jobs
@@ -1013,7 +1037,7 @@ fn detail_vm(s: &Snapshot, owned: &Ownership, key: &GameKey) -> Option<GameDetai
 /// How `emulator`'s games run on this PC, and why they won't start, if they won't. An offer
 /// whose `releases` are all for another system won't start, whatever the emulator needs.
 /// `None` before the check, for a plugin that isn't an emulator, and when the system can't say.
-fn on_this_pc(s: &Snapshot, emulator: &PluginId, releases: &[launcher_api::Release]) -> (Option<VerdictVm>, String) {
+fn on_this_pc(s: &Snapshot, emulator: &PluginId, releases: &[crate::ReleaseHead]) -> (Option<VerdictVm>, String) {
     let Some(manifest) = s.plugins.manifest(emulator).filter(|m| m.kind == PluginKind::Emulator) else {
         return (None, String::new());
     };
@@ -2306,7 +2330,12 @@ fn boot_vm(s: &Snapshot) -> BootVm {
             "Loading...".into()
         },
         steps,
-        covers: library.library().filter_map(|e| cover_of(library, e)).take(BOOT_COVERS).collect(),
+        // The wall goes with the boot screen: a cover in the view stays in memory.
+        covers: if ready {
+            Vec::new()
+        } else {
+            library.library().filter_map(|e| cover_of(library, e)).take(BOOT_COVERS).collect()
+        },
     }
 }
 

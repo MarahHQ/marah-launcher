@@ -64,6 +64,9 @@ pub(crate) struct AppState {
     pub catalog_reads: u64,
     /// Each grid's columns.
     pub grid_columns: HashMap<Grid, usize>,
+    /// Each grid's cards near its screen, as its theme last said: (first, count). None
+    /// before it says, and again once the grid shows its first page anew.
+    pub grid_windows: HashMap<Grid, (usize, usize)>,
     /// Where the catalogs' downloads go, and the free space there.
     pub disks: crate::disks::Disks,
     /// What the view reads from the disk, read ahead ([`crate::snapshot::refresh_files`]).
@@ -102,6 +105,7 @@ impl AppState {
             catalog_grid: ShownGrid::default(),
             catalog_reads: 0,
             grid_columns: HashMap::new(),
+            grid_windows: HashMap::new(),
             disks: Default::default(),
             files: Default::default(),
             files_read: 0,

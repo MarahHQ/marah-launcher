@@ -426,3 +426,32 @@ fn the_images_load_once_the_first_frame_shows() {
     host.flush().unwrap();
     assert!(host.ui.images_loaded() > 0, "and show");
 }
+
+/// The covers are held at the size the window shows them: a window half as tall holds them
+/// at a quarter of the pixels.
+#[test]
+fn the_covers_in_memory_follow_the_window_s_size() {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(1000, 1500, image::Rgb([40, 90, 160]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let mut host = composed(|h| {
+        h.plugin(FakeCatalog::new("emu-a").system("PS4").games(["Alpha", "Beta", "Gamma"]).build())
+            .plugin(FakeStore::new("store").covers().build())
+    });
+    host.test.http.serve_under("https://art.example/", png.into_inner());
+    host.ui.start().unwrap();
+    host.resize(1920.0, 1080.0);
+    host.dispatch(Command::Library(LibraryCmd::Refresh));
+    let shown = |host: &mut Composed| {
+        host.settle();
+        host.pump();
+        host.load_images();
+        host.ui.image_bytes()
+    };
+    let big = shown(&mut host);
+    assert!(big > 0, "the covers came in");
+    host.resize(960.0, 540.0);
+    let small = shown(&mut host);
+    assert!(small * 3 < big, "{small} bytes of pixels in a window half as tall, {big} before");
+}

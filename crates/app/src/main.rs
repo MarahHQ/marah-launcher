@@ -121,6 +121,22 @@ fn with_app(f: impl FnOnce(&mut App)) {
     });
 }
 
+/// The catalogs' releases on disk, in the cache folder. `None` when the file doesn't open, as
+/// when another launcher holds it: the core then keeps them in memory.
+fn release_store(data_dir: &std::path::Path) -> Option<Arc<dyn launcher_core::ReleaseStore>> {
+    let folder = data_dir.join("cache");
+    let opened = std::fs::create_dir_all(&folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))
+        .and_then(|()| launcher_release_store::DiskReleases::open(&folder.join("releases.redb")));
+    match opened {
+        Ok(store) => Some(Arc::new(store)),
+        Err(error) => {
+            tracing::warn!(%error, "the catalogs' releases stay in memory");
+            None
+        }
+    }
+}
+
 fn run(args: args::Args, launched: Instant) -> Result<(), String> {
     let runtime = runtime::build().map_err(|e| e.to_string())?;
     let mut host = HostConfig::new(&args.data_dir);
@@ -128,8 +144,13 @@ fn run(args: args::Args, launched: Instant) -> Result<(), String> {
     host.safe_mode = args.safe_mode;
     let extensions = args.extensions.clone().unwrap_or_else(|| args.data_dir.join("extensions"));
 
+    let releases = release_store(&args.data_dir);
     let core = runtime.block_on(async {
-        let (kernel, report) = Kernel::builder(host)
+        let mut builder = Kernel::builder(host);
+        if let Some(releases) = releases {
+            builder = builder.release_store(releases);
+        }
+        let (kernel, report) = builder
             .http(Arc::new(http::ReqwestTransport::new()?))
             .processes(Arc::new(processes::SystemProcesses))
             .windows(Arc::new(desktop::SystemWindows { raise: Box::new(platform::raise_launcher) }))

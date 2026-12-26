@@ -3,21 +3,67 @@
 //! groups them into one game (an offer) per title id or title without its edition, marks new
 //! and installed ones, and shows an offer's Game Hub with its releases to download.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use launcher_api::{FactKind, GameKey, GameMetadata, GameSummary, ImageSource, PluginId, Release, ReleaseList};
+use launcher_api::{FactKind, GameKey, GameSummary, ImageSource, PluginId, Release, ReleaseList};
 
 use crate::library::Entry;
 
 /// A release added this many days ago, or fewer, is new.
 pub const NEW_DAYS: i64 = 14;
 
-/// The catalog of the console an emulator plays, from one plugin.
+/// The catalog of the console an emulator plays, from one plugin, without its releases: they
+/// move into the offers ([`offers`]), so the core holds each release once.
 #[derive(Clone, Debug)]
 pub(crate) struct CatalogCopy {
+    /// The name the release store knows the catalog by: its plugin's and its console's.
+    pub catalog: std::sync::Arc<str>,
     pub service: PluginId,
     pub emulator: PluginId,
+    /// The list as the plugin gave it, with no releases.
     pub list: ReleaseList,
+    /// How many releases the list had.
+    pub count: usize,
+    /// The newest day a catalog counted a release's seeders, `YYYY-MM-DD`.
+    pub counted: Option<String>,
+    /// Each release's name: its topic, else its id ([`release_name`]). It tells the releases a
+    /// later read adds ([`added_releases`]).
+    pub names: HashSet<String>,
+}
+
+impl CatalogCopy {
+    /// The name the release store knows `service`'s catalog of `console` by.
+    pub fn name(service: &PluginId, console: &str) -> std::sync::Arc<str> {
+        format!("{service}/{console}").into()
+    }
+
+    /// `service`'s catalog of `console`, as `list` says with its releases taken out, of the
+    /// releases `heads`.
+    pub fn of(
+        service: PluginId,
+        emulator: PluginId,
+        console: &str,
+        mut list: ReleaseList,
+        heads: &[crate::ReleaseHead],
+    ) -> Self {
+        list.releases = Vec::new();
+        let counted = heads.iter().filter_map(|r| days_of(&r.counted_at).map(|_| &r.counted_at[..10])).max();
+        CatalogCopy {
+            catalog: Self::name(&service, console),
+            service,
+            emulator,
+            list,
+            count: heads.len(),
+            counted: counted.map(str::to_owned),
+            names: heads.iter().map(release_name).collect(),
+        }
+    }
+}
+
+/// A release's name across reads: its topic, as a torrent uploaded again is no new release,
+/// else its id.
+fn release_name(r: &crate::ReleaseHead) -> String {
+    if r.topic.is_empty() { format!("id:{}", r.id) } else { format!("topic:{}", r.topic) }
 }
 
 /// One game a catalog offers: its releases, newest first.
@@ -25,7 +71,10 @@ pub(crate) struct CatalogCopy {
 pub(crate) struct Offer {
     pub entry: Entry,
     pub emulator: PluginId,
-    pub releases: Vec<Release>,
+    /// The name the release store knows its catalog by ([`CatalogCopy::catalog`]).
+    pub catalog: std::sync::Arc<str>,
+    /// Its releases' heads: the store holds them whole.
+    pub releases: Vec<crate::ReleaseHead>,
 }
 
 /// Days since 1970-01-01 for a `YYYY-MM-DD` date (more after it is ignored).
@@ -59,9 +108,9 @@ pub(crate) fn date_key(text: &str) -> Option<String> {
 
 /// The day a release's game came out, to sort by (see [`date_key`]): the catalog's release
 /// date or year, else the date in the release's store data.
-pub(crate) fn release_day(release: &Release) -> Option<String> {
+pub(crate) fn release_day(release: &crate::ReleaseHead) -> Option<String> {
     date_key(release.fact_text(FactKind::ReleaseDate))
-        .or_else(|| release.metadata.as_ref().and_then(|m| date_key(&m.release)))
+        .or_else(|| release.art.as_ref().and_then(|a| date_key(&a.release)))
 }
 
 /// A `YYYY-MM-DD` date in words, "Sep 6, 2024"; other text stays as it is.
@@ -284,9 +333,8 @@ pub(crate) fn edition_free_words(title: &str) -> Vec<String> {
 /// Groups one catalog's releases into offers: releases that share a title id, or a title
 /// with its edition taken off on the same console, are one game. Newest release first in each,
 /// newest offer first. A catalog file can hold releases for another console: a PS4 and a PS5
-/// release of one name stay two games.
-pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
-    let releases = &copy.list.releases;
+/// release of one name stay two games. Each release moves into its offer: none is copied.
+pub(crate) fn offers(copy: &CatalogCopy, releases: Vec<crate::ReleaseHead>) -> Vec<Offer> {
     // Union-find over the keys each release has.
     let mut parent: Vec<usize> = (0..releases.len()).collect();
     fn root(parent: &mut [usize], i: usize) -> usize {
@@ -315,9 +363,9 @@ pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
             }
         }
     }
-    let mut groups: Vec<Vec<&Release>> = Vec::new();
+    let mut groups: Vec<Vec<crate::ReleaseHead>> = Vec::new();
     let mut slot: HashMap<usize, usize> = HashMap::new();
-    for (i, r) in releases.iter().enumerate() {
+    for (i, r) in releases.into_iter().enumerate() {
         let g = root(&mut parent, i);
         let at = *slot.entry(g).or_insert_with(|| {
             groups.push(Vec::new());
@@ -328,8 +376,11 @@ pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
     let mut out: Vec<Offer> = groups
         .into_iter()
         .map(|mut group| {
+            // A group grew by pushes, which leave room for more: most hold one release, and a
+            // release is big. The offer keeps them for the whole run.
+            group.shrink_to_fit();
             group.sort_by(|a, b| b.added.cmp(&a.added).then(a.title.cmp(&b.title)));
-            let newest = group[0];
+            let newest = &group[0];
             let title_id = group.iter().map(|r| &r.title_id).find(|t| !t.is_empty()).cloned();
             let local = match &title_id {
                 Some(t) => format!("{}/{t}", copy.emulator),
@@ -337,8 +388,8 @@ pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
             };
             // The cover of the release's store data, else a release's first picture. A store's
             // art comes first.
-            let store = group.iter().find_map(|r| r.metadata.as_ref()).and_then(|m| m.cover.clone());
-            let picture = group.iter().find_map(|r| r.image_urls.first()).map(|url| ImageSource::Url(url.clone()));
+            let store = group.iter().find_map(|r| r.art.as_ref()).and_then(|a| a.cover.clone());
+            let picture = group.iter().find_map(|r| r.picture.as_ref()).map(|url| ImageSource::Url(url.clone()));
             let cover = store.or(picture);
             Offer {
                 entry: Entry {
@@ -355,7 +406,8 @@ pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
                     },
                 },
                 emulator: copy.emulator.clone(),
-                releases: group.into_iter().cloned().collect(),
+                catalog: copy.catalog.clone(),
+                releases: group,
             }
         })
         .collect();
@@ -380,22 +432,20 @@ pub(crate) fn offers(copy: &CatalogCopy) -> Vec<Offer> {
 /// id. A catalog that took the place of the bundled copy, or of none, adds none: only a
 /// catalog read before from its address or a refresh counts.
 pub(crate) fn added_releases(before: &[CatalogCopy], now: &[CatalogCopy]) -> usize {
-    let name = |r: &Release| if r.topic.is_empty() { format!("id:{}", r.id) } else { format!("topic:{}", r.topic) };
     now.iter()
         .filter_map(|copy| {
             let old = before.iter().find(|b| b.service == copy.service && b.emulator == copy.emulator)?;
             if old.list.source == launcher_api::ReleaseSource::Bundled {
                 return None;
             }
-            let known: std::collections::HashSet<String> = old.list.releases.iter().map(name).collect();
-            Some(copy.list.releases.iter().filter(|r| !known.contains(&name(r))).count())
+            Some(copy.names.difference(&old.names).count())
         })
         .sum()
 }
 
-/// The store data of the offer's newest release that has some.
-pub(crate) fn metadata_of(offer: &Offer) -> Option<&GameMetadata> {
-    offer.releases.iter().find_map(|r| r.metadata.as_ref())
+/// What the store data of the offer's newest release that has some says, of what a head keeps.
+pub(crate) fn metadata_of(offer: &Offer) -> Option<&crate::HeadArt> {
+    offer.releases.iter().find_map(|r| r.art.as_deref())
 }
 
 /// The compatibility tier of the offer's newest release that has one, and its page: empty for

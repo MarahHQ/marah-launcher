@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 futures.workspace = true
 image.workspace = true
+fast_image_resize.workspace = true
 launcher-api.workspace = true
 launcher-core.workspace = true
 launcher-ui-api.workspace = true

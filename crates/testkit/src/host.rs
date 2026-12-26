@@ -35,6 +35,7 @@ pub struct FakeHost {
     network: FakeNetwork,
     archives: FakeArchives,
     hardware: Option<launcher_core::Specs>,
+    releases: Option<Arc<dyn launcher_core::ReleaseStore>>,
     controllers: Vec<launcher_api::Controller>,
     free_space: Option<u64>,
     /// Folders on a disk of their own, and its free bytes.
@@ -99,6 +100,7 @@ impl FakeHost {
             network: FakeNetwork::default(),
             archives: FakeArchives::default(),
             hardware: None,
+            releases: None,
             controllers: Vec::new(),
             free_space: None,
             disks: Vec::new(),
@@ -117,6 +119,12 @@ impl FakeHost {
     /// The computer the "This PC" check sees. Without it the check finds nothing.
     pub fn hardware(mut self, specs: launcher_core::Specs) -> Self {
         self.hardware = Some(specs);
+        self
+    }
+
+    /// Where the core keeps the catalogs' releases. Without it, in memory.
+    pub fn release_store(mut self, releases: Arc<dyn launcher_core::ReleaseStore>) -> Self {
+        self.releases = Some(releases);
         self
     }
 
@@ -290,6 +298,9 @@ impl FakeHost {
                 computer: self.computer,
             };
             builder = builder.hardware(Arc::new(hardware));
+        }
+        if let Some(releases) = self.releases {
+            builder = builder.release_store(releases);
         }
         if self.free_space.is_some() || !self.disks.is_empty() {
             builder = builder.drives(Arc::new(FixedDrives { free_space: self.free_space, disks: self.disks }));

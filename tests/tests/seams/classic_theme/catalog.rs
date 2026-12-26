@@ -56,7 +56,7 @@ fn the_catalog_is_the_library_s_view_and_loads_a_page_at_a_time() {
     host.resize(1600.0, 900.0);
     host.dispatch(Command::Navigate(launcher_core::Route::Catalog));
     host.settle();
-    let shown = |host: &Composed| host.core().view().catalog.games.games.len();
+    let shown = |host: &Composed| host.core().view().catalog.games.shown;
     assert_eq!(shown(&host), launcher_core::GRID_PAGE, "the first page");
     assert!(host.count("library-sort") == 1 && host.count("filter:All") == 1, "the Library's bar and filters");
     assert_eq!(host.values("default-count"), ["130 games · 130 releases"], "the games and the releases");
@@ -68,6 +68,8 @@ fn the_catalog_is_the_library_s_view_and_loads_a_page_at_a_time() {
         host.navigate(Key::PageDown);
     }
     assert_eq!(shown(&host), 130);
+    let grid = host.core().view().catalog.games;
+    assert!(grid.games.len() < 130, "the view holds only the cards near the screen: {}", grid.games.len());
 
     // Escape leaves the Catalog, and Home keeps its own selection.
     host.navigate(Key::Escape);
@@ -256,7 +258,8 @@ fn the_catalog_loads_only_the_covers_near_the_screen() {
     host.settle();
     host.pump();
     let catalog = host.core().view().catalog.games;
-    assert_eq!(catalog.games.len(), 60);
+    assert_eq!(catalog.shown, 60);
+    assert!(catalog.games.len() < 60, "the view holds the cards near the screen: {}", catalog.games.len());
     assert!(catalog.games.iter().all(|g| g.cover.is_some()), "every game has a cover to load");
 
     // The shell's renders started the loads.
@@ -289,16 +292,20 @@ fn scrolling_the_catalog_asks_for_the_covers_that_come_near() {
     host.advance(std::time::Duration::from_millis(100));
     host.settle();
     host.pump();
-    let last = host.core().view().catalog.games.games.last().and_then(|g| g.cover.clone()).expect("a cover");
-    let asked = |host: &Composed| host.ui.images_asked().iter().any(|(image, _, _)| *image == last);
-    assert!(!asked(&host), "the last card is far from the screen");
+    let before = host.ui.images_asked();
 
     for _ in 0..12 {
         host.navigate(Key::PageDown);
     }
     host.settle();
     host.pump();
-    assert!(asked(&host), "the last card came near: its cover is asked for");
+    // The view now holds the cards near the bottom: the last of them was far before.
+    let last = host.core().view().catalog.games.games.last().and_then(|g| g.cover.clone()).expect("a cover");
+    assert!(!before.iter().any(|(image, _, _)| *image == last), "the last card was far from the screen");
+    assert!(
+        host.ui.images_asked().iter().any(|(image, _, _)| *image == last),
+        "the last card came near: its cover is asked for"
+    );
 }
 
 #[test]

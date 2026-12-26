@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use launcher_api::{GameKey, PluginId, Release};
+use launcher_api::{GameKey, PluginId};
 
 use crate::game_installs::{GamePhase, InstallsSnapshot};
 use crate::library::{Entry, InstalledOffer, LibrarySnapshot};
@@ -183,7 +183,7 @@ impl<'a> Ownership<'a> {
     /// The release an offer's card shows: the version the player has, then a release whose
     /// download installed the game, then one with a magnet link, then one with art, then the
     /// highest version, then the one most people share. Of equals, the newest upload.
-    pub fn best_release<'o>(&self, offer: &'o Offer) -> &'o Release {
+    pub fn best_release<'o>(&self, offer: &'o Offer) -> &'o crate::ReleaseHead {
         use crate::releases::version_key;
         let has = self
             .installed_game(offer)
@@ -191,13 +191,13 @@ impl<'a> Ownership<'a> {
             .and_then(|d| d.details.facts.iter().find(|f| f.id == "version"))
             .map(|f| version_key(&f.value))
             .filter(|v| !v.is_empty());
-        let rank = |r: &Release| {
+        let rank = |r: &crate::ReleaseHead| {
             let downloaded = self.jobs.get(&r.id).and_then(|j| self.installed_from(j)).is_some();
             (
                 has.as_ref().is_some_and(|v| *v == version_key(&r.version)),
                 downloaded,
-                !r.torrent.is_empty(),
-                r.metadata.is_some() || !r.image_urls.is_empty(),
+                r.has_torrent,
+                r.has_art(),
                 version_key(&r.version),
                 r.seeders.unwrap_or(0),
             )
@@ -356,21 +356,22 @@ mod tests {
         Entry { summary: summary(&key.local, title, platform, title_id), key }
     }
 
-    fn release(id: &str, title: &str, title_id: &str, version: &str) -> Release {
-        Release {
+    fn release(id: &str, title: &str, title_id: &str, version: &str) -> launcher_api::Release {
+        launcher_api::Release {
             id: id.into(),
             title: title.into(),
             title_id: title_id.into(),
             version: version.into(),
             platform: "PS5".into(),
-            ..Release::default()
+            ..launcher_api::Release::default()
         }
     }
 
-    fn offer(key_text: &str, platform: &str, releases: Vec<Release>) -> Offer {
+    fn offer(key_text: &str, platform: &str, releases: Vec<launcher_api::Release>) -> Offer {
         let key = key(key_text);
         let entry = Entry { summary: summary(&key.local, &releases[0].title, platform, None), key };
-        Offer { entry, emulator: PluginId::new("emu").unwrap(), releases }
+        let releases = releases.iter().map(crate::ReleaseHead::of).collect();
+        Offer { entry, emulator: PluginId::new("emu").unwrap(), catalog: "cat/ps5".into(), releases }
     }
 
     /// A library of `games`, with these details, and these offers.

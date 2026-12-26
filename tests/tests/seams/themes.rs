@@ -231,7 +231,7 @@ fn a_theme_built_for_0_7_is_refused_for_its_version_and_not_compiled() {
 #[test]
 fn a_theme_built_for_0_9_0_loads() {
     let dir = tempfile::tempdir().unwrap();
-    write_theme(dir.path(), "current", "ui_api = \"^0.9\"", &[]);
+    write_theme(dir.path(), "current", "ui_api = \"^0.10\"", &[]);
     let mut host = composed(|h| h.discover(dir.path()));
     host.ui.start().unwrap();
 

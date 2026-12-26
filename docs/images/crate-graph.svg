@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" width="1000" height="680" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">Marah Launcher crate graph</title>
-  <desc id="d">An arrow means "depends on". launcher-app depends on launcher-ui-host and the built-in plugins. launcher-ui-host depends on launcher-core. launcher-core depends on launcher-ui-api. launcher-ui-api depends on launcher-api. The built-in plugins depend on launcher-api, and the emulators also on emulator-kit, which depends on launcher-api. launcher-testkit, used by tests only, depends on launcher-core and launcher-ui-host.</desc>
+  <desc id="d">An arrow means "depends on". launcher-app depends on launcher-ui-host and the built-in plugins. launcher-app also depends on launcher-release-store, which depends on launcher-core. launcher-ui-host depends on launcher-core. launcher-core depends on launcher-ui-api. launcher-ui-api depends on launcher-api. The built-in plugins depend on launcher-api, and the emulators also on emulator-kit, which depends on launcher-api. launcher-testkit, used by tests only, depends on launcher-core and launcher-ui-host.</desc>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#2f7d4f"/></marker>
     <style>
@@ -36,6 +36,10 @@
   <text class="name" x="230" y="544" text-anchor="middle">launcher-api</text>
   <text class="sub" x="230" y="564" text-anchor="middle">the plugin contract</text>
 
+  <rect class="box" x="410" y="156" width="200" height="64" rx="12"/>
+  <text class="name" x="510" y="184" text-anchor="middle" style="font-size: 15px">launcher-release-store</text>
+  <text class="sub" x="510" y="204" text-anchor="middle">the releases on disk</text>
+
   <rect class="box" x="620" y="156" width="330" height="92" rx="12"/>
   <text class="name" x="785" y="184" text-anchor="middle">built-in plugins</text>
   <text class="sub" x="785" y="206" text-anchor="middle">emulators: kyty, shadps4, pc, steam</text>
@@ -52,6 +56,8 @@
   <path class="edge" marker-end="url(#a)" d="M400 88 L230 156"/>
   <path class="edge" marker-end="url(#a)" d="M600 88 L785 156"/>
   <path class="edge" marker-end="url(#a)" d="M230 220 L230 276"/>
+  <path class="edge" marker-end="url(#a)" d="M510 88 L510 156"/>
+  <path class="edge" marker-end="url(#a)" d="M430 220 L390 276"/>
   <path class="edge" marker-end="url(#a)" d="M230 340 L230 396"/>
   <path class="edge" marker-end="url(#a)" d="M230 460 L230 516"/>
   <path class="edge" marker-end="url(#a)" d="M835 248 L835 324"/>

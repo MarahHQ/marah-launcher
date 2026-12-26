@@ -304,14 +304,21 @@ pub struct FilterVm {
 /// The Library: every game, searched, filtered by system and genre, and sorted.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LibraryVm {
-    /// The shown pages of games: more come with [`crate::LibraryVm::total`] and a "more".
+    /// The cards of the grid's window, from the card `first` on, of the `shown` the grid
+    /// lays out: card `n` is `games[n - first]`. The grid says its window with the command
+    /// GridWindow; before it says, the window is the page around the selected card.
     #[serde(serialize_with = "mark::cards")]
     pub games: Vec<GameCardVm>,
+    /// The index of `games[0]` among the cards shown.
+    pub first: usize,
+    /// How many cards the grid lays out: the pages shown so far, at most `total`. More come
+    /// with a "more".
+    pub shown: usize,
     /// How many games match, on every page.
     pub total: usize,
     /// How many games there are before the search and the filters.
     pub all: usize,
-    /// Index into `games`.
+    /// The selected card's index among the cards shown; it may be out of the window.
     #[serde(serialize_with = "mark::index")]
     pub selected: Option<usize>,
     /// "All", then each system.
@@ -322,8 +329,8 @@ pub struct LibraryVm {
     pub sort: String,
     pub query: String,
     /// The titles of the best matches of `query`, best first, at most five; empty with no
-    /// search. A theme shows them over its on-screen keyboard: each is the game at the same
-    /// index in `games`.
+    /// search. A theme shows them over its on-screen keyboard: each is the card at the same
+    /// index among the cards shown.
     pub matches: Vec<String>,
     /// The player's last searches, newest first, at most eight. The same in the Library and
     /// the Catalog.
@@ -1303,7 +1310,8 @@ pub struct BootVm {
     /// "Loading..." or "All set · 5 installed games found".
     pub status: String,
     pub steps: Vec<BootStepVm>,
-    /// Covers of the library, for a wall behind the screen.
+    /// Covers of the library, for a wall behind the screen. Empty once the start is ready: they
+    /// don't stay in memory after the boot screen.
     #[serde(serialize_with = "mark::thumbs")]
     pub covers: Vec<ImageRef>,
 }
