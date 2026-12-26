@@ -539,7 +539,7 @@ Everything the launcher keeps lives in one data folder. Its place on each system
 | `plugins/<id>/` | Each plugin's own folder (`Storage`): emulator builds, caches, the Game Catalog's copies. |
 | `logs/<plugin>/<game>.log` | A running game's output. The run before stays as `<game>.previous.log`. |
 | `cache/net/` | Images fetched by URL, named by the SHA-256 of the URL. |
-| `cache/thumbs/` | Smaller copies of art. |
+| `cache/thumbs/` | Smaller copies of art. A copy of a file in a player's folder is named by the file's path, size and change time, so a replaced cover gets a new copy. |
 | `torrents/` | The torrents' data, with the resume data in `torrents/resume/`. `torrents/kept/` holds the bytes of a skipped file that a piece shares with a picked one. |
 | `updates/` | A downloaded launcher update and its `ready.json`. |
 | `extensions/` | Third-party themes, unless `--extensions` names another folder. |

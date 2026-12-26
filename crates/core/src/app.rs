@@ -1166,6 +1166,14 @@ impl Core {
         }
     }
 
+    /// Which version of its file `image` is now, for a cache of its pictures: another one when
+    /// the player replaces a cover under the same name. `None` for an image that isn't a file
+    /// in a player's folder, or whose file doesn't read.
+    pub async fn image_version(&self, image: &launcher_ui_api::ImageRef) -> Option<String> {
+        let launcher_ui_api::ImageRef::Folder { plugin, path } = image else { return None };
+        self.inner.kernel.host_folders(plugin)?.version(path).await
+    }
+
     /// Saves `theme` as the player's choice and announces [`Event::ThemeChanged`]. The UI host
     /// calls it once the new theme is on screen.
     pub fn theme_switched(&self, theme: PluginId) -> CoreResult<()> {
