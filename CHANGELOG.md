@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.27.0](https://github.com/MarahHQ/marah-launcher/compare/v0.26.1...v0.27.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* UI API 0.10.0. Library.games holds only the grid's window: a theme reads a card with Games.card(n), and a grid of its own sends GridWindow. A theme on the kit's Grid and Games needs only ui_api = "^0.10".
+
+### Bug Fixes
+
+* **archives:** keep each file's run permission when libarchive unpacks it ([659c774](https://github.com/MarahHQ/marah-launcher/commit/659c7747948a6d9e02812c3b246606c6df9b77bd))
+* **media:** show a cover whose file is over 16 MB ([#162](https://github.com/MarahHQ/marah-launcher/issues/162)) ([0630b82](https://github.com/MarahHQ/marah-launcher/commit/0630b825c98dbabaf3335ef826491d352b2b72cf))
+* use far less memory for the catalog, themes and 7z archives ([#161](https://github.com/MarahHQ/marah-launcher/issues/161)) ([1cdd7ac](https://github.com/MarahHQ/marah-launcher/commit/1cdd7ac21142c7c91676a6f21d8ecdbe5fb77eaf))
+
 ## [0.26.1](https://github.com/MarahHQ/marah-launcher/compare/v0.26.0...v0.26.1) (2026-12-25)
 
 
