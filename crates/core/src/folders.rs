@@ -282,6 +282,15 @@ impl HostFolders {
         read.map_err(|e| PluginError::Storage(e.to_string()))?.map_err(io)
     }
 
+    /// The size and the change time of the file at `path`, checked against the plugin's grants.
+    /// `None` when it doesn't read.
+    pub(crate) async fn version(&self, path: &HostPath) -> Option<String> {
+        let full = self.resolve(path).ok()?;
+        let meta = tokio::fs::metadata(full).await.ok()?;
+        let changed = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(format!("{}-{}", meta.len(), changed.as_nanos()))
+    }
+
     /// Moves `from` to `to`, where the plugin may write, when both are on one disk: `false`
     /// when they aren't, or `to` is there already. The caller decides `from` may go.
     pub(crate) fn take(&self, from: &HostPath, to: &HostPath) -> PluginResult<bool> {

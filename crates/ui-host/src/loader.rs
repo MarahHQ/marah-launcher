@@ -30,20 +30,26 @@ impl ImageLoader {
     }
 
     /// The smaller copy of an image at a size: `<hash>-card.jpg` or `<hash>-full.jpg`, and
-    /// `<hash>-cut-card.jpg` or `<hash>-cut-full.jpg` for one with a crop.
-    fn thumb(&self, (image, size, crop): &ImageKey) -> PathBuf {
+    /// `<hash>-cut-card.jpg` or `<hash>-cut-full.jpg` for one with a crop. The hash takes in the
+    /// `version` of the image's file, so a replaced file doesn't show its old copy.
+    fn thumb(&self, (image, size, crop): &ImageKey, version: Option<&str>) -> PathBuf {
         let mut hash = std::hash::DefaultHasher::new();
         std::hash::Hash::hash(&format!("{image:?}"), &mut hash);
+        if let Some(version) = version {
+            std::hash::Hash::hash(version, &mut hash);
+        }
         let cut = if *crop == Crop::None { "" } else { "cut-" };
         self.thumbs.join(format!("{:016x}-{cut}{}.jpg", std::hash::Hasher::finish(&hash), size.as_str()))
     }
 
-    /// Loads `key` at the size `shown`, with `fetch` for its bytes when no smaller copy is kept.
+    /// Loads `key` at the size `shown`, with `fetch` for its bytes when no smaller copy of its
+    /// `version` is kept.
     /// `None` when the image left the screen before its turn: nothing is fetched or decoded then.
     pub async fn load<F, Fetched>(
         &self,
         fetch: F,
         key: &ImageKey,
+        version: Option<&str>,
         shown: Shown,
         still: &StillWanted,
     ) -> Option<Result<Pixels, String>>
@@ -54,7 +60,7 @@ impl ImageLoader {
         if !still.contains(key) {
             return None;
         }
-        let thumb = self.thumb(key);
+        let thumb = self.thumb(key, version);
         let (bytes, from_thumb) = match tokio::fs::read(&thumb).await {
             Ok(bytes) => (bytes, true),
             Err(_) => {
@@ -155,13 +161,41 @@ mod tests {
             Ok(png())
         };
         let gone = StillWanted::default();
-        assert!(loader.load(fetch, &key(), Shown::MAX, &gone).await.is_none(), "dropped");
+        assert!(loader.load(fetch, &key(), None, Shown::MAX, &gone).await.is_none(), "dropped");
         assert_eq!(fetched.load(Ordering::SeqCst), 0, "not fetched");
 
         let wanted = StillWanted::with([key()]);
-        let pixels = loader.load(fetch, &key(), Shown::MAX, &wanted).await.expect("loaded").unwrap();
+        let pixels = loader.load(fetch, &key(), None, Shown::MAX, &wanted).await.expect("loaded").unwrap();
         assert_eq!((pixels.width(), pixels.height()), (4, 6));
         assert_eq!(fetched.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_file_loads_again_after_a_restart_and_an_unchanged_one_from_its_smaller_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let wanted = StillWanted::with([key()]);
+        let fetched = AtomicUsize::new(0);
+        let load = async |version: Option<&str>, color: [u8; 3]| {
+            let fetch = || async {
+                fetched.fetch_add(1, Ordering::SeqCst);
+                let mut out = std::io::Cursor::new(Vec::new());
+                let cover = image::RgbImage::from_pixel(1024, 1536, image::Rgb(color));
+                cover.write_to(&mut out, image::ImageFormat::Png).unwrap();
+                Ok(out.into_inner())
+            };
+            // A new loader each time, as after a restart: only the disk cache stays.
+            let loader = ImageLoader::new(dir.path().join("thumbs"));
+            let pixels = loader.load(fetch, &key(), version, Shown::MAX, &wanted).await.expect("loaded").unwrap();
+            let first = pixels.as_slice()[0];
+            if first.r > first.b { "red" } else { "blue" }
+        };
+        let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+
+        assert_eq!(load(Some("1"), red).await, "red");
+        assert_eq!(load(Some("1"), blue).await, "red", "the same file comes from its smaller copy");
+        assert_eq!(fetched.load(Ordering::SeqCst), 1);
+        assert_eq!(load(Some("2"), blue).await, "blue", "the replaced file shows");
+        assert_eq!(fetched.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
@@ -169,7 +203,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let loader = ImageLoader::new(dir.path().join("thumbs"));
         let wanted = StillWanted::with([key()]);
-        let loaded = loader.load(|| async { Err("404".to_owned()) }, &key(), Shown::MAX, &wanted).await;
+        let loaded = loader.load(|| async { Err("404".to_owned()) }, &key(), None, Shown::MAX, &wanted).await;
         assert_eq!(loaded.map(|p| p.map(|_| ())), Some(Err("404".to_owned())));
     }
 

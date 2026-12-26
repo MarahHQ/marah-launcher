@@ -307,6 +307,38 @@ async fn a_game_s_own_image_comes_from_its_folder_with_the_plugin_s_grant() {
     assert!(matches!(err, CoreError::Plugin { error: PluginError::PermissionDenied(_), .. }), "{err}");
 }
 
+/// The covers' disk cache names its copies by this: a cover replaced under the same name showed
+/// the old picture, even after a restart.
+#[tokio::test]
+async fn an_image_replaced_under_the_same_name_has_another_version() {
+    let (t, _) = boot(FakeHost::new()).await;
+    let games = tempfile::tempdir().unwrap();
+    map(&t, "games", &[games.path()]);
+    map(&t, "elsewhere", &[games.path()]);
+    let image = |folder: &str| launcher_ui_api::ImageRef::Folder {
+        plugin: PluginId::new("reader").unwrap(),
+        path: at(folder, 0, "cover.jpg"),
+    };
+    let cover = games.path().join("cover.jpg");
+    let put = |bytes: &[u8], seconds: u64| {
+        std::fs::write(&cover, bytes).unwrap();
+        let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        std::fs::File::options().write(true).open(&cover).unwrap().set_modified(changed).unwrap();
+    };
+
+    assert_eq!(t.core.image_version(&image("games")).await, None, "no file yet");
+    put(b"first", 1_000);
+    let first = t.core.image_version(&image("games")).await.expect("a version");
+    assert_eq!(t.core.image_version(&image("games")).await.as_ref(), Some(&first), "unchanged");
+    put(b"other", 2_000);
+    let later = t.core.image_version(&image("games")).await.expect("a version");
+    assert_ne!(later, first, "the same size, changed later");
+    // A copy can keep the time of the file it came from.
+    put(b"a longer one", 2_000);
+    assert_ne!(t.core.image_version(&image("games")).await, Some(later), "another size at the same time");
+    assert_eq!(t.core.image_version(&image("elsewhere")).await, None, "a folder the plugin has no grant for");
+}
+
 /// A picture can carry more hidden editing data than picture: a 38 MB cover came back cut.
 #[tokio::test]
 async fn a_large_image_in_a_folder_comes_whole_and_one_over_the_limit_is_refused_with_the_reason() {

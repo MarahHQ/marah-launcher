@@ -526,8 +526,9 @@ impl AppShell {
                 (self.core.clone(), self.images.clone(), still.clone(), self.loaded.0.clone());
             self.platform.spawn(Box::pin(async move {
                 let image = key.0.clone();
+                let version = core.image_version(&image).await;
                 let fetch = || async move { core.image_bytes(&image).await.map_err(|e| e.to_string()) };
-                let pixels = loader.load(fetch, &key, shown, &still).await;
+                let pixels = loader.load(fetch, &key, version.as_deref(), shown, &still).await;
                 // The shell is gone when the app closed meanwhile.
                 let _ = loaded.send((key, pixels));
                 Ok(())
