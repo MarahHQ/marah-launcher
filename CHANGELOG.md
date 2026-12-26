@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/MarahHQ/marah-launcher/compare/v0.27.0...v0.27.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **release:** keep the version of the patched slint-interpreter in Cargo.lock ([#163](https://github.com/MarahHQ/marah-launcher/issues/163)) ([7b78179](https://github.com/MarahHQ/marah-launcher/commit/7b781794647f431c4d06e9a47278eda9dcd12de1))
+
 ## [0.27.0](https://github.com/MarahHQ/marah-launcher/compare/v0.26.1...v0.27.0) (2026-12-26)
 
 
