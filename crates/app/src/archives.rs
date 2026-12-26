@@ -587,6 +587,11 @@ fn lib_write(kind: ArchiveKind, parts: &[PathBuf], plan: &Plan, work: &mut Work)
             EntryKind::Other => reader.skip()?,
             _ => work.put(entry, &mut reader)?,
         }
+        // As the other readers do: without it, every program unpacked through libarchive (a
+        // script installer's game, a RAR, a tar.zst) lost its run permission.
+        if entry.kind == EntryKind::File && reader.perm() != 0 {
+            work.mode(&entry.path, reader.perm())?;
+        }
     }
     Ok(())
 }
@@ -1006,6 +1011,12 @@ mod tests {
         std::fs::write(dir.join("game.run"), &installer).unwrap();
         run(ArchiveKind::Script, &[dir.join("game.run")], &dir).unwrap();
         assert_eq!(std::fs::read(dir.join("out/Game/run.sh")).unwrap(), b"#!/");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("out/Game/run.sh")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o111, 0o111, "a program stays a program");
+        }
 
         // An archive libarchive can't read: the player runs the installer.
         let mut unreadable = b"#!/usr/bin/env sh\narcsz=3000\n".to_vec();

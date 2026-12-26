@@ -92,6 +92,7 @@ pub struct Api {
     size: unsafe extern "C" fn(Handle) -> i64,
     size_set: Unary,
     filetype: unsafe extern "C" fn(Handle) -> Mode,
+    perm: unsafe extern "C" fn(Handle) -> Mode,
     encrypted: Unary,
     has_encrypted: Unary,
 }
@@ -136,6 +137,7 @@ impl Api {
                 size: sym!("archive_entry_size"),
                 size_set: sym!("archive_entry_size_is_set"),
                 filetype: sym!("archive_entry_filetype"),
+                perm: sym!("archive_entry_perm"),
                 encrypted: sym!("archive_entry_is_encrypted"),
                 has_encrypted: sym!("archive_read_has_encrypted_entries"),
                 _lib: lib,
@@ -190,6 +192,8 @@ pub struct Reader {
     _stream: Option<Box<Stream>>,
     /// The open call worked. Until it has, libarchive has no format to ask about encryption.
     opened: bool,
+    /// The permission bits of the entry `next` returned last.
+    perm: u32,
 }
 
 /// The rest of a file from a place in it, as libarchive reads a stream: forward only.
@@ -224,7 +228,7 @@ impl Reader {
         if handle.is_null() {
             return Err(ArchiveError::Io("libarchive couldn't start".into()));
         }
-        let mut reader = Self { api, handle, _names: names, _stream: None, opened: false };
+        let mut reader = Self { api, handle, _names: names, _stream: None, opened: false, perm: 0 };
         // SAFETY: `handle` is open, and `pointers` ends with a null and lives past the call;
         // libarchive keeps the names, which `_names` keeps alive.
         unsafe {
@@ -250,7 +254,7 @@ impl Reader {
         if handle.is_null() {
             return Err(ArchiveError::Io("libarchive couldn't start".into()));
         }
-        let mut reader = Self { api, handle, _names: Vec::new(), _stream: Some(stream), opened: false };
+        let mut reader = Self { api, handle, _names: Vec::new(), _stream: Some(stream), opened: false, perm: 0 };
         // SAFETY: `handle` is open; the stream's box doesn't move and outlives the handle.
         unsafe {
             reader.status((api.formats)(handle))?;
@@ -321,8 +325,18 @@ impl Reader {
             };
             let size = if (self.api.size_set)(entry) != 0 { (self.api.size)(entry).max(0) as u64 } else { 0 };
             let encrypted = (self.api.encrypted)(entry) > 0;
+            #[allow(clippy::useless_conversion)] // u16 to u32 on Windows and macOS; nothing on Linux
+            {
+                self.perm = u32::from((self.api.perm)(entry)) & 0o7777;
+            }
             Ok(Some(ArchiveEntry { encrypted, ..ArchiveEntry::new(path, size, kind) }))
         }
+    }
+
+    /// The Unix permission bits of the entry `next` returned, so a program stays a program. 0
+    /// when the archive keeps none.
+    pub fn perm(&self) -> u32 {
+        self.perm
     }
 
     /// Skips the data of the entry `next` returned.
