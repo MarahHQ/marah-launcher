@@ -10,6 +10,32 @@ use launcher_api::PluginResult;
 
 use crate::ports::{Clock, ProcessExit, ProcessHandle, ProcessSpawner, ProcessTree, SpawnCommand, TokioClock};
 
+/// The variable that names the ones the launcher set for itself when it started, with commas
+/// between: glibc's memory settings. They are not for the programs it starts.
+pub const OWN_ENV: &str = "LAUNCHER_OWN_ENV";
+
+/// The variables a program the launcher starts doesn't get: the ones [`OWN_ENV`] names, and
+/// [`OWN_ENV`]. A game with many threads would wait for the launcher's two heaps.
+pub fn own_env() -> &'static [String] {
+    static OWN: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| own_names(&std::env::var(OWN_ENV).unwrap_or_default()));
+    &OWN
+}
+
+fn own_names(named: &str) -> Vec<String> {
+    named.split(',').filter(|name| !name.is_empty()).chain([OWN_ENV]).map(str::to_owned).collect()
+}
+
+/// `command`'s program, with its arguments, folder and variables, and without `own`.
+fn program(command: &SpawnCommand, own: &[String]) -> tokio::process::Command {
+    let mut process = tokio::process::Command::new(&command.program);
+    for name in own {
+        process.env_remove(name);
+    }
+    process.args(&command.args).envs(&command.env).current_dir(&command.cwd);
+    process
+}
+
 /// Spawns real processes with `tokio::process`.
 pub struct TokioSpawner;
 
@@ -23,8 +49,8 @@ impl ProcessSpawner for TokioSpawner {
     async fn spawn(&self, command: SpawnCommand) -> PluginResult<Box<dyn ProcessHandle>> {
         let failed =
             |e: std::io::Error| launcher_api::PluginError::Other(format!("could not start {:?}: {e}", command.program));
-        let mut process = tokio::process::Command::new(&command.program);
-        process.args(&command.args).envs(&command.env).current_dir(&command.cwd).kill_on_drop(!command.keep_running);
+        let mut process = program(&command, own_env());
+        process.kill_on_drop(!command.keep_running);
         process.stdin(std::process::Stdio::null());
         if let Some(log) = &command.log {
             if let Some(dir) = log.parent() {
@@ -44,10 +70,7 @@ impl ProcessSpawner for TokioSpawner {
 
     async fn output(&self, command: SpawnCommand, timeout: Duration, limit: usize) -> PluginResult<Option<Vec<u8>>> {
         use tokio::io::AsyncReadExt;
-        let mut child = tokio::process::Command::new(&command.program)
-            .args(&command.args)
-            .envs(&command.env)
-            .current_dir(&command.cwd)
+        let mut child = program(&command, own_env())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -112,10 +135,7 @@ async fn stream_with(
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let failed = |e: std::io::Error| launcher_api::PluginError::Other(format!("{:?}: {e}", command.program));
     let input = if elevated { std::process::Stdio::piped() } else { std::process::Stdio::null() };
-    let mut child = tokio::process::Command::new(&command.program)
-        .args(&command.args)
-        .envs(&command.env)
-        .current_dir(&command.cwd)
+    let mut child = program(&command, own_env())
         .stdin(input)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -369,6 +389,21 @@ mod tests {
         let alive = std::process::Command::new("kill").args(["-0", &id]).status().is_ok_and(|s| s.success());
         let _ = std::process::Command::new("kill").args(["-KILL", &id]).status();
         assert!(alive, "the program was stopped with its handle");
+    }
+
+    /// The launcher's own memory settings stay with it, but a value a plugin sets reaches the
+    /// program, also one of the same name.
+    #[test]
+    fn a_program_doesn_t_get_the_launcher_s_own_variables() {
+        assert_eq!(own_names("A_MAX,B_MAX"), ["A_MAX", "B_MAX", OWN_ENV]);
+        assert_eq!(own_names(""), [OWN_ENV]);
+        let mut command = sh("true");
+        command.env.insert("B_MAX".into(), "8".into());
+        let process = program(&command, &own_names("A_MAX,B_MAX"));
+        let env = |name: &str| process.as_std().get_envs().find(|(n, _)| *n == name).map(|(_, value)| value);
+        assert_eq!(env("A_MAX"), Some(None), "removed");
+        assert_eq!(env(OWN_ENV), Some(None), "removed");
+        assert_eq!(env("B_MAX"), Some(Some(std::ffi::OsStr::new("8"))), "the plugin's");
     }
 
     #[tokio::test]

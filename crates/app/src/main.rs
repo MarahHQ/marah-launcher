@@ -6,6 +6,7 @@
 //! shell reaches the system through `platform.rs`.
 
 mod archives;
+mod arenas;
 mod args;
 mod audio;
 mod awake;
@@ -23,6 +24,7 @@ mod player;
 mod processes;
 #[cfg(test)]
 mod real_releases;
+mod runtime;
 mod torrent_storage;
 mod torrents;
 mod update;
@@ -54,6 +56,8 @@ use theme_classic as _;
 use theme_default as _;
 
 fn main() {
+    // First: the start again with glibc's heap cap set comes before any thread or file.
+    arenas::cap();
     let launched = Instant::now();
     // calloop, under the window's event loop, warns when an event comes for a source it has just
     // removed, and then drops the event: no problem, so only its errors show.
@@ -118,7 +122,7 @@ fn with_app(f: impl FnOnce(&mut App)) {
 }
 
 fn run(args: args::Args, launched: Instant) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    let runtime = runtime::build().map_err(|e| e.to_string())?;
     let mut host = HostConfig::new(&args.data_dir);
     host.home = args::home_dir();
     host.safe_mode = args.safe_mode;
