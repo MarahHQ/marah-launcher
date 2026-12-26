@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/MarahHQ/marah-launcher/compare/v0.27.1...v0.27.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **media:** show a cover replaced under the same file name after a restart ([#165](https://github.com/MarahHQ/marah-launcher/issues/165)) ([b77456c](https://github.com/MarahHQ/marah-launcher/commit/b77456ce4b90970dbb61990f5fea615f2b3873f8))
+
 ## [0.27.1](https://github.com/MarahHQ/marah-launcher/compare/v0.27.0...v0.27.1) (2026-12-26)
 
 
